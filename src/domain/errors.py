@@ -22,6 +22,8 @@ class ErrorCode(StrEnum):
     CANNOT_DELETE_ALL = "CANNOT_DELETE_ALL"
     INVALID_ANGLE = "INVALID_ANGLE"
     INVALID_MERGE_COUNT = "INVALID_MERGE_COUNT"
+    INVALID_JPG_QUALITY = "INVALID_JPG_QUALITY"
+    INVALID_PAGE_INPUT = "INVALID_PAGE_INPUT"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
     FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
@@ -257,6 +259,28 @@ class ImageDecodeError(DomainError):
 class ImageTooLargeDpiError(DomainError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.IMAGE_TOO_LARGE_DPI)
+
+
+class InvalidJpgQualityError(DomainError):
+    def __init__(self, value: object, minimum: int, maximum: int) -> None:
+        """``value`` es la calidad JPG rechazada; ``minimum`` y ``maximum`` el rango permitido."""
+        self.value = value
+        self.minimum = minimum
+        self.maximum = maximum
+        shown: str | int = value if type(value) is int else repr(value)[:_MAX_ANGLE_REPR_CHARS]
+        super().__init__(
+            ErrorCode.INVALID_JPG_QUALITY,
+            {"value": shown, "minimum": minimum, "maximum": maximum},
+        )
+
+
+class InvalidPageInputError(DomainError):
+    def __init__(self, total: int) -> None:
+        """La entrada de página no es un entero entre 1 y ``total`` (ambos incluidos)."""
+        self.total = total
+        super().__init__(
+            ErrorCode.INVALID_PAGE_INPUT, {"minimum": 1, "maximum": total}
+        )
 
 
 # --- Sugerencias -------------------------------------------------------------------

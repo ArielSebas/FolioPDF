@@ -24,6 +24,7 @@ DEFAULT_ZOOM_STEP = 1_000
 DEFAULT_MAX_FILE_SIZE_BYTES = 524_288_000
 DEFAULT_MAX_PAGES = 2_000
 DEFAULT_MAX_PATH_LENGTH = 259
+DEFAULT_MAX_IMAGE_SIDE_PX = 10_000
 DEFAULT_MAILTO_MAX_URL_LENGTH = 2_000
 DEFAULT_OCR_DPI: Literal[300] = 300
 DEFAULT_OCR_LANGUAGES: Literal["spa+eng"] = "spa+eng"
@@ -99,7 +100,7 @@ class AppConfig(BaseModel):
     thumb_buffer: int = Field(default=5, ge=0)
     zoom: ZoomConfig = Field(default_factory=ZoomConfig)
 
-    max_image_side_px: int = Field(default=10_000, gt=0)
+    max_image_side_px: int = Field(default=DEFAULT_MAX_IMAGE_SIDE_PX, gt=0)
     jpg_quality_default: int = Field(default=85, ge=1, le=100)
 
     mailto_max_url_length: int = Field(default=DEFAULT_MAILTO_MAX_URL_LENGTH, ge=200)
