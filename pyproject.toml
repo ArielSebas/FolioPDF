@@ -22,6 +22,11 @@ dev = [
     "mypy",
     "pytest-qt",
 ]
+# Herramientas de empaquetado (scripts\build_pyinstaller.ps1 y scripts\build_nuitka.ps1).
+build = [
+    "pyinstaller>=6",
+    "nuitka>=2",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

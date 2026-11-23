@@ -105,8 +105,16 @@ class AppContainer:
 
 
 def application_dir() -> Path:
-    """Carpeta del ejecutable empaquetado, o la raíz del repositorio en desarrollo."""
-    if getattr(sys, "frozen", False):
+    """Carpeta de recursos de la aplicación (``third_party``, ``config``, ``ui/styles``).
+
+    - PyInstaller (``--onedir``): ``sys._MEIPASS`` (la subcarpeta ``_internal``).
+    - Nuitka (``--standalone``): la carpeta del ejecutable.
+    - Desarrollo: la raíz del repositorio.
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and isinstance(bundle, str):
+        return Path(bundle).resolve()
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[2]
 

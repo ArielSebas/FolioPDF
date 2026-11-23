@@ -200,6 +200,57 @@ def test_start_without_ui_runs_cleanup_and_exits_with_clear_message(env: dict[st
     assert not orphan.exists() and user_file.exists()
 
 
+def test_pdf_paths_from_file_association_are_accepted(env: dict[str, Path]) -> None:
+    pdf = env["app"] / "doble clic ñ.pdf"
+    code, text = run([str(pdf)], env)
+    assert code == EXIT_NO_UI and "interfaz gráfica" in text
+
+
+def test_pdf_paths_are_forwarded_to_the_ui(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    import folio_app.__main__ as entry
+
+    received: list[object] = []
+    fake_ui = types.SimpleNamespace(run=lambda container, paths: received.append(paths) or 0)
+    monkeypatch.setattr(entry, "_missing", lambda module: False)
+    monkeypatch.setattr(entry.importlib, "import_module", lambda name: fake_ui)
+    pdf = env["app"] / "a.pdf"
+    code, _ = run([str(pdf)], env)
+    assert code == 0 and received == [[pdf]]
+
+
+# --- Carpeta de recursos en ejecutables empaquetados ---------------------------------------------
+
+
+def test_application_dir_in_development_is_repo_root() -> None:
+    from folio_app.bootstrap import application_dir
+
+    assert application_dir() == REPO_ROOT
+
+
+def test_application_dir_with_pyinstaller_uses_meipass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from folio_app import bootstrap
+
+    internal = tmp_path / "FolioPDF" / "_internal"
+    monkeypatch.setattr(bootstrap.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(bootstrap.sys, "_MEIPASS", str(internal), raising=False)
+    assert bootstrap.application_dir() == internal.resolve()
+
+
+def test_application_dir_with_nuitka_uses_executable_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from folio_app import bootstrap
+
+    exe = tmp_path / "FolioPDF" / "FolioPDF.exe"
+    monkeypatch.setitem(bootstrap.__dict__, "__compiled__", object())
+    monkeypatch.setattr(bootstrap.sys, "executable", str(exe))
+    assert bootstrap.application_dir() == exe.parent.resolve()
+
+
 # --- Capas ---------------------------------------------------------------------------------------
 
 

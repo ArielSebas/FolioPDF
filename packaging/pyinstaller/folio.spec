@@ -1,0 +1,89 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""Receta de PyInstaller para FolioPDF: carpeta (``--onedir``), nunca un único autoextraíble.
+
+Genera ``dist/pyinstaller/FolioPDF/`` con dos ejecutables que comparten las mismas bibliotecas:
+- ``FolioPDF.exe``: aplicación de ventana (sin consola).
+- ``FolioPDF-cli.exe``: con consola, para ``--version`` y ``--check``.
+
+Los recursos (Tesseract con ``spa``/``eng``, QSS y valores por defecto) salen de
+``packaging/bundle_files.py`` y quedan bajo ``_internal/``; ``folio_app.bootstrap`` los busca
+en ``sys._MEIPASS``. UPX desactivado: provoca falsos positivos de antivirus.
+Uso: ``scripts/build_pyinstaller.ps1``.
+"""
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+PACKAGING = Path(SPECPATH).resolve().parent  # noqa: F821 - SPECPATH lo define PyInstaller
+ROOT = PACKAGING.parent
+SRC = ROOT / "src"
+sys.path.insert(0, str(PACKAGING))
+
+from bundle_files import bundle_files  # noqa: E402
+
+APP_NAME = "FolioPDF"
+
+datas = [(str(source), str(relative.parent)) for source, relative in bundle_files(ROOT)]
+datas += collect_data_files("docx")  # plantillas de python-docx que usa pdf2docx
+
+hiddenimports = collect_submodules("ui")  # la interfaz se carga con importlib desde __main__
+
+# Módulos que FolioPDF no usa: reducen tamaño y superficie (sin red ni navegador embebido).
+excludes = [
+    "tkinter",
+    "unittest",
+    "pydoc",
+    "PySide6.QtNetwork",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtWebChannel",
+    "PySide6.QtWebSockets",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.Qt3DCore",
+    "PySide6.QtMultimedia",
+    "PySide6.QtBluetooth",
+    "PySide6.QtPositioning",
+    "pymupdf4llm",
+    "pymupdf_layout",
+]
+
+a = Analysis(  # noqa: F821
+    [str(PACKAGING / "folio_launcher.py")],
+    pathex=[str(SRC)],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    excludes=excludes,
+    noarchive=False,
+)
+pyz = PYZ(a.pure)  # noqa: F821
+
+gui = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name=APP_NAME,
+    console=False,
+    upx=False,
+    disable_windowed_traceback=False,
+)
+cli = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name=f"{APP_NAME}-cli",
+    console=True,
+    upx=False,
+)
+coll = COLLECT(  # noqa: F821
+    gui,
+    cli,
+    a.binaries,
+    a.datas,
+    upx=False,
+    name=APP_NAME,
+)

@@ -1,11 +1,12 @@
-"""Punto de entrada: ``python -m folio_app [--version] [--config RUTA] [--check]``.
+"""Punto de entrada: ``python -m folio_app [--version] [--config RUTA] [--check] [PDF ...]``.
 
 - ``--version`` imprime el nombre y la versión.
 - ``--check`` carga la configuración, comprueba el OCR e imprime el resultado sin abrir
   ninguna ventana. Termina con 0 si la configuración no tiene problemas (el OCR es opcional).
-- Sin opciones arranca la aplicación: limpia los temporales huérfanos en segundo plano y
-  delega en la interfaz gráfica (``ui.app.run``). Mientras la interfaz no exista, termina con
-  un mensaje claro.
+- Sin opciones (o con rutas de PDF, como las que pasa la asociación ``.pdf`` del instalador)
+  arranca la aplicación: limpia los temporales huérfanos en segundo plano y delega en la
+  interfaz gráfica (``ui.app.run(container, paths)``). Mientras la interfaz no exista,
+  termina con un mensaje claro.
 """
 from __future__ import annotations
 
@@ -50,6 +51,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check", action="store_true", help="comprueba la configuración y el OCR sin abrir ventana"
     )
+    parser.add_argument(
+        "paths", nargs="*", type=Path, metavar="PDF", help="PDF que se abrirá al iniciar"
+    )
     return parser
 
 
@@ -77,7 +81,8 @@ def run_check(container: "AppContainer", out: TextIO) -> int:
     return EXIT_CONFIG_ISSUES if container.config_issues else EXIT_OK
 
 
-def run_app(container: "AppContainer", out: TextIO) -> int:
+def run_app(container: "AppContainer", out: TextIO, paths: Sequence[Path] = ()) -> int:
+    """``paths`` son los PDF recibidos al abrir con doble clic (asociación ``.pdf``)."""
     from folio_app.bootstrap import start_orphan_cleanup
 
     cleanup = start_orphan_cleanup(container)
@@ -90,7 +95,7 @@ def run_app(container: "AppContainer", out: TextIO) -> int:
         cleanup.wait(container.config.orphan_cleanup_budget_s)
         return EXIT_NO_UI
     module = importlib.import_module(UI_MODULE)
-    result: int = module.run(container)
+    result: int = module.run(container, list(paths))
     return result
 
 
@@ -119,7 +124,7 @@ def main(
     container = factory(args.config)
     if args.check:
         return run_check(container, stream)
-    return run_app(container, stream)
+    return run_app(container, stream, args.paths)
 
 
 if __name__ == "__main__":
