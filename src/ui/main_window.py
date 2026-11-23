@@ -1,25 +1,36 @@
 """Ventana principal: Ribbon, bienvenida o visor, miniaturas, progreso y confirmación."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QMainWindow,
+    QMessageBox,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from application.messages_es import MessageCatalog
+from application.ports.pdf_engine import PdfInfo
 from domain.config import ZoomConfig
+from domain.errors import FolioError, UnexpectedError
 from ui import strings_es
 from ui.ribbon.ribbon_widget import RibbonWidget
 from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
+from ui.welcome.welcome_view import WelcomeView
+
+PdfValidator = Callable[[Path], PdfInfo]
+PdfPicker = Callable[[], Path | None]
+MessageShower = Callable[[str], None]
 
 MIN_WINDOW_WIDTH = 960
 MIN_WINDOW_HEIGHT = 600
@@ -55,11 +66,30 @@ class MainWindow(QMainWindow):
     colocan con los métodos ``set_*_widget``; hasta entonces cada una es un contenedor vacío.
     """
 
-    def __init__(self, zoom: ZoomConfig | None = None, parent: QWidget | None = None) -> None:
+    document_opened = Signal(object)  # Path
+    word_options_requested = Signal(object)  # Path: abrir las opciones de conversión a Word
+    images_dropped = Signal(list)  # list[Path]: imágenes soltadas en la bienvenida
+
+    def __init__(
+        self,
+        zoom: ZoomConfig | None = None,
+        parent: QWidget | None = None,
+        *,
+        validate_pdf: PdfValidator | None = None,
+        pick_pdf: PdfPicker | None = None,
+        show_message: MessageShower | None = None,
+        catalog: MessageCatalog | None = None,
+    ) -> None:
+        """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
+        diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt."""
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
         self._document_path: Path | None = None
         self._operation_running = False
+        self._validate_pdf = validate_pdf
+        self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
+        self._show_message = show_message if show_message is not None else self._default_message
+        self._catalog = catalog if catalog is not None else MessageCatalog()
 
         self.home_tab = HomeTab(zoom)
         self.merge_tab = MergeTab()
@@ -104,7 +134,91 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(
             max(MIN_WINDOW_WIDTH, self.ribbon.minimumSizeHint().width()), MIN_WINDOW_HEIGHT
         )
+        self.welcome_view = WelcomeView()
+        self.set_welcome_widget(self.welcome_view)
+        self.welcome_view.pdfs_dropped.connect(self._on_pdfs_dropped)
+        self.welcome_view.images_dropped.connect(self._on_images_dropped)
+        self.welcome_view.unsupported_dropped.connect(self._on_unsupported_dropped)
+        self.welcome_view.open_pdf_requested.connect(self.prompt_open_pdf)
+        self.welcome_view.to_word_requested.connect(self._on_welcome_to_word)
+        self.welcome_view.merge_requested.connect(self._on_welcome_merge)
+        self.welcome_view.split_requested.connect(self._on_welcome_split)
+        self.home_tab.open_requested.connect(self.prompt_open_pdf)
         self.set_document_open(None)
+
+    # -- abrir documentos -----------------------------------------------------------------
+
+    def open_pdf(self, path: Path) -> bool:
+        """Valida y abre ``path``. Si falla muestra un Mensaje_Humano y no cambia de vista."""
+        error = self._try_open(path)
+        if error is not None:
+            self._show_message(error)
+            return False
+        return True
+
+    def prompt_open_pdf(self) -> bool:
+        """Abre el selector filtrado a PDF. Cancelar no hace nada ni muestra mensajes."""
+        path = self._pick_pdf()
+        if path is None:
+            return False
+        return self.open_pdf(path)
+
+    def _try_open(self, path: Path) -> str | None:
+        """Devuelve el Mensaje_Humano del fallo, o ``None`` si el PDF se abrió."""
+        try:
+            if self._validate_pdf is None:
+                raise UnexpectedError()
+            info = self._validate_pdf(path)
+        except FolioError as error:
+            return self._catalog.message_for(error)
+        except Exception:
+            return self._catalog.message_for(UnexpectedError())
+        self.set_document_open(path, info.page_count)
+        self.document_opened.emit(path)
+        return None
+
+    def _on_pdfs_dropped(self, paths: list[Path]) -> None:
+        """Abre el primer PDF válido soltado; si ninguno lo es, explica el fallo del primero."""
+        first_error: str | None = None
+        for path in paths:
+            error = self._try_open(path)
+            if error is None:
+                return
+            first_error = first_error or error
+        if first_error is not None:
+            self._show_message(first_error)
+
+    def _on_unsupported_dropped(self, _paths: list[Path]) -> None:
+        self._show_message(strings_es.Welcome.UNSUPPORTED_FILES)
+
+    def _on_images_dropped(self, paths: list[Path]) -> None:
+        self.ribbon.setCurrentWidget(self.convert_tab)
+        self.images_dropped.emit(paths)
+
+    def _on_welcome_to_word(self) -> None:
+        path = self._pick_pdf()
+        if path is not None and self.open_pdf(path):
+            self.word_options_requested.emit(path)
+
+    def _on_welcome_merge(self) -> None:
+        self.ribbon.setCurrentWidget(self.merge_tab)
+
+    def _on_welcome_split(self) -> None:
+        path = self._pick_pdf()
+        if path is not None and self.open_pdf(path):
+            self.ribbon.setCurrentWidget(self.organize_tab)
+
+    def _default_pick_pdf(self) -> Path | None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            strings_es.Viewer.OPEN_DIALOG_TITLE,
+            "",
+            strings_es.Viewer.OPEN_DIALOG_FILTER,
+        )
+        return Path(selected) if selected else None
+
+    def _default_message(self, text: str) -> None:
+        QMessageBox.warning(self, strings_es.Dialogs.ERROR_TITLE, text)
 
     # -- estado -------------------------------------------------------------------------
 
