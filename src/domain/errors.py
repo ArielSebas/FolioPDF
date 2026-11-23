@@ -1,0 +1,244 @@
+"""Errores del dominio.
+
+Los errores son datos: llevan un ``ErrorCode`` y parámetros tipados, sin texto de usuario.
+La conversión a mensajes en español vive en ``application/messages_es.py``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from enum import StrEnum, unique
+
+ErrorParams = Mapping[str, str | int]
+
+
+@unique
+class ErrorCode(StrEnum):
+    EMPTY_RANGE = "EMPTY_RANGE"
+    INVERTED_RANGE = "INVERTED_RANGE"
+    PAGE_OUT_OF_BOUNDS = "PAGE_OUT_OF_BOUNDS"
+    RANGE_SYNTAX = "RANGE_SYNTAX"
+    INVALID_TOTAL_PAGES = "INVALID_TOTAL_PAGES"
+    CANNOT_DELETE_ALL = "CANNOT_DELETE_ALL"
+    INVALID_ANGLE = "INVALID_ANGLE"
+    INVALID_METRICS = "INVALID_METRICS"
+    INVALID_THRESHOLD = "INVALID_THRESHOLD"
+    FILE_EMPTY = "FILE_EMPTY"
+    NOT_A_PDF = "NOT_A_PDF"
+    PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
+    LIMIT_EXCEEDED = "LIMIT_EXCEEDED"
+    INPUT_UNREADABLE = "INPUT_UNREADABLE"
+    PATH_INVALID = "PATH_INVALID"
+    DESTINATION_IS_SOURCE = "DESTINATION_IS_SOURCE"
+    DESTINATION_EXISTS = "DESTINATION_EXISTS"
+    DESTINATION_LOCKED = "DESTINATION_LOCKED"
+    INSUFFICIENT_SPACE = "INSUFFICIENT_SPACE"
+    MERGE_VERIFICATION = "MERGE_VERIFICATION"
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"
+    OCR_FAILED = "OCR_FAILED"
+    SEARCHABLE_NEEDS_OCR = "SEARCHABLE_NEEDS_OCR"
+    NO_SCANNED_PAGES = "NO_SCANNED_PAGES"
+    IMAGE_DECODE = "IMAGE_DECODE"
+    IMAGE_TOO_LARGE_DPI = "IMAGE_TOO_LARGE_DPI"
+    OPERATION_CANCELLED = "OPERATION_CANCELLED"
+    UNEXPECTED = "UNEXPECTED"
+
+
+class FolioError(Exception):
+    """Base de todos los errores de la aplicación."""
+
+    code: ErrorCode
+    params: ErrorParams
+
+    def __init__(self, code: ErrorCode, params: ErrorParams | None = None) -> None:
+        self.code = code
+        self.params = dict(params) if params is not None else {}
+        super().__init__(code.value)
+
+
+class DomainError(FolioError):
+    """Error de una regla de negocio."""
+
+
+# --- Rangos de páginas -------------------------------------------------------------
+
+
+class EmptyRange(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.EMPTY_RANGE)
+
+
+class InvertedRange(DomainError):
+    def __init__(self, range_text: str) -> None:
+        self.range_text = range_text
+        super().__init__(ErrorCode.INVERTED_RANGE, {"range": range_text})
+
+
+class PageOutOfBounds(DomainError):
+    def __init__(self, page: int, total: int) -> None:
+        """``page`` es el número de página base 1 pedido; ``total`` las páginas del documento."""
+        self.page = page
+        self.total = total
+        super().__init__(ErrorCode.PAGE_OUT_OF_BOUNDS, {"page": page, "total": total})
+
+
+class InvalidRangeSyntax(DomainError):
+    def __init__(self, position: int) -> None:
+        """``position`` es la posición base 1 del primer carácter infractor."""
+        self.position = position
+        super().__init__(ErrorCode.RANGE_SYNTAX, {"position": position})
+
+
+class InvalidTotalPages(DomainError):
+    def __init__(self, total: int) -> None:
+        self.total = total
+        super().__init__(ErrorCode.INVALID_TOTAL_PAGES, {"total": total})
+
+
+# --- Operaciones sobre páginas -----------------------------------------------------
+
+
+class CannotDeleteAllPagesError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.CANNOT_DELETE_ALL)
+
+
+class InvalidAngleError(DomainError):
+    def __init__(self, angle: int) -> None:
+        self.angle = angle
+        super().__init__(ErrorCode.INVALID_ANGLE, {"angle": angle})
+
+
+class InvalidMetricsError(DomainError):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(ErrorCode.INVALID_METRICS, {"reason": reason})
+
+
+class InvalidThresholdError(DomainError):
+    def __init__(self, threshold: int) -> None:
+        self.threshold = threshold
+        super().__init__(ErrorCode.INVALID_THRESHOLD, {"threshold": threshold})
+
+
+# --- Archivos de entrada -----------------------------------------------------------
+
+
+class FileEmptyError(DomainError):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.FILE_EMPTY, {"name": name})
+
+
+class NotAPdfError(DomainError):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.NOT_A_PDF, {"name": name})
+
+
+class PasswordProtectedError(DomainError):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.PASSWORD_PROTECTED, {"name": name})
+
+
+class LimitExceededError(DomainError):
+    def __init__(self, name: str, kind: str, limit: int) -> None:
+        self.name = name
+        self.kind = kind
+        self.limit = limit
+        super().__init__(ErrorCode.LIMIT_EXCEEDED, {"name": name, "kind": kind, "limit": limit})
+
+
+class InputUnreadableError(DomainError):
+    def __init__(self, name: str, reason: str) -> None:
+        self.name = name
+        self.reason = reason
+        super().__init__(ErrorCode.INPUT_UNREADABLE, {"name": name, "reason": reason})
+
+
+# --- Rutas y destinos --------------------------------------------------------------
+
+
+class PathInvalidError(DomainError):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(ErrorCode.PATH_INVALID, {"reason": reason})
+
+
+class DestinationIsSourceError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.DESTINATION_IS_SOURCE)
+
+
+class DestinationExistsError(DomainError):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.DESTINATION_EXISTS, {"name": name})
+
+
+class DestinationLockedError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.DESTINATION_LOCKED)
+
+
+class InsufficientSpaceError(DomainError):
+    def __init__(self, needed_bytes: int) -> None:
+        self.needed_bytes = needed_bytes
+        super().__init__(ErrorCode.INSUFFICIENT_SPACE, {"needed_bytes": needed_bytes})
+
+
+class MergeVerificationError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.MERGE_VERIFICATION)
+
+
+# --- OCR e imágenes ----------------------------------------------------------------
+
+
+class OcrUnavailableError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.OCR_UNAVAILABLE)
+
+
+class OcrPageError(DomainError):
+    def __init__(self, page: int, cause: str) -> None:
+        """``page`` es el número de página base 1; ``cause`` es la causa técnica abreviada."""
+        self.page = page
+        self.cause = cause
+        super().__init__(ErrorCode.OCR_FAILED, {"page": page, "cause": cause})
+
+
+class SearchableNeedsOcrError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.SEARCHABLE_NEEDS_OCR)
+
+
+class NoScannedPagesError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.NO_SCANNED_PAGES)
+
+
+class ImageDecodeError(DomainError):
+    def __init__(self, name: str, reason: str) -> None:
+        self.name = name
+        self.reason = reason
+        super().__init__(ErrorCode.IMAGE_DECODE, {"name": name, "reason": reason})
+
+
+class ImageTooLargeDpiError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.IMAGE_TOO_LARGE_DPI)
+
+
+# --- Control de ejecución ----------------------------------------------------------
+
+
+class OperationCancelledError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.OPERATION_CANCELLED)
+
+
+class UnexpectedError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.UNEXPECTED)
