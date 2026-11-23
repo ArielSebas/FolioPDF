@@ -13,12 +13,17 @@ cancelación.
 from __future__ import annotations
 
 import logging
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pymupdf
-from pdf2docx import Converter
+
+with warnings.catch_warnings():
+    # pdf2docx importa el alias antiguo `fitz`, que avisa de su retirada; no afecta al uso.
+    warnings.filterwarnings("ignore", category=FutureWarning, message=".*fitz.*")
+    from pdf2docx import Converter
 
 from application.cancellation import CancellationToken
 from application.progress import ProgressCallback

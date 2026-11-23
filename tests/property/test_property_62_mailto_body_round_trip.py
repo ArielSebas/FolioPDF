@@ -13,7 +13,8 @@ from domain.feedback import FeedbackMessage
 from domain.mailto import build_feedback_subject, build_mailto_url, decode_mailto_body
 
 SPECIALS = st.sampled_from(list("&?=%#+/\\:;,.@ ") + ["\n", "\r\n", "á", "ñ", "ü", "😀", "漢"])
-TEXTS = st.lists(st.one_of(st.characters(), SPECIALS), min_size=1, max_size=200).map("".join)
+# Sin sustitutos sueltos (Cs): no existen en UTF-8 y `build_mailto_url` los cambia por `?`.
+TEXTS = st.lists(st.one_of(st.characters(blacklist_categories=("Cs",)), SPECIALS), min_size=1, max_size=200).map("".join)
 
 
 @given(text=TEXTS, category=st.sampled_from(["Idea", "Problema", "Mejora"]))
