@@ -220,6 +220,11 @@ class Confirmation:
     PATH_LABEL: Final = "Se guardó en:"
     OPEN_FILE: Final = ToolText("Abrir archivo", "Abre el resultado con su aplicación")
     OPEN_FOLDER: Final = ToolText("Abrir carpeta", "Abre la carpeta donde se guardó")
+    FOLDER_LABEL: Final = "Carpeta:"
+    FILES_COUNT: Final = "Se crearon {count} archivos."
+    MISSING: Final = (
+        "No se encontró el archivo o la carpeta. Puede que se haya movido o eliminado."
+    )
     CANNOT_OPEN: Final = (
         "No se pudo abrir el resultado. Comprueba que el archivo siga en su carpeta."
     )

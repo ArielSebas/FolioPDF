@@ -1,7 +1,7 @@
 """Ventana principal: Ribbon, bienvenida o visor, miniaturas, progreso y confirmación."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 from application.messages_es import MessageCatalog
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort, PdfInfo
+from application.ports.system import ShellOpenerPort
+from application.use_cases.common import ResultNotice
 from domain.config import ZoomConfig
 from domain.errors import FolioError, UnexpectedError
 from ui import strings_es
@@ -31,6 +33,8 @@ from ui.ribbon.tab_split_organize import SplitOrganizeTab
 from ui.viewer.thumbnail_panel import ThumbnailPanel
 from ui.viewer.viewer_widget import ViewerWidget
 from ui.welcome.welcome_view import WelcomeView
+from ui.widgets.confirmation_panel import ConfirmationPanel
+from ui.widgets.progress_panel import ProgressPanel
 
 PdfValidator = Callable[[Path], PdfInfo]
 PdfPicker = Callable[[], Path | None]
@@ -87,6 +91,7 @@ class MainWindow(QMainWindow):
         page_cache: PageCachePort | None = None,
         render_buffer: int = 2,
         thumb_buffer: int = 5,
+        shell_opener: ShellOpenerPort | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
@@ -123,6 +128,12 @@ class MainWindow(QMainWindow):
         self.confirmation_slot = _slot("confirmationSlot")
         self.progress_slot.hide()
         self.confirmation_slot.hide()
+        self.progress_panel = ProgressPanel()
+        _fill(self.progress_slot, self.progress_panel)
+        self.confirmation_panel: ConfirmationPanel | None = None
+        if shell_opener is not None:
+            self.confirmation_panel = ConfirmationPanel(shell_opener, self._catalog)
+            _fill(self.confirmation_slot, self.confirmation_panel)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.thumbnails_slot)
@@ -365,6 +376,25 @@ class MainWindow(QMainWindow):
 
     def set_confirmation_widget(self, widget: QWidget) -> None:
         _fill(self.confirmation_slot, widget)
+
+    def begin_progress(self, stage: str | None = None) -> None:
+        """Muestra el panel de progreso de inmediato y oculta la confirmación anterior."""
+        self.confirmation_slot.hide()
+        self.progress_panel.start(stage)
+        self.progress_slot.show()
+
+    def end_progress(self) -> None:
+        self.progress_panel.finish()
+        self.progress_slot.hide()
+
+    def show_result(
+        self, outputs: Sequence[Path], notices: Sequence[ResultNotice] = ()
+    ) -> None:
+        """Muestra el panel de confirmación con la ruta del resultado."""
+        if self.confirmation_panel is None:
+            return
+        self.confirmation_panel.show_result(outputs, notices)
+        self.confirmation_slot.show()
 
     def show_progress(self, visible: bool) -> None:
         self.progress_slot.setVisible(visible)
