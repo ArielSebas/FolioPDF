@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from domain.config import DEFAULT_MAX_FILE_SIZE_BYTES, DEFAULT_MAX_PAGES
 from domain.errors import FileEmptyError, LimitExceededError, NotAPdfError
 
@@ -10,6 +12,14 @@ SIGNATURE_LENGTH = len(PDF_SIGNATURE)
 
 LIMIT_KIND_SIZE = "size"
 LIMIT_KIND_PAGES = "pages"
+
+
+class InputProblem(StrEnum):
+    """Valores de `InputUnreadableError.reason`: cuál de las tres condiciones falla."""
+
+    NOT_FOUND = "NOT_FOUND"
+    NOT_A_FILE = "NOT_A_FILE"
+    NO_PERMISSION = "NO_PERMISSION"
 
 
 def check_signature(name: str, size_bytes: int, header: bytes) -> None:

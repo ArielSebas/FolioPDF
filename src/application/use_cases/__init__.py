@@ -1,0 +1,1 @@
+"""Casos de uso: clases con dependencias inyectadas y un método ``execute``."""

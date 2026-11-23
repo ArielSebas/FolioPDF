@@ -130,3 +130,13 @@ def test_every_delivery_status_has_a_message() -> None:
 )
 def test_format_size_rounds_up(size: int, expected: str) -> None:
     assert format_size(size) == expected
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("NOT_FOUND", "no existe"), ("NOT_A_FILE", "no es un archivo"), ("NO_PERMISSION", "permiso")],
+)
+def test_unreadable_input_says_which_condition_failed(reason: str, expected: str) -> None:
+    text = CATALOG.message(ErrorCode.INPUT_UNREADABLE, {"name": "a.pdf", "reason": reason})
+    assert expected in text
+    assert "a.pdf" in text
+    assert reason not in text

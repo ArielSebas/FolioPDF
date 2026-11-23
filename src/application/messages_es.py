@@ -10,7 +10,8 @@ from typing import Final
 
 from application.ports.feedback import DeliveryStatus
 from domain.errors import ErrorCode, ErrorParams, FolioError
-from domain.file_policy import LIMIT_KIND_PAGES, LIMIT_KIND_SIZE
+from application.input_problems import InputProblemsError
+from domain.file_policy import LIMIT_KIND_PAGES, LIMIT_KIND_SIZE, InputProblem
 from domain.paths import PathProblem
 
 _Builder = Callable[[ErrorParams], str]
@@ -154,8 +155,15 @@ def _limit_exceeded(params: ErrorParams) -> str:
 
 
 def _input_unreadable(params: ErrorParams) -> str:
-    return f"No se pudo leer {_quoted(params)}. Comprueba que existe y que no está abierto en otro programa."
-
+    who = _quoted(params)
+    reason = params.get("reason")
+    if reason == InputProblem.NOT_FOUND:
+        return f"{who} no existe. Comprueba que no se haya movido o borrado."
+    if reason == InputProblem.NOT_A_FILE:
+        return f"{who} no es un archivo (es una carpeta u otro elemento). Elige un archivo PDF."
+    if reason == InputProblem.NO_PERMISSION:
+        return f"No tienes permiso para leer {who}. Revisa los permisos o elige otro archivo."
+    return f"No se pudo leer {who}. Comprueba que existe y que no está abierto en otro programa."
 
 def _path_invalid(params: ErrorParams) -> str:
     reason = params.get("reason")
@@ -297,6 +305,8 @@ class MessageCatalog:
         return _BUILDERS[code](params if params is not None else {})
 
     def message_for(self, error: FolioError) -> str:
+        if isinstance(error, InputProblemsError):
+            return "\n".join(self.message_for(problem) for problem in error.problems)
         return self.message(error.code, error.params)
 
     def delivery_message(self, status: DeliveryStatus) -> str:
