@@ -1,0 +1,1 @@
+"""Puertos de la capa de aplicación: ``typing.Protocol`` simples para inyectar dependencias."""

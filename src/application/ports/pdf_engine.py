@@ -1,0 +1,91 @@
+"""Puerto del motor PDF."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from application.cancellation import CancellationToken
+from application.ports.ocr_engine import OcrPageResult
+from application.progress import ProgressCallback
+from domain.scan_policy import PageMetrics
+
+
+@dataclass(frozen=True)
+class PdfInfo:
+    page_count: int
+    is_encrypted: bool
+    needs_password: bool
+    is_structurally_valid: bool
+
+
+@dataclass(frozen=True)
+class RenderedPage:
+    page_index: int
+    zoom_key: int
+    width_px: int
+    height_px: int
+    pixels: bytes
+
+
+class PdfDocumentHandle(Protocol):
+    @property
+    def info(self) -> PdfInfo: ...
+
+    def close(self) -> None: ...
+
+    def __enter__(self) -> PdfDocumentHandle: ...
+
+    def __exit__(self, *exc: object) -> None: ...
+
+
+class PdfEnginePort(Protocol):
+    def inspect(self, path: Path) -> PdfInfo: ...
+
+    def open(self, path: Path) -> PdfDocumentHandle: ...
+
+    def page_metrics(self, doc: PdfDocumentHandle, page_index: int) -> PageMetrics: ...
+
+    def page_size_pt(self, doc: PdfDocumentHandle, page_index: int) -> tuple[float, float]: ...
+
+    def page_rotation(self, doc: PdfDocumentHandle, page_index: int) -> int: ...
+
+    def render_page(self, doc: PdfDocumentHandle, page_index: int, zoom_key: int) -> RenderedPage: ...
+
+    def render_page_png(self, doc: PdfDocumentHandle, page_index: int, dpi: int) -> bytes: ...
+
+    def extract_pages(
+        self,
+        doc: PdfDocumentHandle,
+        indices: Sequence[int],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None: ...
+
+    def merge(
+        self,
+        sources: Sequence[Path],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None: ...
+
+    def set_rotations(
+        self,
+        doc: PdfDocumentHandle,
+        rotations: Mapping[int, int],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None: ...
+
+    def overlay_text_layer(
+        self,
+        doc: PdfDocumentHandle,
+        layers: Mapping[int, OcrPageResult],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None: ...
