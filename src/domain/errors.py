@@ -132,10 +132,11 @@ class InvalidMergeCountError(DomainError):
         )
 
 class InvalidMetricsError(DomainError):
-    def __init__(self, reason: str) -> None:
-        self.reason = reason
-        super().__init__(ErrorCode.INVALID_METRICS, {"reason": reason})
-
+    def __init__(self, metric: str, value: int) -> None:
+        """``metric`` es el nombre de la métrica inválida y ``value`` su valor."""
+        self.metric = metric
+        self.value = value
+        super().__init__(ErrorCode.INVALID_METRICS, {"metric": metric, "value": value})
 
 class InvalidThresholdError(DomainError):
     def __init__(self, threshold: int) -> None:
