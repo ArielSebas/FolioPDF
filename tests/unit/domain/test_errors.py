@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import typing
 
 import pytest
 
@@ -34,8 +35,8 @@ def test_error_codes_are_unique() -> None:
 def test_each_error_code_is_used_by_exactly_one_class() -> None:
     probes: dict[ErrorCode, int] = {}
     for cls in _error_classes():
-        n_args = len(inspect.signature(cls).parameters)
-        instance = cls(*(["x", "y", 1][:n_args]))  # type: ignore[arg-type]
+        hints = {k: v for k, v in typing.get_type_hints(cls.__init__).items() if k != "return"}
+        instance = cls(*(1 if hint is int else "x" for hint in hints.values()))
         probes[instance.code] = probes.get(instance.code, 0) + 1
     assert set(probes) == set(ErrorCode)
     assert all(count == 1 for count in probes.values())

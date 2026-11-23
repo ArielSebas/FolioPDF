@@ -22,6 +22,9 @@ class ErrorCode(StrEnum):
     CANNOT_DELETE_ALL = "CANNOT_DELETE_ALL"
     INVALID_ANGLE = "INVALID_ANGLE"
     INVALID_MERGE_COUNT = "INVALID_MERGE_COUNT"
+    FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
+    FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
+    FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
     INVALID_METRICS = "INVALID_METRICS"
     INVALID_THRESHOLD = "INVALID_THRESHOLD"
     FILE_EMPTY = "FILE_EMPTY"
@@ -252,6 +255,34 @@ class ImageDecodeError(DomainError):
 class ImageTooLargeDpiError(DomainError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.IMAGE_TOO_LARGE_DPI)
+
+
+# --- Sugerencias -------------------------------------------------------------------
+
+
+class EmptyFeedbackError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.FEEDBACK_EMPTY)
+
+
+class FeedbackTooLongError(DomainError):
+    def __init__(self, length: int, maximum: int) -> None:
+        """``length`` son los caracteres tras sanitizar; ``excess`` los que sobran."""
+        self.length = length
+        self.maximum = maximum
+        self.excess = length - maximum
+        super().__init__(
+            ErrorCode.FEEDBACK_TOO_LONG,
+            {"length": length, "maximum": maximum, "excess": self.excess},
+        )
+
+
+class InvalidFeedbackCategoryError(DomainError):
+    def __init__(self, category: object) -> None:
+        self.category = category
+        super().__init__(
+            ErrorCode.FEEDBACK_CATEGORY_INVALID, {"category": repr(category)[:40]}
+        )
 
 
 # --- Control de ejecución ----------------------------------------------------------
