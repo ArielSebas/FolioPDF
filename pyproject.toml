@@ -64,3 +64,6 @@ markers = [
     "ui: pruebas de interfaz (requieren pytest-qt)",
     "benchmark: mediciones de rendimiento opcionales, excluidas por defecto",
 ]
+
+[tool.setuptools.package-data]
+ui = ["styles/*.qss"]

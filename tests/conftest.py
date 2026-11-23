@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 from hypothesis import HealthCheck, Verbosity, settings
 from hypothesis.database import DirectoryBasedExampleDatabase
+
+# Las pruebas de interfaz nunca abren ventanas reales: Qt usa la plataforma sin pantalla.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 MIN_EXAMPLES = 100
 
