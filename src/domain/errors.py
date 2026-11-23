@@ -21,6 +21,7 @@ class ErrorCode(StrEnum):
     INVALID_TOTAL_PAGES = "INVALID_TOTAL_PAGES"
     CANNOT_DELETE_ALL = "CANNOT_DELETE_ALL"
     INVALID_ANGLE = "INVALID_ANGLE"
+    INVALID_MERGE_COUNT = "INVALID_MERGE_COUNT"
     INVALID_METRICS = "INVALID_METRICS"
     INVALID_THRESHOLD = "INVALID_THRESHOLD"
     FILE_EMPTY = "FILE_EMPTY"
@@ -103,11 +104,32 @@ class CannotDeleteAllPagesError(DomainError):
         super().__init__(ErrorCode.CANNOT_DELETE_ALL)
 
 
-class InvalidAngleError(DomainError):
-    def __init__(self, angle: int) -> None:
-        self.angle = angle
-        super().__init__(ErrorCode.INVALID_ANGLE, {"angle": angle})
+ALLOWED_ANGLES_TEXT = "90, 180, 270, -90, -180, -270"
+_MAX_ANGLE_REPR_CHARS = 40
 
+
+class InvalidAngleError(DomainError):
+    def __init__(self, angle: object) -> None:
+        """``angle`` es el valor rechazado: un entero no múltiplo de 90 o cualquier otro tipo.
+
+        ``params["allowed"]`` lista los giros permitidos (y sus múltiplos de 90).
+        """
+        self.angle = angle
+        shown: str | int = angle if type(angle) is int else repr(angle)[:_MAX_ANGLE_REPR_CHARS]
+        super().__init__(
+            ErrorCode.INVALID_ANGLE, {"angle": shown, "allowed": ALLOWED_ANGLES_TEXT}
+        )
+
+
+class InvalidMergeCountError(DomainError):
+    def __init__(self, count: int, minimum: int, maximum: int) -> None:
+        self.count = count
+        self.minimum = minimum
+        self.maximum = maximum
+        super().__init__(
+            ErrorCode.INVALID_MERGE_COUNT,
+            {"count": count, "minimum": minimum, "maximum": maximum},
+        )
 
 class InvalidMetricsError(DomainError):
     def __init__(self, reason: str) -> None:
