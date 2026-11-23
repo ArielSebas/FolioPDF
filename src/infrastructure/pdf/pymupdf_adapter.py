@@ -1,0 +1,349 @@
+"""Adaptador del motor PDF sobre PyMuPDF.
+
+Regla de concurrencia: cada ``open`` crea su propio ``pymupdf.Document`` y nunca se comparte
+entre workers. Como defensa adicional, cada manejador serializa todo uso de su documento con
+un cerrojo, de modo que ni siquiera un uso indebido provoca acceso concurrente al motor.
+
+Seguridad: PyMuPDF no ejecuta JavaScript ni acciones del PDF y este adaptador nunca sigue
+enlaces ni abre archivos incrustados; el contenido activo se trata solo como datos.
+
+Los métodos que escriben (``extract_pages``, ``merge``, ``set_rotations``,
+``overlay_text_layer``) escriben siempre en la ruta temporal ``dest`` recibida. Los dos
+últimos modifican en memoria el documento del manejador (nunca el archivo original: PyMuPDF
+rechaza guardar sobre el original).
+"""
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+import pymupdf
+
+from application.cancellation import CancellationToken
+from application.ports.ocr_engine import OcrPageResult
+from application.ports.pdf_engine import PdfDocumentHandle, PdfInfo, RenderedPage
+from application.progress import ProgressCallback
+from domain.errors import (
+    FolioError,
+    InputUnreadableError,
+    NotAPdfError,
+    PasswordProtectedError,
+    UnexpectedError,
+)
+from domain.file_policy import InputProblem
+from domain.ocr_geometry import px_to_pt
+from domain.progress import ProgressUpdate
+from domain.scan_policy import PageMetrics, count_non_blank
+
+STAGE_EXTRACT = "Extrayendo páginas"
+STAGE_MERGE = "Uniendo archivos"
+STAGE_ROTATE = "Girando páginas"
+STAGE_OVERLAY = "Creando PDF buscable"
+
+OCR_MARK_KEY = "FolioPDFOcr"
+"""Clave propia en el diccionario de la página que marca la capa de texto de FolioPDF."""
+
+ZOOM_UNITS_PER_ONE = 10_000  # zoom_key en centésimas de porcentaje: 10000 = 100 %
+POINTS_PER_INCH = 72
+
+pymupdf.TOOLS.mupdf_display_errors(False)
+
+
+@contextmanager
+def _translated(name: str) -> Iterator[None]:
+    """Deja pasar los errores de dominio y traduce los del motor; nunca salen tipos de PyMuPDF."""
+    try:
+        yield
+    except FolioError:
+        raise
+    except pymupdf.FileNotFoundError as error:
+        raise InputUnreadableError(name, InputProblem.NOT_FOUND) from error
+    except PermissionError as error:
+        raise InputUnreadableError(name, InputProblem.NO_PERMISSION) from error
+    except pymupdf.FileDataError as error:
+        raise NotAPdfError(name) from error
+    except (RuntimeError, ValueError, IndexError, TypeError, OSError) as error:
+        raise UnexpectedError from error
+
+
+class _PyMuPdfHandle:
+    """Documento abierto. Un manejador pertenece a un solo worker."""
+
+    def __init__(self, document: pymupdf.Document, info: PdfInfo, name: str) -> None:
+        self._document: pymupdf.Document | None = document
+        self._info = info
+        self.name = name
+        self._lock = threading.RLock()
+
+    @property
+    def info(self) -> PdfInfo:
+        return self._info
+
+    @contextmanager
+    def use(self) -> Iterator[pymupdf.Document]:
+        """Acceso exclusivo al documento; falla si el manejador ya está cerrado."""
+        with self._lock:
+            if self._document is None:
+                raise UnexpectedError
+            yield self._document
+
+    def close(self) -> None:
+        with self._lock:
+            document, self._document = self._document, None
+            if document is not None:
+                document.close()
+
+    def __enter__(self) -> PdfDocumentHandle:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _handle_of(doc: PdfDocumentHandle) -> _PyMuPdfHandle:
+    if not isinstance(doc, _PyMuPdfHandle):
+        raise UnexpectedError
+    return doc
+
+
+def _check_page(document: pymupdf.Document, page_index: int) -> pymupdf.Page:
+    if not 0 <= page_index < document.page_count:
+        raise UnexpectedError
+    return document[page_index]
+
+
+class PyMuPdfAdapter:
+    """Implementa ``PdfEnginePort``."""
+
+    # --- Apertura e inspección ---------------------------------------------------------
+
+    def inspect(self, path: Path) -> PdfInfo:
+        """Describe el archivo sin lanzar por contenido dañado (devuelve estructura inválida)."""
+        try:
+            document = pymupdf.open(str(path))
+        except pymupdf.FileNotFoundError as error:
+            raise InputUnreadableError(path.name, InputProblem.NOT_FOUND) from error
+        except PermissionError as error:
+            raise InputUnreadableError(path.name, InputProblem.NO_PERMISSION) from error
+        except (pymupdf.FileDataError, RuntimeError, ValueError):
+            return PdfInfo(0, False, False, False)
+        with _translated(path.name):
+            try:
+                return self._info_of(document)
+            finally:
+                document.close()
+
+    @staticmethod
+    def _info_of(document: pymupdf.Document) -> PdfInfo:
+        if document.needs_pass:
+            return PdfInfo(0, True, True, True)
+        pages = document.page_count
+        valid = pages > 0 and not document.is_repaired
+        return PdfInfo(pages, bool(document.is_encrypted), False, valid)
+
+    def open(self, path: Path) -> PdfDocumentHandle:
+        with _translated(path.name):
+            document = pymupdf.open(str(path))
+            try:
+                info = self._info_of(document)
+                if info.needs_password:
+                    raise PasswordProtectedError(path.name)
+                if not info.is_structurally_valid:
+                    raise NotAPdfError(path.name)
+            except BaseException:
+                document.close()
+                raise
+            return _PyMuPdfHandle(document, info, path.name)
+
+    # --- Métricas y render -------------------------------------------------------------
+
+    def page_metrics(self, doc: PdfDocumentHandle, page_index: int) -> PageMetrics:
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            page = _check_page(document, page_index)
+            chars = count_non_blank(page.get_text("text"))
+            images = len(page.get_images())
+        return PageMetrics(non_blank_chars=chars, raster_images=images)
+
+    def page_size_pt(self, doc: PdfDocumentHandle, page_index: int) -> tuple[float, float]:
+        """Ancho y alto en puntos tal como se muestra la página (con su rotación aplicada)."""
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            rect = _check_page(document, page_index).rect
+            return float(rect.width), float(rect.height)
+
+    def page_rotation(self, doc: PdfDocumentHandle, page_index: int) -> int:
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            return int(_check_page(document, page_index).rotation)
+
+    def render_page(self, doc: PdfDocumentHandle, page_index: int, zoom_key: int) -> RenderedPage:
+        """Píxeles RGB (3 bytes por píxel, filas contiguas) a ``zoom_key / 10000`` de escala."""
+        if zoom_key <= 0:
+            raise UnexpectedError
+        scale = zoom_key / ZOOM_UNITS_PER_ONE
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            page = _check_page(document, page_index)
+            pixmap = page.get_pixmap(
+                matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False
+            )
+            return RenderedPage(
+                page_index=page_index,
+                zoom_key=zoom_key,
+                width_px=int(pixmap.width),
+                height_px=int(pixmap.height),
+                pixels=bytes(pixmap.samples),
+            )
+
+    def render_page_png(self, doc: PdfDocumentHandle, page_index: int, dpi: int) -> bytes:
+        if dpi <= 0:
+            raise UnexpectedError
+        scale = dpi / POINTS_PER_INCH
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            page = _check_page(document, page_index)
+            pixmap = page.get_pixmap(
+                matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False
+            )
+            return bytes(pixmap.tobytes("png"))
+
+    # --- Escritura ---------------------------------------------------------------------
+
+    def extract_pages(
+        self,
+        doc: PdfDocumentHandle,
+        indices: Sequence[int],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        handle = _handle_of(doc)
+        total = len(indices)
+        if total < 1:
+            raise UnexpectedError
+        with _translated(handle.name), handle.use() as source:
+            output = pymupdf.open()
+            try:
+                for done, index in enumerate(indices, start=1):
+                    token.raise_if_cancelled()
+                    _check_page(source, index)
+                    output.insert_pdf(source, from_page=index, to_page=index)
+                    progress(ProgressUpdate.of(done, total, STAGE_EXTRACT))
+                _save(output, dest)
+            finally:
+                output.close()
+
+    def merge(
+        self,
+        sources: Sequence[Path],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        total = len(sources)
+        if total < 1:
+            raise UnexpectedError
+        output = pymupdf.open()
+        try:
+            for done, path in enumerate(sources, start=1):
+                token.raise_if_cancelled()
+                with _translated(path.name):
+                    # Cada archivo se abre aquí, en el hilo del worker, y se cierra al terminar.
+                    with pymupdf.open(str(path)) as part:
+                        if part.needs_pass:
+                            raise PasswordProtectedError(path.name)
+                        output.insert_pdf(part)
+                progress(ProgressUpdate.of(done, total, STAGE_MERGE))
+            with _translated(dest.name):
+                _save(output, dest)
+        finally:
+            output.close()
+
+    def set_rotations(
+        self,
+        doc: PdfDocumentHandle,
+        rotations: Mapping[int, int],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """``rotations`` asigna la rotación final (0/90/180/270) de las páginas indicadas."""
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            total = document.page_count
+            if total < 1:
+                raise UnexpectedError
+            for index in range(total):
+                token.raise_if_cancelled()
+                if index in rotations:
+                    document[index].set_rotation(rotations[index])
+                progress(ProgressUpdate.of(index + 1, total, STAGE_ROTATE))
+            _save(document, dest)
+
+    def overlay_text_layer(
+        self,
+        doc: PdfDocumentHandle,
+        layers: Mapping[int, OcrPageResult],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Añade texto invisible (``render_mode=3``) sobre las páginas de ``layers``.
+
+        Las páginas que ya llevan la marca ``FolioPDFOcr`` se omiten, así que aplicar la capa
+        dos veces no duplica el texto. Solo se admite texto Latin-1 (español e inglés); los
+        demás caracteres se sustituyen por ``?``.
+        """
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            pages = sorted(layers)
+            total = max(len(pages), 1)
+            for done, index in enumerate(pages, start=1):
+                token.raise_if_cancelled()
+                page = _check_page(document, index)
+                if not _is_marked(document, page):
+                    _write_invisible_text(page, layers[index])
+                    document.xref_set_key(page.xref, OCR_MARK_KEY, "true")
+                progress(ProgressUpdate.of(done, total, STAGE_OVERLAY))
+            _save(document, dest)
+
+
+def _is_marked(document: pymupdf.Document, page: pymupdf.Page) -> bool:
+    kind, value = document.xref_get_key(page.xref, OCR_MARK_KEY)
+    return bool(kind != "null" and value == "true")
+
+
+def _write_invisible_text(page: pymupdf.Page, layer: OcrPageResult) -> None:
+    rotation = int(page.rotation)
+    derotate = page.derotation_matrix
+    for word in layer.words:
+        text = word.text.strip().encode("latin-1", errors="replace").decode("latin-1")
+        if not text:
+            continue
+        box = px_to_pt(word.box_px, layer.dpi)  # coordenadas de la página tal como se ve
+        height = max(box.bottom - box.top, 1.0)
+        fontsize = max(height * 0.85, 1.0)
+        origin = pymupdf.Point(box.left, box.bottom - height * 0.2) * derotate
+        morph = None
+        if rotation == 0:
+            natural = pymupdf.get_text_length(text, fontname="helv", fontsize=fontsize)
+            width = box.right - box.left
+            if natural > 0 and width > 0:
+                factor = min(max(width / natural, 0.1), 10.0)
+                morph = (origin, pymupdf.Matrix(factor, 1))
+        page.insert_text(
+            origin,
+            text,
+            fontname="helv",
+            fontsize=fontsize,
+            render_mode=3,
+            rotate=(360 - rotation) % 360,
+            morph=morph,
+        )
+
+
+def _save(document: pymupdf.Document, dest: Path) -> None:
+    document.save(str(dest), garbage=1, deflate=True)
