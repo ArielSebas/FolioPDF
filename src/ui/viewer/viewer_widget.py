@@ -1,0 +1,396 @@
+"""Visor con renderizado perezoso: solo se renderizan las páginas visibles más un búfer."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent, QResizeEvent
+from PySide6.QtWidgets import QAbstractScrollArea, QWidget
+
+from application.ports.page_cache import PageCachePort
+from application.ports.pdf_engine import PdfEnginePort, RenderedPage
+from domain.config import ZoomConfig
+from domain.navigation import clamp_page
+from domain.viewport import (
+    PageLayout,
+    ZoomLevel,
+    clamp_zoom,
+    fit_width_zoom,
+    visible_window,
+    zoom_in,
+    zoom_out,
+)
+from ui import strings_es
+from ui.viewer.render_scheduler import RenderScheduler, should_store
+
+MARGIN_PX: Final = 12
+GAP_PX: Final = 12
+SCROLL_STEP_PX: Final = 40
+DEFAULT_ZOOM_CENTI: Final = 10_000
+_BACKGROUND: Final = QColor("#e5e7eb")
+_PAGE_FILL: Final = QColor("#ffffff")
+_PAGE_BORDER: Final = QColor("#9ca3af")
+_PLACEHOLDER_TEXT: Final = QColor("#6b7280")
+_ERROR_TEXT: Final = QColor("#b42318")
+
+
+def _to_image(page: RenderedPage) -> QImage:
+    """Copia los bytes en un ``QImage`` propio (los bytes del motor pueden liberarse)."""
+    return QImage(
+        page.pixels, page.width_px, page.height_px, page.width_px * 3, QImage.Format.Format_RGB888
+    ).copy()
+
+
+class ViewerWidget(QAbstractScrollArea):
+    """Dibuja las páginas directamente en el viewport; no crea un widget por página."""
+
+    current_page_changed = Signal(int)  # base 1
+    zoom_changed = Signal(int)  # centésimas de porcentaje
+    document_loaded = Signal(int, list)  # total de páginas, tamaños en puntos
+    document_failed = Signal(object)  # excepción
+    document_closed = Signal()
+
+    def __init__(
+        self,
+        engine: PdfEnginePort,
+        cache: PageCachePort,
+        zoom: ZoomConfig | None = None,
+        render_buffer: int = 2,
+        scheduler: RenderScheduler | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._cache = cache
+        self._zoom_cfg = zoom if zoom is not None else ZoomConfig()
+        self._buffer = render_buffer
+        self._scheduler = scheduler if scheduler is not None else RenderScheduler(engine, self)
+        self._zoom = clamp_zoom(ZoomLevel(centi_percent=DEFAULT_ZOOM_CENTI), self._zoom_cfg)
+        self._sizes_pt: list[tuple[float, float]] = []
+        self._layout: PageLayout | None = None
+        self._widths_px: list[int] = []
+        self._images: dict[int, QImage] = {}
+        self._pending: set[tuple[int, int, int]] = set()
+        self._failed: set[int] = set()
+        self._current_page = 0
+        self._open_token = 0
+        self._programmatic_scroll = False
+
+        # Barra vertical siempre visible: el ancho útil no cambia al aparecer o no.
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.verticalScrollBar().setSingleStep(SCROLL_STEP_PX)
+        self.horizontalScrollBar().setSingleStep(SCROLL_STEP_PX)
+        self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+        self.horizontalScrollBar().valueChanged.connect(lambda _: self.viewport().update())
+        self._scheduler.opened.connect(self._on_opened)
+        self._scheduler.open_failed.connect(self._on_open_failed)
+        self._scheduler.rendered.connect(self._on_rendered)
+
+    # -- estado de solo lectura -------------------------------------------------------------
+
+    @property
+    def total_pages(self) -> int:
+        return len(self._sizes_pt)
+
+    @property
+    def current_page(self) -> int:
+        return self._current_page
+
+    @property
+    def zoom_centi_percent(self) -> int:
+        return self._zoom.centi_percent
+
+    @property
+    def scheduler(self) -> RenderScheduler:
+        return self._scheduler
+
+    def has_document(self) -> bool:
+        return self._layout is not None
+
+    def page_size_px(self, page_index: int) -> tuple[int, int]:
+        """Tamaño de la página al zoom actual: el del marcador de posición."""
+        width_pt, height_pt = self._sizes_pt[page_index]
+        scale = self._zoom.scale
+        return max(1, round(width_pt * scale)), max(1, round(height_pt * scale))
+
+    def requested_window(self) -> range | None:
+        """Páginas que el visor pide ahora (visibles ± búfer); ``None`` sin documento."""
+        layout = self._layout
+        if layout is None:
+            return None
+        first, last = layout.visible_range(
+            self.verticalScrollBar().value() - MARGIN_PX, self.viewport().height()
+        )
+        return visible_window(first, last, self.total_pages, self._buffer)
+
+    # -- documento ---------------------------------------------------------------------------
+
+    def open_document(self, path: Path) -> None:
+        self._reset_state()
+        self._open_token = self._scheduler.open(path)
+
+    def close_document(self) -> None:
+        """Vacía la caché y libera el documento del motor (req. 13.10)."""
+        had_document = self._layout is not None or self._open_token != 0
+        if had_document:
+            self._scheduler.close()
+        self._open_token = 0
+        self._reset_state()
+        if had_document:
+            self.document_closed.emit()
+
+    def shutdown(self) -> None:
+        self.close_document()
+        self._scheduler.shutdown()
+
+    def _reset_state(self) -> None:
+        self._cache.clear()
+        self._sizes_pt = []
+        self._layout = None
+        self._widths_px = []
+        self._images.clear()
+        self._pending.clear()
+        self._failed.clear()
+        self._current_page = 0
+        self._update_scrollbars()
+        self.viewport().update()
+
+    def _on_opened(self, token: int, sizes: list[tuple[float, float]]) -> None:
+        if token != self._open_token:
+            return
+        self._sizes_pt = list(sizes)
+        self._rebuild_layout()
+        self._current_page = 1
+        self._set_scroll(0)
+        self.document_loaded.emit(len(sizes), list(sizes))
+        self.current_page_changed.emit(1)
+        self._refresh()
+
+    def _on_open_failed(self, token: int, error: object) -> None:
+        if token == self._open_token:
+            self.document_failed.emit(error)
+
+    # -- disposición y desplazamiento ---------------------------------------------------------
+
+    def _rebuild_layout(self) -> None:
+        if not self._sizes_pt:
+            self._layout = None
+            self._widths_px = []
+        else:
+            scale = self._zoom.scale
+            heights = [max(1, round(h * scale)) for _, h in self._sizes_pt]
+            self._widths_px = [max(1, round(w * scale)) for w, _ in self._sizes_pt]
+            self._layout = PageLayout(tuple(heights), gap_px=GAP_PX)
+        self._update_scrollbars()
+        self.viewport().update()
+
+    def _content_size(self) -> tuple[int, int]:
+        if self._layout is None:
+            return 0, 0
+        return (
+            max(self._widths_px) + 2 * MARGIN_PX,
+            self._layout.total_height_px + 2 * MARGIN_PX,
+        )
+
+    def _update_scrollbars(self) -> None:
+        width, height = self._content_size()
+        viewport = self.viewport()
+        vbar, hbar = self.verticalScrollBar(), self.horizontalScrollBar()
+        vbar.setRange(0, max(0, height - viewport.height()))
+        vbar.setPageStep(max(1, viewport.height()))
+        hbar.setRange(0, max(0, width - viewport.width()))
+        hbar.setPageStep(max(1, viewport.width()))
+
+    def _set_scroll(self, value: int) -> None:
+        self._programmatic_scroll = True
+        try:
+            self.verticalScrollBar().setValue(value)
+        finally:
+            self._programmatic_scroll = False
+
+    def _page_at_scroll(self) -> int:
+        """Página (base 1) que contiene el borde superior del viewport."""
+        layout = self._layout
+        if layout is None:
+            return 0
+        vbar = self.verticalScrollBar()
+        if vbar.maximum() > 0 and vbar.value() >= vbar.maximum():
+            return self.total_pages
+        first, _ = layout.visible_range(vbar.value() - MARGIN_PX, 1)
+        return first + 1
+
+    def _on_scrolled(self, _value: int) -> None:
+        if self._layout is None:
+            return
+        if not self._programmatic_scroll:
+            page = self._page_at_scroll()
+            if page != self._current_page:
+                self._current_page = page
+                self.current_page_changed.emit(page)
+        self._refresh()
+        self.viewport().update()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._update_scrollbars()
+        self._refresh()
+
+    def go_to_page(self, page: int) -> None:
+        """Desplaza hasta la página ``page`` (base 1), limitada al documento."""
+        layout = self._layout
+        if layout is None:
+            return
+        page = clamp_page(page, self.total_pages)
+        self._set_scroll(layout.tops[page - 1])
+        if page != self._current_page:
+            self._current_page = page
+            self.current_page_changed.emit(page)
+        self._refresh()
+        self.viewport().update()
+
+    # -- zoom ---------------------------------------------------------------------------------
+
+    def set_zoom(self, centi_percent: int) -> None:
+        """Cambia el zoom: descarta la caché de otros zooms y los trabajos en curso."""
+        level = clamp_zoom(ZoomLevel(centi_percent=max(1, centi_percent)), self._zoom_cfg)
+        if level == self._zoom:
+            return
+        anchor = self._anchor()
+        self._zoom = level
+        self._scheduler.bump_generation()
+        self._cache.invalidate_except(level.centi_percent)
+        self._images.clear()
+        self._pending.clear()
+        self._failed.clear()
+        self._rebuild_layout()
+        self._restore_anchor(anchor)
+        self.zoom_changed.emit(level.centi_percent)
+        self._refresh()
+
+    def zoom_in(self) -> None:
+        self.set_zoom(zoom_in(self._zoom, self._zoom_cfg).centi_percent)
+
+    def zoom_out(self) -> None:
+        self.set_zoom(zoom_out(self._zoom, self._zoom_cfg).centi_percent)
+
+    def fit_width(self) -> None:
+        """Ajusta el ancho de la página actual al ancho disponible del viewport."""
+        if self._layout is None:
+            return
+        page_index = max(0, self._current_page - 1)
+        available = max(1, self.viewport().width() - 2 * MARGIN_PX)
+        level = fit_width_zoom(self._sizes_pt[page_index][0], available, self._zoom_cfg)
+        self.set_zoom(level.centi_percent)
+
+    def _anchor(self) -> tuple[int, float] | None:
+        """Página superior y fracción ya recorrida de ella, para conservar la posición."""
+        layout = self._layout
+        if layout is None:
+            return None
+        page = max(0, self._current_page - 1)
+        offset = self.verticalScrollBar().value() - layout.tops[page]
+        return page, offset / layout.page_heights_px[page]
+
+    def _restore_anchor(self, anchor: tuple[int, float] | None) -> None:
+        layout = self._layout
+        if layout is None or anchor is None:
+            return
+        page, fraction = anchor
+        self._set_scroll(round(layout.tops[page] + fraction * layout.page_heights_px[page]))
+
+    # -- renderizado perezoso ------------------------------------------------------------------
+
+    def _window_to_request(self) -> list[int]:
+        """Visibles primero, luego el búfer; nunca más páginas que la capacidad de la caché."""
+        layout = self._layout
+        if layout is None:
+            return []
+        first, last = layout.visible_range(
+            self.verticalScrollBar().value() - MARGIN_PX, self.viewport().height()
+        )
+        window = visible_window(first, last, self.total_pages, self._buffer)
+        center = (first + last) / 2
+        ordered = sorted(window, key=lambda page: (not first <= page <= last, abs(page - center)))
+        return ordered[: max(1, self._cache.capacity)]
+
+    def _refresh(self) -> None:
+        if self._layout is None:
+            return
+        wanted = self._window_to_request()
+        keep = set(wanted)
+        for page in [page for page in self._images if page not in keep]:
+            del self._images[page]
+        zoom_key = self._zoom.centi_percent
+        generation = self._scheduler.generation
+        for page in wanted:
+            if page in self._failed:
+                continue
+            cached = self._cache.get((page, zoom_key))  # también la marca como reciente
+            if cached is not None:
+                if page not in self._images:
+                    self._images[page] = _to_image(cached)
+                    self.viewport().update()
+            elif page in self._images:
+                continue
+            elif (page, zoom_key, generation) not in self._pending:
+                self._pending.add((page, zoom_key, generation))
+                self._scheduler.submit(page, zoom_key, generation)
+
+    def _on_rendered(
+        self, page: int, zoom_key: int, generation: int, result: RenderedPage | None
+    ) -> None:
+        self._pending.discard((page, zoom_key, generation))
+        if self._layout is None or zoom_key != self._zoom.centi_percent:
+            return
+        failed = result is None
+        if should_store(
+            failed=failed,
+            result_generation=generation,
+            current_generation=self._scheduler.generation,
+        ):
+            assert result is not None
+            self._cache.put((page, zoom_key), result)
+            window = self.requested_window()
+            if window is not None and page in window:
+                self._images[page] = _to_image(result)
+        elif failed and generation == self._scheduler.generation:
+            self._failed.add(page)  # se muestra el indicador de error; no se guarda
+        self.viewport().update()
+
+    # -- pintado --------------------------------------------------------------------------------
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self.viewport())
+        painter.fillRect(event.rect(), _BACKGROUND)
+        layout = self._layout
+        if layout is None:
+            return
+        scroll_y = self.verticalScrollBar().value()
+        scroll_x = self.horizontalScrollBar().value()
+        width, _ = self._content_size()
+        left_pad = max(0, (self.viewport().width() - width) // 2)
+        first, last = layout.visible_range(scroll_y - MARGIN_PX, self.viewport().height())
+        for page in range(first, last + 1):
+            page_w = self._widths_px[page]
+            page_h = layout.page_heights_px[page]
+            x = left_pad + (width - page_w) // 2 - scroll_x
+            y = MARGIN_PX + layout.tops[page] - scroll_y
+            self._paint_page(painter, page, QRect(x, y, page_w, page_h))
+        painter.end()
+
+    def _paint_page(self, painter: QPainter, page: int, target: QRect) -> None:
+        image = self._images.get(page)
+        if image is not None:
+            painter.drawImage(target, image)
+            return
+        painter.fillRect(target, _PAGE_FILL)
+        painter.setPen(_PAGE_BORDER)
+        painter.drawRect(target.adjusted(0, 0, -1, -1))
+        if page in self._failed:
+            painter.setPen(_ERROR_TEXT)
+            text = strings_es.Viewer.PAGE_ERROR.format(page=page + 1)
+        else:
+            painter.setPen(_PLACEHOLDER_TEXT)
+            text = strings_es.Viewer.PAGE_PLACEHOLDER
+        painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)

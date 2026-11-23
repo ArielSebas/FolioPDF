@@ -46,7 +46,6 @@ QTabBar::tab:focus {
 
 /* Botones de herramienta (grandes, icono arriba y etiqueta debajo) */
 QToolButton#ribbonButton {
-    min-width: 72px;
     padding: 6px 8px;
     border: 1px solid transparent;
     border-radius: 4px;

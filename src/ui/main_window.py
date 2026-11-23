@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -17,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from application.messages_es import MessageCatalog
-from application.ports.pdf_engine import PdfInfo
+from application.ports.page_cache import PageCachePort
+from application.ports.pdf_engine import PdfEnginePort, PdfInfo
 from domain.config import ZoomConfig
 from domain.errors import FolioError, UnexpectedError
 from ui import strings_es
@@ -26,6 +28,8 @@ from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
+from ui.viewer.thumbnail_panel import ThumbnailPanel
+from ui.viewer.viewer_widget import ViewerWidget
 from ui.welcome.welcome_view import WelcomeView
 
 PdfValidator = Callable[[Path], PdfInfo]
@@ -79,9 +83,14 @@ class MainWindow(QMainWindow):
         pick_pdf: PdfPicker | None = None,
         show_message: MessageShower | None = None,
         catalog: MessageCatalog | None = None,
+        pdf_engine: PdfEnginePort | None = None,
+        page_cache: PageCachePort | None = None,
+        render_buffer: int = 2,
+        thumb_buffer: int = 5,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
-        diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt."""
+        diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
+        Con ``pdf_engine`` y ``page_cache`` se crean el visor y el panel de miniaturas."""
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
         self._document_path: Path | None = None
@@ -91,7 +100,10 @@ class MainWindow(QMainWindow):
         self._show_message = show_message if show_message is not None else self._default_message
         self._catalog = catalog if catalog is not None else MessageCatalog()
 
-        self.home_tab = HomeTab(zoom)
+        self._zoom_cfg = zoom if zoom is not None else ZoomConfig()
+        self.viewer: ViewerWidget | None = None
+        self.thumbnails: ThumbnailPanel | None = None
+        self.home_tab = HomeTab(self._zoom_cfg, self._catalog)
         self.merge_tab = MergeTab()
         self.organize_tab = SplitOrganizeTab()
         self.convert_tab = ConvertTab()
@@ -144,7 +156,83 @@ class MainWindow(QMainWindow):
         self.welcome_view.merge_requested.connect(self._on_welcome_merge)
         self.welcome_view.split_requested.connect(self._on_welcome_split)
         self.home_tab.open_requested.connect(self.prompt_open_pdf)
+        if pdf_engine is not None and page_cache is not None:
+            self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
+        self._create_shortcuts()
         self.set_document_open(None)
+
+    # -- visor y atajos -------------------------------------------------------------------
+
+    def _build_viewer(
+        self,
+        engine: PdfEnginePort,
+        cache: PageCachePort,
+        render_buffer: int,
+        thumb_buffer: int,
+    ) -> None:
+        viewer = ViewerWidget(engine, cache, self._zoom_cfg, render_buffer)
+        thumbnails = ThumbnailPanel(engine, thumb_buffer)
+        self.viewer = viewer
+        self.thumbnails = thumbnails
+        self.set_viewer_widget(viewer)
+        self.set_thumbnails_widget(thumbnails)
+        viewer.document_loaded.connect(self._on_document_loaded)
+        viewer.document_failed.connect(self._on_viewer_failed)
+        viewer.current_page_changed.connect(self._on_page_changed)
+        viewer.zoom_changed.connect(self.home_tab.set_zoom)
+        thumbnails.page_requested.connect(viewer.go_to_page)
+        nav = self.home_tab.nav_bar
+        nav.page_requested.connect(viewer.go_to_page)
+        nav.previous_requested.connect(lambda: viewer.go_to_page(viewer.current_page - 1))
+        nav.next_requested.connect(lambda: viewer.go_to_page(viewer.current_page + 1))
+        zoom_bar = self.home_tab.zoom_bar
+        zoom_bar.zoom_changed.connect(viewer.set_zoom)
+        zoom_bar.zoom_in_requested.connect(viewer.zoom_in)
+        zoom_bar.zoom_out_requested.connect(viewer.zoom_out)
+        zoom_bar.fit_width_requested.connect(viewer.fit_width)
+
+    def _create_shortcuts(self) -> None:
+        """Atajos de la ventana (un botón de una pestaña oculta no los recibiría)."""
+        self.shortcut_open = QShortcut(QKeySequence("Ctrl+O"), self)
+        self.shortcut_open.activated.connect(self.prompt_open_pdf)
+        self.shortcut_zoom_in = QShortcut(QKeySequence("Ctrl++"), self)
+        self.shortcut_zoom_in.activated.connect(self._zoom_in_by_shortcut)
+        self.shortcut_zoom_in_alt = QShortcut(QKeySequence("Ctrl+="), self)
+        self.shortcut_zoom_in_alt.activated.connect(self._zoom_in_by_shortcut)
+        self.shortcut_zoom_out = QShortcut(QKeySequence("Ctrl+-"), self)
+        self.shortcut_zoom_out.activated.connect(self._zoom_out_by_shortcut)
+
+    def _zoom_in_by_shortcut(self) -> None:
+        if self.viewer is not None and self.viewer.has_document() and not self._operation_running:
+            self.viewer.zoom_in()
+
+    def _zoom_out_by_shortcut(self) -> None:
+        if self.viewer is not None and self.viewer.has_document() and not self._operation_running:
+            self.viewer.zoom_out()
+
+    def _on_document_loaded(self, total: int, sizes: list[tuple[float, float]]) -> None:
+        if self.thumbnails is not None and self._document_path is not None:
+            self.thumbnails.set_document(self._document_path, sizes)
+            self.thumbnails.set_current_page(1)
+        self.home_tab.set_page_state(1, total)
+
+    def _on_page_changed(self, page: int) -> None:
+        if self.viewer is not None:
+            self.home_tab.set_page_state(page, self.viewer.total_pages)
+        if self.thumbnails is not None:
+            self.thumbnails.set_current_page(page)
+
+    def _on_viewer_failed(self, error: object) -> None:
+        folio_error = error if isinstance(error, FolioError) else UnexpectedError()
+        self._show_message(self._catalog.message_for(folio_error))
+        self.set_document_open(None)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.viewer is not None:
+            self.viewer.shutdown()
+        if self.thumbnails is not None:
+            self.thumbnails.shutdown()
+        super().closeEvent(event)
 
     # -- abrir documentos -----------------------------------------------------------------
 
@@ -174,6 +262,8 @@ class MainWindow(QMainWindow):
         except Exception:
             return self._catalog.message_for(UnexpectedError())
         self.set_document_open(path, info.page_count)
+        if self.viewer is not None:
+            self.viewer.open_document(path)
         self.document_opened.emit(path)
         return None
 
@@ -244,11 +334,15 @@ class MainWindow(QMainWindow):
         self.home_tab.set_document_open(is_open)
         self.organize_tab.set_document_open(is_open, total_pages)
         self.convert_tab.set_document_open(is_open)
-        if path is not None:
+        if path is None:
+            if self.viewer is not None:
+                self.viewer.close_document()
+            if self.thumbnails is not None:
+                self.thumbnails.clear_document()
+            self.setWindowTitle(strings_es.MainWindow.TITLE)
+        else:
             self.home_tab.set_page_state(current_page, total_pages)
             self.setWindowTitle(strings_es.MainWindow.DOCUMENT_TITLE.format(name=path.name))
-        else:
-            self.setWindowTitle(strings_es.MainWindow.TITLE)
 
     def set_operation_running(self, running: bool) -> None:
         """Bloquea las herramientas durante una operación; "Sugerencias" sigue disponible."""

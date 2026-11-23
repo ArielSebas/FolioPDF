@@ -1,0 +1,86 @@
+"""Barra de zoom: slider con límites de la configuración, porcentaje y "Ajustar al ancho"."""
+from __future__ import annotations
+
+from typing import Final
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QStyle, QWidget
+
+from domain.config import ZoomConfig
+from ui import strings_es
+from ui.ribbon.tool_button import RibbonToolButton
+
+_CENTI: Final = 100  # el dominio expresa el zoom en centésimas de porcentaje
+_DEFAULT_ZOOM_CENTI: Final = 10_000
+
+
+class ZoomBar(QWidget):
+    zoom_changed = Signal(int)  # centésimas de porcentaje, por acción de la persona
+    zoom_in_requested = Signal()
+    zoom_out_requested = Signal()
+    fit_width_requested = Signal()
+
+    def __init__(self, zoom: ZoomConfig | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        ribbon = strings_es.Ribbon
+        self.zoom_out_button = RibbonToolButton(ribbon.ZOOM_OUT, QStyle.StandardPixmap.SP_ArrowDown)
+        self.zoom_in_button = RibbonToolButton(ribbon.ZOOM_IN, QStyle.StandardPixmap.SP_ArrowUp)
+        self.fit_width_button = RibbonToolButton(
+            ribbon.FIT_WIDTH, QStyle.StandardPixmap.SP_FileDialogDetailedView
+        )
+        self.zoom_out_button.set_compact()
+        self.zoom_in_button.set_compact()
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setAccessibleName(strings_es.Viewer.ZOOM_LABEL)
+        self.slider.setMinimumWidth(100)
+        self.percent_label = QLabel()
+        self.percent_label.setMinimumWidth(48)
+        self._updating = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (
+            self.zoom_out_button,
+            self.slider,
+            self.percent_label,
+            self.zoom_in_button,
+            self.fit_width_button,
+        ):
+            layout.addWidget(widget)
+
+        self.configure(zoom if zoom is not None else ZoomConfig())
+        self.zoom_in_button.clicked.connect(self.zoom_in_requested)
+        self.zoom_out_button.clicked.connect(self.zoom_out_requested)
+        self.fit_width_button.clicked.connect(self.fit_width_requested)
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        self.set_document_open(False)
+
+    def configure(self, zoom: ZoomConfig) -> None:
+        """Límites y paso del slider (en porcentaje entero) tomados de la configuración."""
+        step = max(1, zoom.step_centi_percent // _CENTI)
+        self._updating = True
+        self.slider.setRange(zoom.min_centi_percent // _CENTI, zoom.max_centi_percent // _CENTI)
+        self.slider.setSingleStep(step)
+        self.slider.setPageStep(step)
+        self._updating = False
+        self.set_zoom(min(max(_DEFAULT_ZOOM_CENTI, zoom.min_centi_percent), zoom.max_centi_percent))
+
+    def set_zoom(self, centi_percent: int) -> None:
+        """Refleja el zoom actual sin emitir ``zoom_changed``."""
+        self._updating = True
+        self.slider.setValue(round(centi_percent / _CENTI))
+        self._updating = False
+        self._show_percent(self.slider.value())
+
+    def set_document_open(self, document_open: bool) -> None:
+        for button in (self.zoom_out_button, self.zoom_in_button, self.fit_width_button):
+            button.set_document_open(document_open)
+        self.slider.setEnabled(document_open)
+
+    def _show_percent(self, percent: int) -> None:
+        self.percent_label.setText(strings_es.Viewer.ZOOM_PERCENT.format(percent=percent))
+
+    def _on_slider_changed(self, percent: int) -> None:
+        self._show_percent(percent)
+        if not self._updating:
+            self.zoom_changed.emit(percent * _CENTI)

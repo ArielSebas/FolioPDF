@@ -2,15 +2,23 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QFocusEvent, QKeySequence
+from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import QApplication, QStyle, QToolButton, QToolTip, QWidget
 
 from ui import strings_es
 from ui.strings_es import ToolText
 
 
+DEFAULT_MIN_WIDTH = 72
+COMPACT_MIN_WIDTH = 36
+
+
 class RibbonToolButton(QToolButton):
-    """Icono arriba y etiqueta debajo. El tooltip incluye el atajo cuando existe (req. 15.12)."""
+    """Icono arriba y etiqueta debajo. El tooltip incluye el atajo cuando existe (req. 15.12).
+
+    El atajo solo se muestra: se registra en la ventana principal, porque un botón de una
+    pestaña oculta no recibe atajos.
+    """
 
     def __init__(
         self,
@@ -22,6 +30,7 @@ class RibbonToolButton(QToolButton):
         self.tool = tool
         self._blocked_reason: str | None = None
         self.setObjectName("ribbonButton")
+        self.setMinimumWidth(DEFAULT_MIN_WIDTH)
         self.setText(tool.label)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -29,10 +38,13 @@ class RibbonToolButton(QToolButton):
             style = QApplication.style()
             if style is not None:
                 self.setIcon(style.standardIcon(icon))
-        if tool.shortcut is not None:
-            self.setShortcut(QKeySequence(tool.shortcut))
         self.setToolTip(tool.tooltip_with_shortcut())
         self.setAccessibleName(tool.label)
+
+    def set_compact(self) -> None:
+        """Solo icono (la etiqueta y el atajo quedan en el tooltip) para ahorrar ancho."""
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.setMinimumWidth(COMPACT_MIN_WIDTH)
 
     @property
     def blocked_reason(self) -> str | None:
