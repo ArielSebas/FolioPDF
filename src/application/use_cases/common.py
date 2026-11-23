@@ -1,7 +1,8 @@
 """Piezas compartidas por los casos de uso de escritura."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+import ntpath
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
@@ -12,10 +13,13 @@ from application.progress import ProgressCallback
 from domain.errors import (
     DestinationExistsError,
     DestinationIsSourceError,
+    EmptyRange,
     FolioError,
+    InvalidRangeSyntax,
+    InvertedRange,
     UnexpectedError,
 )
-from domain.paths import same_path, validate_windows_path
+from domain.paths import alternative_name, same_path, validate_windows_path
 from domain.progress import ProgressUpdate
 
 
@@ -77,3 +81,23 @@ def scaled_progress(
         progress(ProgressUpdate.of(done, total, update.stage))
 
     return report
+
+@contextmanager
+def range_errors_with_total(total_pages: int) -> Iterator[None]:
+    """Añade el total de páginas a los errores de rango que no lo traen, para el mensaje."""
+    try:
+        yield
+    except (EmptyRange, InvertedRange, InvalidRangeSyntax) as error:
+        error.params = {**error.params, "total": total_pages}
+        raise
+
+
+def unique_folder_name(stem: str, label: str, existing: Collection[str]) -> str:
+    """``<stem> (<label>)``, o con sufijo ``(n)`` si ya existe una carpeta o archivo así.
+
+    La comparación no distingue mayúsculas y minúsculas.
+    """
+    base = f"{stem} ({label})"
+    if ntpath.normcase(base) not in {ntpath.normcase(name) for name in existing}:
+        return base
+    return alternative_name(base, existing=set(existing))

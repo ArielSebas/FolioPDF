@@ -1,7 +1,6 @@
 """Cortar un PDF en varios, uno por rango, dentro de una carpeta nueva."""
 from __future__ import annotations
 
-import ntpath
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,11 +9,17 @@ from application.cancellation import CancellationToken
 from application.ports.file_store import FileStorePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.progress import ProgressCallback
-from application.use_cases.common import OperationResult, controlled_errors, scaled_progress
+from application.use_cases.common import (
+    OperationResult,
+    controlled_errors,
+    range_errors_with_total,
+    scaled_progress,
+    unique_folder_name,
+)
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.operations import build_split_plan
-from domain.paths import alternative_name, validate_windows_path
+from domain.paths import validate_windows_path
 
 MIN_NUMBER_DIGITS = 3
 
@@ -26,14 +31,6 @@ class SplitRequest:
     source: Path
     output_parent: Path
     range_texts: Sequence[str]
-
-
-def unique_folder_name(stem: str, existing: frozenset[str]) -> str:
-    """``<stem> (cortado)``, o con sufijo ``(n)`` si ya existe una carpeta o archivo así."""
-    base = f"{stem} (cortado)"
-    if ntpath.normcase(base) not in {ntpath.normcase(name) for name in existing}:
-        return base
-    return alternative_name(base, existing)
 
 
 class SplitPdf:
@@ -53,9 +50,10 @@ class SplitPdf:
         self, request: SplitRequest, progress: ProgressCallback, token: CancellationToken
     ) -> OperationResult:
         info = self._validator.execute(request.source)
-        plan = build_split_plan(list(request.range_texts), info.page_count)
+        with range_errors_with_total(info.page_count):
+            plan = build_split_plan(list(request.range_texts), info.page_count)
         folder_name = unique_folder_name(
-            request.source.stem, self._files.list_names(request.output_parent)
+            request.source.stem, "cortado", self._files.list_names(request.output_parent)
         )
         final_dir = request.output_parent / folder_name
         validate_windows_path(str(final_dir), self._config.max_path_length)

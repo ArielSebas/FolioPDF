@@ -23,6 +23,7 @@ class ErrorCode(StrEnum):
     INVALID_ANGLE = "INVALID_ANGLE"
     INVALID_MERGE_COUNT = "INVALID_MERGE_COUNT"
     INVALID_JPG_QUALITY = "INVALID_JPG_QUALITY"
+    INVALID_IMAGE_COUNT = "INVALID_IMAGE_COUNT"
     INVALID_PAGE_INPUT = "INVALID_PAGE_INPUT"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
@@ -46,6 +47,7 @@ class ErrorCode(StrEnum):
     NO_SCANNED_PAGES = "NO_SCANNED_PAGES"
     IMAGE_DECODE = "IMAGE_DECODE"
     IMAGE_TOO_LARGE_DPI = "IMAGE_TOO_LARGE_DPI"
+    CLIPBOARD_FAILED = "CLIPBOARD_FAILED"
     OPERATION_CANCELLED = "OPERATION_CANCELLED"
     UNEXPECTED = "UNEXPECTED"
 
@@ -274,6 +276,17 @@ class InvalidJpgQualityError(DomainError):
         )
 
 
+class InvalidImageCountError(DomainError):
+    def __init__(self, count: int, minimum: int, maximum: int) -> None:
+        self.count = count
+        self.minimum = minimum
+        self.maximum = maximum
+        super().__init__(
+            ErrorCode.INVALID_IMAGE_COUNT,
+            {"count": count, "minimum": minimum, "maximum": maximum},
+        )
+
+
 class InvalidPageInputError(DomainError):
     def __init__(self, total: int) -> None:
         """La entrada de página no es un entero entre 1 y ``total`` (ambos incluidos)."""
@@ -309,6 +322,11 @@ class InvalidFeedbackCategoryError(DomainError):
         super().__init__(
             ErrorCode.FEEDBACK_CATEGORY_INVALID, {"category": repr(category)[:40]}
         )
+
+
+class ClipboardError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.CLIPBOARD_FAILED)
 
 
 # --- Control de ejecución ----------------------------------------------------------

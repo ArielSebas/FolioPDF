@@ -15,6 +15,7 @@ from application.use_cases.common import (
     ResultNotice,
     check_destination,
     controlled_errors,
+    range_errors_with_total,
 )
 from application.use_cases.ocr_pipeline import OcrPipeline, PipelineProgress
 from application.use_cases.validate_input import ValidateInputFile
@@ -63,11 +64,12 @@ class ConvertToWord:
         self, request: WordRequest, progress: ProgressCallback, token: CancellationToken
     ) -> OperationResult:
         info = self._validator.execute(request.source)
-        indices = (
-            list(range(info.page_count))
-            if request.range_text is None
-            else parse_page_ranges(request.range_text, info.page_count)
-        )
+        with range_errors_with_total(info.page_count):
+            indices = (
+                list(range(info.page_count))
+                if request.range_text is None
+                else parse_page_ranges(request.range_text, info.page_count)
+            )
         check_destination(
             self._files,
             request.destination,

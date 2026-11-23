@@ -65,10 +65,27 @@ def _page_out_of_bounds(params: ErrorParams) -> str:
     )
 
 
+def _total_hint(params: ErrorParams) -> str:
+    total = _int(params, "total")
+    if total is None:
+        return ""
+    return f" El documento tiene {_pages(total)}: indica páginas entre 1 y {total}."
+
+
+def _empty_range(params: ErrorParams) -> str:
+    return (
+        "No indicaste ningún rango de páginas. Escribe las páginas, por ejemplo: 1-3, 5."
+        + _total_hint(params)
+    )
+
+
 def _inverted_range(params: ErrorParams) -> str:
     rng = params.get("range")
     shown = f" «{rng}»" if rng else ""
-    return f"El rango{shown} está al revés: la primera página debe ser menor o igual que la última."
+    return (
+        f"El rango{shown} está al revés: la primera página debe ser menor o igual que la última."
+        + _total_hint(params)
+    )
 
 
 def _range_syntax(params: ErrorParams) -> str:
@@ -76,9 +93,9 @@ def _range_syntax(params: ErrorParams) -> str:
     where = f" en el carácter {position}" if position is not None else ""
     return (
         f"No se entiende el rango de páginas{where}. "
-        "Usa números, guiones y comas, por ejemplo: 1-3, 5, 8-10."
+        "Usa números, guiones y comas, por ejemplo: 1-3, 5."
+        + _total_hint(params)
     )
-
 
 def _invalid_total(params: ErrorParams) -> str:
     return "El documento no tiene páginas que procesar. Abre otro archivo."
@@ -90,6 +107,14 @@ def _invalid_merge_count(params: ErrorParams) -> str:
     if minimum is None or maximum is None:
         return "La cantidad de archivos a unir no es válida. Revisa la lista."
     return f"Para unir necesitas entre {minimum} y {maximum} archivos PDF. Ajusta la lista."
+
+
+def _invalid_image_count(params: ErrorParams) -> str:
+    minimum = _int(params, "minimum")
+    maximum = _int(params, "maximum")
+    if minimum is None or maximum is None:
+        return "La cantidad de imágenes no es válida. Revisa la lista."
+    return f"Para crear el PDF necesitas entre {minimum} y {maximum} imágenes. Ajusta la lista."
 
 
 def _invalid_jpg_quality(params: ErrorParams) -> str:
@@ -216,9 +241,7 @@ def _constant(text: str) -> _Builder:
 
 
 _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
-    ErrorCode.EMPTY_RANGE: _constant(
-        "No indicaste ningún rango de páginas. Escribe las páginas, por ejemplo: 1-3, 5."
-    ),
+    ErrorCode.EMPTY_RANGE: _empty_range,
     ErrorCode.INVERTED_RANGE: _inverted_range,
     ErrorCode.PAGE_OUT_OF_BOUNDS: _page_out_of_bounds,
     ErrorCode.RANGE_SYNTAX: _range_syntax,
@@ -231,6 +254,10 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.INVALID_MERGE_COUNT: _invalid_merge_count,
     ErrorCode.INVALID_JPG_QUALITY: _invalid_jpg_quality,
     ErrorCode.INVALID_PAGE_INPUT: _invalid_page_input,
+    ErrorCode.INVALID_IMAGE_COUNT: _invalid_image_count,
+    ErrorCode.CLIPBOARD_FAILED: _constant(
+        "No se pudo copiar el mensaje al portapapeles. Inténtalo de nuevo o escríbelo a mano."
+    ),
     ErrorCode.FEEDBACK_EMPTY: _constant("Escribe tu sugerencia antes de enviarla."),
     ErrorCode.FEEDBACK_TOO_LONG: _feedback_too_long,
     ErrorCode.FEEDBACK_CATEGORY_INVALID: _constant(

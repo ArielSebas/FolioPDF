@@ -5,7 +5,7 @@ from application.cancellation import CancellationToken
 from application.ports.file_store import FileStorePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.progress import ProgressCallback
-from application.use_cases.common import OperationResult
+from application.use_cases.common import OperationResult, range_errors_with_total
 from application.use_cases.extract_pages import PageSelectionRequest, PageWriter
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
@@ -31,6 +31,7 @@ class DeletePages:
         token: CancellationToken,
     ) -> OperationResult:
         info = self._validator.execute(request.source)
-        plan = build_delete_plan(request.range_text, info.page_count)
+        with range_errors_with_total(info.page_count):
+            plan = build_delete_plan(request.range_text, info.page_count)
         size = self._files.stat_input(request.source).size_bytes
         return self._writer.write(request, plan.kept, size, progress, token)

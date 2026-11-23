@@ -8,7 +8,12 @@ from application.cancellation import CancellationToken
 from application.ports.file_store import FileStorePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.progress import ProgressCallback
-from application.use_cases.common import OperationResult, check_destination, controlled_errors
+from application.use_cases.common import (
+    OperationResult,
+    check_destination,
+    controlled_errors,
+    range_errors_with_total,
+)
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.operations import build_rotate_plan
@@ -47,7 +52,8 @@ class RotatePages:
                 current = [
                     self._engine.page_rotation(doc, index) for index in range(info.page_count)
                 ]
-                plan = build_rotate_plan(request.angle, request.range_text, current)
+                with range_errors_with_total(info.page_count):
+                    plan = build_rotate_plan(request.angle, request.range_text, current)
                 check_destination(
                     self._files,
                     request.destination,
