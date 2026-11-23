@@ -187,10 +187,12 @@ class InputUnreadableError(DomainError):
 
 
 class PathInvalidError(DomainError):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, detail: str | int = "") -> None:
+        """``reason`` es un identificador estable (p. ej. ``TOO_LONG``) y ``detail`` el dato
+        que lo explica: el carácter, el nombre reservado o la longitud."""
         self.reason = reason
-        super().__init__(ErrorCode.PATH_INVALID, {"reason": reason})
-
+        self.detail = detail
+        super().__init__(ErrorCode.PATH_INVALID, {"reason": reason, "detail": detail})
 
 class DestinationIsSourceError(DomainError):
     def __init__(self) -> None:
