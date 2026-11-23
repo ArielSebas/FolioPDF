@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "folio-pdf"
+version = "0.1.0"
+description = "FolioPDF: operaciones sobre PDF 100% offline"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6",
+    "PyMuPDF",
+    "pdf2docx",
+    "Pillow",
+    "pydantic>=2,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "hypothesis",
+    "mypy",
+    "pytest-qt",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+mypy_path = "src"
+files = ["src"]
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-m 'not benchmark'"
+markers = [
+    "integration: pruebas de integración con adaptadores reales",
+    "requires_tesseract: requiere Tesseract OCR instalado",
+    "ui: pruebas de interfaz (requieren pytest-qt)",
+    "benchmark: mediciones de rendimiento opcionales, excluidas por defecto",
+]
