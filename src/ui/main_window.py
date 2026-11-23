@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QMainWindow,
-    QMessageBox,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -23,6 +22,7 @@ from application.ports.pdf_engine import PdfEnginePort, PdfInfo
 from domain.config import ZoomConfig
 from domain.errors import FolioError, UnexpectedError
 from ui import strings_es
+from ui.dialogs.message_box import show_error
 from ui.ribbon.ribbon_widget import RibbonWidget
 from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
@@ -308,7 +308,7 @@ class MainWindow(QMainWindow):
         return Path(selected) if selected else None
 
     def _default_message(self, text: str) -> None:
-        QMessageBox.warning(self, strings_es.Dialogs.ERROR_TITLE, text)
+        show_error(self, text)
 
     # -- estado -------------------------------------------------------------------------
 

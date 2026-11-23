@@ -157,6 +157,64 @@ class Dialogs:
     PROGRESS_PERCENT: Final = "{percent} %"
 
 
+class RangeDialog:
+    TITLE: Final = "Elegir páginas"
+    PROMPT: Final = "Escribe las páginas, por ejemplo: 1-3, 5"
+    OPTIONAL_HINT: Final = "Si lo dejas vacío se usan todas las páginas."
+    TOTAL_HINT: Final = "El documento tiene {total} páginas."
+
+
+class ConflictDialog:
+    TITLE: Final = "El archivo ya existe"
+    TEXT: Final = "Ya existe un archivo llamado «{name}» en esa carpeta. ¿Qué quieres hacer?"
+    ALTERNATIVE: Final = "Nombre alternativo: «{name}»"
+    REPLACE: Final = "Reemplazar"
+    USE_ALTERNATIVE: Final = "Usar nombre alternativo"
+    CANCEL: Final = "Cancelar"
+    LOCKED_TITLE: Final = "No se pudo guardar"
+    LOCKED_TEXT: Final = (
+        "No se pudo guardar el archivo. Ciérralo en el otro programa o elige otro nombre."
+    )
+    RETRY: Final = "Reintentar"
+    CHOOSE_OTHER_NAME: Final = "Elegir otro nombre"
+
+
+class OcrUnavailableDialog:
+    TITLE: Final = "Reconocimiento de texto no disponible"
+    CONTINUE_WITHOUT_OCR: Final = "Continuar sin OCR"
+    CANCEL: Final = "Cancelar"
+
+
+class WordDialog:
+    RANGE_LABEL: Final = "Páginas (vacío = todas):"
+    SCANNED_WARNING: Final = (
+        "Hay {count} páginas escaneadas. Sin OCR quedarán como imágenes en el documento de Word."
+    )
+    CONFIRM_TITLE: Final = "Páginas escaneadas"
+    CONFIRM_TEXT: Final = "Las páginas escaneadas no tendrán texto editable. ¿Quieres continuar?"
+    CONTINUE: Final = "Continuar"
+    CONVERT: Final = "Convertir"
+
+
+class ImageExportDialog:
+    TITLE: Final = "PDF a imágenes"
+    FORMAT_LABEL: Final = "Formato:"
+    FORMAT_PNG: Final = "PNG"
+    FORMAT_JPG: Final = "JPG"
+    QUALITY_LABEL: Final = "Calidad:"
+    QUALITY_SCREEN: Final = "Pantalla (96 DPI)"
+    QUALITY_STANDARD: Final = "Estándar (150 DPI)"
+    QUALITY_HIGH: Final = "Alta (300 DPI)"
+    JPG_QUALITY_LABEL: Final = "Calidad JPG (1 a 100):"
+    RANGE_LABEL: Final = "Páginas (vacío = todas):"
+    EXPORT: Final = "Exportar"
+
+
+class Lists:
+    IMAGES_HINT: Final = "Arrastra aquí tus imágenes PNG o JPG. Puedes cambiar su orden arrastrándolas."
+    LIMIT_REACHED: Final = "Se alcanzó el máximo de {max} archivos. Se omitieron los demás."
+
+
 class Confirmation:
     SUCCESS: Final = "Listo. La operación terminó correctamente."
     PATH_LABEL: Final = "Se guardó en:"
