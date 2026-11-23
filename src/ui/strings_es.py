@@ -47,6 +47,7 @@ class Ribbon:
     FIT_WIDTH: Final = ToolText("Ajustar al ancho", "Ajusta la página al ancho de la ventana")
 
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en un solo archivo")
+    ADD_FILES: Final = ToolText("Agregar", "Agrega PDFs a la lista para unirlos")
     MOVE_UP: Final = ToolText("Subir", "Sube el archivo seleccionado en la lista")
     MOVE_DOWN: Final = ToolText("Bajar", "Baja el archivo seleccionado en la lista")
     REMOVE_FILE: Final = ToolText("Quitar", "Quita el archivo seleccionado de la lista")
@@ -61,13 +62,31 @@ class Ribbon:
     TO_IMAGES: Final = ToolText("PDF a imágenes", "Guarda cada página como imagen PNG o JPG")
     FROM_IMAGES: Final = ToolText("Imágenes a PDF", "Crea un PDF a partir de imágenes PNG o JPG")
 
+    MERGE_NEEDS_TWO_TOOLTIP: Final = "Agrega al menos 2 PDFs a la lista para poder unirlos"
+    MERGE_LIST_HINT: Final = "Arrastra aquí tus PDFs. Puedes cambiar su orden arrastrándolos."
+    PAGE_INDICATOR: Final = "{current} / {total}"
+    RANGE_PLACEHOLDER: Final = "Ejemplo: 1-3, 5"
+    RANGE_TOTAL_HINT: Final = "de {total} páginas"
+    RANGE_LABEL: Final = "Páginas:"
+    ROTATE_ANGLE_LABEL: Final = "Giro:"
+    ROTATE_OPTIONS: Final = (
+        ("90° a la derecha", 90),
+        ("180°", 180),
+        ("90° a la izquierda", -90),
+    )
+
     TOOLS: Final = (
         OPEN, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH,
-        MERGE, MOVE_UP, MOVE_DOWN, REMOVE_FILE,
+        MERGE, ADD_FILES, REMOVE_FILE,
         SPLIT, EXTRACT, DELETE, ROTATE,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         FEEDBACK,
     )  # fmt: skip
+
+
+class MainWindow:
+    TITLE: Final = "FolioPDF"
+    DOCUMENT_TITLE: Final = "{name} - FolioPDF"
 
 
 class Welcome:
