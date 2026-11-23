@@ -5,8 +5,6 @@ binario en ``FOLIO_TESSERACT``/``FOLIO_TESSDATA``, en ``third_party/tesseract`` 
 """
 from __future__ import annotations
 
-import os
-import shutil
 from pathlib import Path
 
 import pymupdf
@@ -19,39 +17,11 @@ from infrastructure.files.atomic_file_store import AtomicFileStore
 from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
 from infrastructure.process.subprocess_runner import SubprocessRunner
 from infrastructure.system.clock import SystemClock, SystemSleeper
+from tests.support.tesseract_locator import locate_tesseract
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_tesseract]
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 DPI = 300
-
-
-def locate() -> tuple[Path, Path] | str:
-    """Devuelve ``(binario, tessdata)`` o el motivo por el que no se puede ejecutar."""
-    candidates: list[Path] = []
-    if os.environ.get("FOLIO_TESSERACT"):
-        candidates.append(Path(os.environ["FOLIO_TESSERACT"]))
-    candidates.extend((REPO_ROOT / "third_party" / "tesseract").glob("tesseract*.exe"))
-    found = shutil.which("tesseract")
-    if found:
-        candidates.append(Path(found))
-    exe = next((c for c in candidates if c.is_file()), None)
-    if exe is None:
-        return "Tesseract no está instalado (FOLIO_TESSERACT, third_party/tesseract o PATH)"
-    options = [os.environ.get("FOLIO_TESSDATA"), exe.parent / "tessdata", REPO_ROOT / "third_party" / "tesseract" / "tessdata"]
-    for option in options:
-        if option and Path(option).is_dir():
-            tessdata = Path(option)
-            missing = [
-                lang
-                for lang in ("spa", "eng")
-                if not (tessdata / f"{lang}.traineddata").is_file()
-                or (tessdata / f"{lang}.traineddata").stat().st_size == 0
-            ]
-            if not missing:
-                return exe, tessdata
-            return f"faltan los datos de idioma {missing} en {tessdata}"
-    return f"no se encontró la carpeta tessdata junto a {exe}"
 
 
 def sample_png() -> bytes:
@@ -64,7 +34,7 @@ def sample_png() -> bytes:
 
 
 def test_recognizes_known_text_with_boxes_in_tolerance(tmp_path: Path) -> None:
-    located = locate()
+    located = locate_tesseract()
     if isinstance(located, str):
         pytest.skip(located)
     exe, tessdata = located
