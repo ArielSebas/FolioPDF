@@ -1,0 +1,115 @@
+"""Punto de entrada de la interfaz: ``run(container, paths)`` (contrato de ``folio_app``)."""
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Protocol
+
+from PySide6.QtWidgets import QApplication
+
+from application.messages_es import MessageCatalog
+from application.operation_registry import OperationRegistry
+from application.ports.feedback import FeedbackPort
+from application.ports.file_store import FileStorePort
+from application.ports.page_cache import PageCachePort
+from application.ports.pdf_engine import PdfEnginePort
+from application.use_cases.send_feedback import CopyFeedback, SendFeedback
+from application.use_cases.validate_input import ValidateInputFile
+from domain.config import AppConfig
+from domain.feedback import is_valid_email
+from ui.adapters.qt_clipboard import QtClipboard
+from ui.adapters.qt_shell_opener import QtShellOpener
+from ui.main_window import MainWindow
+from ui.operation_controller import Dialogs, FeedbackServices, OperationController, UseCases
+from ui.qt_dialogs import QtDialogs
+from ui.styles.loader import apply_stylesheet
+from ui.workers.qt_operation_runner import QtOperationRunner
+
+EXIT_OK = 0
+
+
+class UiContainer(UseCases, Protocol):
+    """Lo que la interfaz necesita de la composición (``folio_app.bootstrap.AppContainer``).
+
+    Se declara aquí para que ``ui`` no dependa de ``folio_app`` ni de ``infrastructure``.
+    """
+
+    @property
+    def config(self) -> AppConfig: ...
+    @property
+    def app_version(self) -> str: ...
+    @property
+    def pdf_engine(self) -> PdfEnginePort: ...
+    @property
+    def page_cache(self) -> PageCachePort: ...
+    @property
+    def files(self) -> FileStorePort: ...
+    @property
+    def feedback(self) -> FeedbackPort: ...
+    @property
+    def validate_input(self) -> ValidateInputFile: ...
+
+
+def build_main_window(
+    container: UiContainer, dialogs: Dialogs | None = None
+) -> tuple[MainWindow, OperationController]:
+    """Crea la ventana y el controlador con todo el cableado. No muestra nada ni entra en el
+    bucle de eventos (así se puede probar con una ``QApplication`` sin pantalla)."""
+    config = container.config
+    catalog = MessageCatalog()
+    window = MainWindow(
+        config.zoom,
+        validate_pdf=lambda path: container.validate_input.execute(path),
+        catalog=catalog,
+        pdf_engine=container.pdf_engine,
+        page_cache=container.page_cache,
+        render_buffer=config.render_buffer_pages,
+        thumb_buffer=config.thumb_buffer,
+        shell_opener=QtShellOpener(),
+    )
+    runner = QtOperationRunner(
+        OperationRegistry(), catalog, shutdown_wait_s=config.shutdown_wait_s, parent=window
+    )
+    feedback = FeedbackServices(
+        send=SendFeedback(container.feedback),
+        copy=CopyFeedback(QtClipboard()),
+        app_version=container.app_version,
+        mail_configured=is_valid_email(config.developer_email),
+    )
+    chosen_dialogs = (
+        dialogs
+        if dialogs is not None
+        else QtDialogs(
+            window,
+            catalog,
+            max_image_side_px=config.max_image_side_px,
+            max_images=config.max_images,
+        )
+    )
+    controller = OperationController(
+        window,
+        runner,
+        container,
+        container.files,
+        feedback,
+        chosen_dialogs,
+        max_image_side_px=config.max_image_side_px,
+        catalog=catalog,
+    )
+    window.bind_operations(controller)
+    return window, controller
+
+
+def run(container: UiContainer, paths: Sequence[Path]) -> int:
+    """Abre la ventana principal. ``paths`` son los PDF recibidos al iniciar (asociación
+    ``.pdf``): se abre el primero que sea válido."""
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    if isinstance(app, QApplication):
+        apply_stylesheet(app)
+    window, _controller = build_main_window(container)
+    window.show()
+    for path in paths:
+        if window.open_pdf(path):
+            break
+    return app.exec()

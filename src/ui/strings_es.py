@@ -210,6 +210,31 @@ class ImageExportDialog:
     EXPORT: Final = "Exportar"
 
 
+class ImagesToPdfDialog:
+    TITLE: Final = "Imágenes a PDF"
+    ADD: Final = "Agregar imágenes"
+    REMOVE: Final = "Quitar"
+    CREATE: Final = "Crear PDF"
+    PICK_TITLE: Final = "Elegir imágenes"
+    PICK_FILTER: Final = "Imágenes (*.png *.jpg *.jpeg)"
+
+
+class FileDialogs:
+    PDF_FILTER: Final = "Archivos PDF (*.pdf)"
+    WORD_FILTER: Final = "Documentos de Word (*.docx)"
+    SAVE_PDF_TITLE: Final = "Guardar PDF como"
+    SAVE_WORD_TITLE: Final = "Guardar documento de Word como"
+    PICK_PDFS_TITLE: Final = "Agregar PDFs"
+    CHOOSE_FOLDER_TITLE: Final = "Elegir la carpeta donde guardar"
+    NO_SCANNED_TITLE: Final = "Sin páginas escaneadas"
+    SUFFIX_MERGED: Final = "unido"
+    SUFFIX_EXTRACTED: Final = "extraído"
+    SUFFIX_DELETED: Final = "editado"
+    SUFFIX_ROTATED: Final = "girado"
+    SUFFIX_SEARCHABLE: Final = "buscable"
+    IMAGES_PDF_NAME: Final = "imágenes"
+
+
 class Lists:
     IMAGES_HINT: Final = "Arrastra aquí tus imágenes PNG o JPG. Puedes cambiar su orden arrastrándolas."
     LIMIT_REACHED: Final = "Se alcanzó el máximo de {max} archivos. Se omitieron los demás."

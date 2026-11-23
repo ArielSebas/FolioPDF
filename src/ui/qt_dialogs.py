@@ -1,0 +1,127 @@
+"""Implementación de ``Dialogs`` con los diálogos reales de Qt."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
+
+from application.messages_es import MessageCatalog
+from domain.images import ImageExportOptions
+from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
+from ui import strings_es
+from ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog, LockedChoice, LockedDialog
+from ui.dialogs.feedback_dialog import FeedbackDialog
+from ui.dialogs.image_export_dialog import ImageExportDialog
+from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
+from ui.dialogs.message_box import show_error, show_info
+from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
+from ui.dialogs.word_options_dialog import WordOptionsDialog
+from ui.operation_controller import FeedbackServices
+from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
+
+
+class QtDialogs:
+    def __init__(
+        self,
+        parent: QWidget,
+        catalog: MessageCatalog | None = None,
+        *,
+        max_image_side_px: int | None = None,
+        max_images: int = DEFAULT_MAX_IMAGES,
+    ) -> None:
+        self._parent = parent
+        self._catalog = catalog if catalog is not None else MessageCatalog()
+        self._max_side = max_image_side_px
+        self._max_images = max_images
+
+    def save_file(self, title: str, suggested: Path, file_filter: str) -> Path | None:
+        # Sin confirmación propia de Qt: el aviso de "ya existe" lo gestiona ``ConflictDialog``.
+        selected, _ = QFileDialog.getSaveFileName(
+            self._parent,
+            title,
+            str(suggested),
+            file_filter,
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        return Path(selected) if selected else None
+
+    def choose_folder(self, title: str, start: Path) -> Path | None:
+        selected = QFileDialog.getExistingDirectory(self._parent, title, str(start))
+        return Path(selected) if selected else None
+
+    def pick_pdfs(self) -> list[Path]:
+        selected, _ = QFileDialog.getOpenFileNames(
+            self._parent,
+            strings_es.FileDialogs.PICK_PDFS_TITLE,
+            "",
+            strings_es.FileDialogs.PDF_FILTER,
+        )
+        return [Path(name) for name in selected]
+
+    def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None:
+        dialog = ImagesToPdfDialog(
+            preselected, max_images=self._max_images, catalog=self._catalog, parent=self._parent
+        )
+        return dialog.images() if dialog.exec() else None
+
+    def word_options(self, total_pages: int) -> tuple[OcrMode, str | None] | None:
+        dialog = WordOptionsDialog(total_pages, catalog=self._catalog, parent=self._parent)
+        if not dialog.exec():
+            return None
+        return dialog.ocr_mode, dialog.range_text() or None
+
+    def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None:
+        if self._max_side is None:
+            dialog = ImageExportDialog(total_pages, catalog=self._catalog, parent=self._parent)
+        else:
+            dialog = ImageExportDialog(
+                total_pages,
+                max_side_px=self._max_side,
+                catalog=self._catalog,
+                parent=self._parent,
+            )
+        if not dialog.exec():
+            return None
+        return dialog.options(), dialog.range_text() or None
+
+    def conflict(self, file_name: str, alternative: str) -> ConflictChoice:
+        dialog = ConflictDialog(file_name, alternative, self._parent)
+        dialog.exec()
+        return dialog.choice
+
+    def locked(self, message: str) -> LockedChoice:
+        dialog = LockedDialog(message, self._parent)
+        dialog.exec()
+        return dialog.choice
+
+    def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback:
+        dialog = OcrUnavailableDialog(operation, message, self._parent)
+        dialog.exec()
+        return dialog.choice
+
+    def confirm(self, title: str, message: str) -> bool:
+        box = QMessageBox(self._parent)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(title)
+        box.setText(message)
+        proceed = box.addButton(strings_es.WordDialog.CONTINUE, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(strings_es.Dialogs.CANCEL, QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is proceed
+
+    def message(self, text: str) -> None:
+        show_error(self._parent, text)
+
+    def info(self, text: str) -> None:
+        show_info(self._parent, text)
+
+    def feedback(self, services: FeedbackServices) -> None:
+        dialog = FeedbackDialog(
+            services.send,
+            services.copy,
+            services.app_version,
+            mail_configured=services.mail_configured,
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        dialog.exec()

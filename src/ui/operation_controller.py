@@ -1,0 +1,514 @@
+"""Controlador de operaciones: lanza los casos de uso en segundo plano y atiende sus desenlaces.
+
+Los casos de uso nunca esperan al usuario: ante un conflicto de destino, un destino bloqueado
+o un fallo de OCR devuelven un error tipado; aquí se muestra el diálogo correspondiente y,
+según la decisión, se vuelve a lanzar el caso de uso con una petición modificada.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Final, Protocol
+
+from PySide6.QtCore import QObject
+
+from application.cancellation import CancellationToken
+from application.messages_es import MessageCatalog
+from application.ports.file_store import FileStorePort
+from application.progress import ProgressCallback
+from application.use_cases.common import OperationResult, range_errors_with_total
+from application.use_cases.convert_to_word import ConvertToWord, WordRequest
+from application.use_cases.delete_pages import DeletePages
+from application.use_cases.extract_pages import ExtractPages, PageSelectionRequest
+from application.use_cases.images_to_pdf import ImagesToPdf, ImagesToPdfRequest
+from application.use_cases.make_searchable import MakeSearchablePdf, SearchableRequest
+from application.use_cases.merge_pdfs import MergePdfs, MergeRequest
+from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
+from application.use_cases.rotate_pages import RotatePages, RotateRequest
+from application.use_cases.send_feedback import CopyFeedback, SendFeedback
+from application.use_cases.split_pdf import SplitPdf, SplitRequest
+from domain.errors import ErrorCode, FolioError
+from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
+from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
+from domain.operations import build_delete_plan, build_extract_plan, build_split_plan
+from domain.page_range import parse_page_ranges
+from domain.paths import alternative_name
+from ui import strings_es
+from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
+from ui.main_window import MainWindow
+from ui.workers.operation_signals import ErrorInfo
+from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, QtOperationRunner
+
+_PDF: Final = ".pdf"
+_DOCX: Final = ".docx"
+_OCR_ERROR_CODES: Final = frozenset(
+    {ErrorCode.OCR_UNAVAILABLE, ErrorCode.OCR_FAILED, ErrorCode.SEARCHABLE_NEEDS_OCR}
+)
+
+
+class UseCases(Protocol):
+    """Los casos de uso que el controlador necesita (``AppContainer`` los cumple)."""
+
+    @property
+    def merge(self) -> MergePdfs: ...
+    @property
+    def extract(self) -> ExtractPages: ...
+    @property
+    def delete(self) -> DeletePages: ...
+    @property
+    def split(self) -> SplitPdf: ...
+    @property
+    def rotate(self) -> RotatePages: ...
+    @property
+    def convert_to_word(self) -> ConvertToWord: ...
+    @property
+    def make_searchable(self) -> MakeSearchablePdf: ...
+    @property
+    def pdf_to_images(self) -> PdfToImages: ...
+    @property
+    def images_to_pdf(self) -> ImagesToPdf: ...
+
+
+@dataclass(frozen=True)
+class FeedbackServices:
+    send: SendFeedback
+    copy: CopyFeedback
+    app_version: str
+    mail_configured: bool
+
+
+class Dialogs(Protocol):
+    """Todo lo que el controlador pregunta a la persona (se sustituye por fakes en pruebas)."""
+
+    def save_file(self, title: str, suggested: Path, file_filter: str) -> Path | None: ...
+    def choose_folder(self, title: str, start: Path) -> Path | None: ...
+    def pick_pdfs(self) -> list[Path]: ...
+    def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None: ...
+    def word_options(self, total_pages: int) -> tuple[OcrMode, str | None] | None: ...
+    def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
+    def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
+    def locked(self, message: str) -> LockedChoice: ...
+    def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback: ...
+    def confirm(self, title: str, message: str) -> bool: ...
+    def message(self, text: str) -> None: ...
+    def info(self, text: str) -> None: ...
+    def feedback(self, services: FeedbackServices) -> None: ...
+
+
+def suggest_destination(source: Path, label: str, extension: str = _PDF) -> Path:
+    """``<nombre> (<etiqueta>).<ext>`` junto al origen."""
+    return source.with_name(f"{source.stem} ({label}){extension}")
+
+
+def split_range_texts(text: str) -> list[str]:
+    """Un rango por cada coma: "1-3, 5" genera dos PDF. Vacío devuelve ``[""]`` para que el
+    caso de uso explique que falta el rango."""
+    parts = [part.strip() for part in text.split(",") if part.strip()]
+    return parts or [""]
+
+
+@dataclass(frozen=True)
+class _Pending:
+    """Una operación lista para lanzar: tipo, petición inmutable y cómo ejecutarla."""
+
+    kind: OperationKind
+    request: Any
+    execute: Callable[[Any, ProgressCallback, CancellationToken], OperationResult]
+
+    def changed(self, **changes: object) -> _Pending:
+        return _Pending(self.kind, replace(self.request, **changes), self.execute)
+
+    @property
+    def destination(self) -> Path | None:
+        value = getattr(self.request, "destination", None)
+        return value if isinstance(value, Path) else None
+
+    def locked_paths(self) -> list[Path]:
+        paths: list[Path] = []
+        for name in ("source", "destination", "output_parent"):
+            value = getattr(self.request, name, None)
+            if isinstance(value, Path):
+                paths.append(value)
+        for name in ("sources", "images"):
+            values = getattr(self.request, name, None)
+            if values is not None:
+                paths.extend(values)
+        return paths
+
+
+class OperationController(QObject):
+    """Implementa las acciones del Ribbon (``OperationActions`` de ``main_window``)."""
+
+    def __init__(
+        self,
+        window: MainWindow,
+        runner: QtOperationRunner,
+        use_cases: UseCases,
+        files: FileStorePort,
+        feedback: FeedbackServices,
+        dialogs: Dialogs,
+        *,
+        max_image_side_px: int | None = None,
+        catalog: MessageCatalog | None = None,
+    ) -> None:
+        super().__init__(window)
+        self._window = window
+        self._runner = runner
+        self._cases = use_cases
+        self._files = files
+        self._feedback = feedback
+        self._dialogs = dialogs
+        self._max_side = max_image_side_px
+        self._catalog = catalog if catalog is not None else MessageCatalog()
+        self._current: OperationHandle | None = None
+
+    # -- estado -------------------------------------------------------------------------------
+
+    @property
+    def is_running(self) -> bool:
+        return self._current is not None
+
+    def shutdown(self) -> bool:
+        """Cancela la operación activa y espera hasta el plazo del ejecutor (req. 12.11)."""
+        return self._runner.shutdown()
+
+    # -- acciones del Ribbon -------------------------------------------------------------------
+
+    def add_merge_files(self) -> None:
+        self._window.merge_tab.add_files(self._dialogs.pick_pdfs())
+
+    def merge(self, files: Sequence[Path]) -> None:
+        sources = list(files)
+        if not sources:
+            return
+        suggested = suggest_destination(sources[0], strings_es.FileDialogs.SUFFIX_MERGED)
+        destination = self._ask_pdf_destination(suggested)
+        if destination is None:
+            return
+        use_case = self._cases.merge
+        self._start(
+            _Pending(
+                OperationKind.MERGE,
+                MergeRequest(sources=sources, destination=destination),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def split(self, range_text: str) -> None:
+        source = self._window.document_path
+        if source is None:
+            return
+        texts = split_range_texts(range_text)
+        if not self._range_is_valid(lambda total: build_split_plan(texts, total)):
+            return
+        folder = self._dialogs.choose_folder(strings_es.FileDialogs.CHOOSE_FOLDER_TITLE, source.parent)
+        if folder is None:
+            return
+        use_case = self._cases.split
+        self._start(
+            _Pending(
+                OperationKind.SPLIT,
+                SplitRequest(source=source, output_parent=folder, range_texts=texts),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def extract(self, range_text: str) -> None:
+        source = self._window.document_path
+        if source is None or not self._range_is_valid(
+            lambda total: build_extract_plan(range_text, total)
+        ):
+            return
+        destination = self._ask_pdf_destination(
+            suggest_destination(source, strings_es.FileDialogs.SUFFIX_EXTRACTED)
+        )
+        if destination is None:
+            return
+        use_case = self._cases.extract
+        self._start(
+            _Pending(
+                OperationKind.EXTRACT,
+                PageSelectionRequest(source=source, destination=destination, range_text=range_text),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def delete(self, range_text: str) -> None:
+        source = self._window.document_path
+        if source is None or not self._range_is_valid(
+            lambda total: build_delete_plan(range_text, total)
+        ):
+            return
+        destination = self._ask_pdf_destination(
+            suggest_destination(source, strings_es.FileDialogs.SUFFIX_DELETED)
+        )
+        if destination is None:
+            return
+        use_case = self._cases.delete
+        self._start(
+            _Pending(
+                OperationKind.DELETE,
+                PageSelectionRequest(source=source, destination=destination, range_text=range_text),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def rotate(self, range_text: str, angle: int) -> None:
+        source = self._window.document_path
+        if source is None:
+            return
+        if range_text and not self._range_is_valid(
+            lambda total: parse_page_ranges(range_text, total)
+        ):
+            return
+        destination = self._ask_pdf_destination(
+            suggest_destination(source, strings_es.FileDialogs.SUFFIX_ROTATED)
+        )
+        if destination is None:
+            return
+        use_case = self._cases.rotate
+        self._start(
+            _Pending(
+                OperationKind.ROTATE,
+                RotateRequest(
+                    source=source,
+                    destination=destination,
+                    angle=angle,
+                    range_text=range_text or None,
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def to_word(self) -> None:
+        source = self._window.document_path
+        if source is None:
+            return
+        options = self._dialogs.word_options(self._window.total_pages)
+        if options is None:
+            return
+        mode, range_text = options
+        destination = self._dialogs.save_file(
+            strings_es.FileDialogs.SAVE_WORD_TITLE,
+            source.with_suffix(_DOCX),
+            strings_es.FileDialogs.WORD_FILTER,
+        )
+        if destination is None:
+            return
+        use_case = self._cases.convert_to_word
+        self._start(
+            _Pending(
+                OperationKind.TO_WORD,
+                WordRequest(
+                    source=source, destination=destination, range_text=range_text or None, mode=mode
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def make_searchable(self) -> None:
+        source = self._window.document_path
+        if source is None:
+            return
+        destination = self._ask_pdf_destination(
+            suggest_destination(source, strings_es.FileDialogs.SUFFIX_SEARCHABLE)
+        )
+        if destination is None:
+            return
+        use_case = self._cases.make_searchable
+        self._start(
+            _Pending(
+                OperationKind.MAKE_SEARCHABLE,
+                SearchableRequest(source=source, destination=destination),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def to_images(self) -> None:
+        source = self._window.document_path
+        if source is None:
+            return
+        chosen = self._dialogs.image_options(self._window.total_pages)
+        if chosen is None:
+            return
+        options, range_text = chosen
+        folder = self._dialogs.choose_folder(strings_es.FileDialogs.CHOOSE_FOLDER_TITLE, source.parent)
+        if folder is None:
+            return
+        use_case = self._cases.pdf_to_images
+        self._start(
+            _Pending(
+                OperationKind.TO_IMAGES,
+                ImageExportRequest(
+                    source=source,
+                    output_parent=folder,
+                    range_text=range_text or None,
+                    format=options.format,
+                    quality=options.quality,
+                    jpg_quality=options.jpg_quality if options.format is ImageFormat.JPG else DEFAULT_JPG_QUALITY,
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def from_images(self, preselected: Sequence[Path] = ()) -> None:
+        images = self._dialogs.images_for_pdf(list(preselected))
+        if not images:
+            return
+        suggested = images[0].with_name(f"{strings_es.FileDialogs.IMAGES_PDF_NAME}{_PDF}")
+        destination = self._ask_pdf_destination(suggested)
+        if destination is None:
+            return
+        use_case = self._cases.images_to_pdf
+        self._start(
+            _Pending(
+                OperationKind.FROM_IMAGES,
+                ImagesToPdfRequest(images=images, destination=destination),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def feedback(self) -> None:
+        self._dialogs.feedback(self._feedback)
+
+    # -- preparación --------------------------------------------------------------------------
+
+    def _ask_pdf_destination(self, suggested: Path) -> Path | None:
+        return self._dialogs.save_file(
+            strings_es.FileDialogs.SAVE_PDF_TITLE, suggested, strings_es.FileDialogs.PDF_FILTER
+        )
+
+    def _range_is_valid(self, check: Callable[[int], object]) -> bool:
+        """Comprueba el rango con el dominio antes de pedir el destino (mensaje inmediato)."""
+        total = self._window.total_pages
+        try:
+            with range_errors_with_total(total):
+                check(total)
+        except FolioError as error:
+            self._dialogs.message(self._catalog.message_for(error))
+            return False
+        return True
+
+    # -- ejecución -----------------------------------------------------------------------------
+
+    def _start(self, pending: _Pending) -> None:
+        if self._current is not None:
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        self._launch(pending)
+
+    def _launch(self, pending: _Pending) -> None:
+        """Muestra el progreso de inmediato y lanza el trabajo (req. 12.1)."""
+        self._window.begin_progress(strings_es.Dialogs.PROGRESS_STARTING)
+        self._window.set_operation_running(True)
+
+        def job(progress: ProgressCallback, token: CancellationToken) -> object:
+            return pending.execute(pending.request, progress, token)
+
+        try:
+            handle = self._runner.start(job, pending.locked_paths())
+        except OperationBusyError:
+            self._release_ui()
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        self._current = handle
+        self._window.progress_panel.bind(handle)
+        signals = handle.signals
+        signals.succeeded.connect(lambda result: self._on_succeeded(handle, result))
+        signals.failed.connect(lambda info: self._on_failed(handle, pending, info))
+        signals.cancelled.connect(lambda: self._on_cancelled(handle))
+        signals.finished.connect(lambda: self._on_finished(handle))
+
+    def _release_ui(self) -> None:
+        self._current = None
+        self._window.end_progress()
+        self._window.set_operation_running(False)
+
+    def _on_finished(self, handle: OperationHandle) -> None:
+        if handle is self._current:  # una repetición ya sustituyó a esta operación
+            self._release_ui()
+
+    def _on_succeeded(self, handle: OperationHandle, result: object) -> None:
+        if handle is not self._current:
+            return
+        self._release_ui()
+        if isinstance(result, OperationResult):
+            self._window.show_result(result.outputs, result.notices)
+
+    def _on_cancelled(self, handle: OperationHandle) -> None:
+        if handle is not self._current:
+            return
+        self._release_ui()
+        self._dialogs.info(strings_es.Dialogs.OPERATION_CANCELLED)
+
+    def _on_failed(self, handle: OperationHandle, pending: _Pending, info: ErrorInfo) -> None:
+        if handle is not self._current:
+            return
+        self._release_ui()
+        retry = self._decide(pending, info)
+        if retry is not None:
+            self._launch(retry)
+
+    # -- decisiones ante errores tipados ---------------------------------------------------------
+
+    def _decide(self, pending: _Pending, info: ErrorInfo) -> _Pending | None:
+        """Devuelve la petición a relanzar o ``None`` si no hay nada más que hacer."""
+        code = info.code
+        destination = pending.destination
+        if code is ErrorCode.DESTINATION_EXISTS and destination is not None:
+            return self._on_conflict(pending, destination)
+        if code is ErrorCode.DESTINATION_LOCKED and destination is not None:
+            return self._on_locked(pending, info)
+        if code is ErrorCode.DESTINATION_IS_SOURCE and destination is not None:
+            self._dialogs.message(info.message)
+            return self._with_new_destination(pending, destination)
+        if code in _OCR_ERROR_CODES:
+            return self._on_ocr_problem(pending, info)
+        if code is ErrorCode.NO_SCANNED_PAGES:
+            if self._dialogs.confirm(strings_es.FileDialogs.NO_SCANNED_TITLE, info.message):
+                return pending.changed(continue_without_scanned=True)
+            return None
+        self._dialogs.message(info.message)
+        return None
+
+    def _on_conflict(self, pending: _Pending, destination: Path) -> _Pending | None:
+        existing = self._files.list_names(destination.parent)
+        alternative = alternative_name(destination.name, existing)
+        choice = self._dialogs.conflict(destination.name, alternative)
+        if choice is ConflictChoice.REPLACE:
+            return pending.changed(overwrite=True)
+        if choice is ConflictChoice.USE_ALTERNATIVE:
+            return pending.changed(destination=destination.with_name(alternative), overwrite=False)
+        return None
+
+    def _on_locked(self, pending: _Pending, info: ErrorInfo) -> _Pending | None:
+        choice = self._dialogs.locked(info.message)
+        if choice is LockedChoice.RETRY:
+            return pending
+        if choice is LockedChoice.CHOOSE_OTHER_NAME and pending.destination is not None:
+            return self._with_new_destination(pending, pending.destination)
+        return None
+
+    def _with_new_destination(self, pending: _Pending, current: Path) -> _Pending | None:
+        extension = current.suffix or _PDF
+        title = (
+            strings_es.FileDialogs.SAVE_WORD_TITLE
+            if extension == _DOCX
+            else strings_es.FileDialogs.SAVE_PDF_TITLE
+        )
+        file_filter = (
+            strings_es.FileDialogs.WORD_FILTER
+            if extension == _DOCX
+            else strings_es.FileDialogs.PDF_FILTER
+        )
+        chosen = self._dialogs.save_file(title, current, file_filter)
+        if chosen is None:
+            return None
+        return pending.changed(destination=chosen, overwrite=False)
+
+    def _on_ocr_problem(self, pending: _Pending, info: ErrorInfo) -> _Pending | None:
+        choice = self._dialogs.ocr_fallback(pending.kind, info.message)
+        if choice is OcrFallback.CONTINUE_WITHOUT_OCR and pending.kind is OperationKind.TO_WORD:
+            return pending.changed(mode=OcrMode.DISABLED, completed_without_ocr=True)
+        return None

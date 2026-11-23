@@ -187,7 +187,12 @@ def test_check_with_ocr_available(env: dict[str, Path]) -> None:
     assert "OCR: disponible" in out.getvalue()
 
 
-def test_start_without_ui_runs_cleanup_and_exits_with_clear_message(env: dict[str, Path]) -> None:
+def test_start_without_ui_runs_cleanup_and_exits_with_clear_message(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import folio_app.__main__ as entry
+
+    monkeypatch.setattr(entry, "_missing", lambda module: True)  # simula un build sin interfaz
     tmp = env["data"] / "tmp"
     tmp.mkdir(parents=True)
     orphan = tmp / "ocr-huerfano.pdf"
@@ -200,7 +205,12 @@ def test_start_without_ui_runs_cleanup_and_exits_with_clear_message(env: dict[st
     assert not orphan.exists() and user_file.exists()
 
 
-def test_pdf_paths_from_file_association_are_accepted(env: dict[str, Path]) -> None:
+def test_pdf_paths_from_file_association_are_accepted(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import folio_app.__main__ as entry
+
+    monkeypatch.setattr(entry, "_missing", lambda module: True)  # simula un build sin interfaz
     pdf = env["app"] / "doble clic ñ.pdf"
     code, text = run([str(pdf)], env)
     assert code == EXIT_NO_UI and "interfaz gráfica" in text

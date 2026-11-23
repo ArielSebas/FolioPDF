@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Protocol
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
@@ -39,6 +40,23 @@ from ui.widgets.progress_panel import ProgressPanel
 PdfValidator = Callable[[Path], PdfInfo]
 PdfPicker = Callable[[], Path | None]
 MessageShower = Callable[[str], None]
+
+
+class OperationActions(Protocol):
+    """Acciones que el Ribbon dispara (las implementa ``OperationController``)."""
+
+    def add_merge_files(self) -> None: ...
+    def merge(self, files: Sequence[Path]) -> None: ...
+    def split(self, range_text: str) -> None: ...
+    def extract(self, range_text: str) -> None: ...
+    def delete(self, range_text: str) -> None: ...
+    def rotate(self, range_text: str, angle: int) -> None: ...
+    def to_word(self) -> None: ...
+    def make_searchable(self) -> None: ...
+    def to_images(self) -> None: ...
+    def from_images(self, preselected: Sequence[Path] = ()) -> None: ...
+    def feedback(self) -> None: ...
+    def shutdown(self) -> bool: ...
 
 MIN_WINDOW_WIDTH = 960
 MIN_WINDOW_HEIGHT = 600
@@ -99,6 +117,8 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
         self._document_path: Path | None = None
+        self._total_pages = 0
+        self._actions: OperationActions | None = None
         self._operation_running = False
         self._validate_pdf = validate_pdf
         self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
@@ -238,7 +258,30 @@ class MainWindow(QMainWindow):
         self._show_message(self._catalog.message_for(folio_error))
         self.set_document_open(None)
 
+    def bind_operations(self, actions: OperationActions) -> None:
+        """Conecta los botones del Ribbon con las acciones y el cierre con ``shutdown``."""
+        self._actions = actions
+        self.merge_tab.add_requested.connect(actions.add_merge_files)
+        self.merge_tab.merge_requested.connect(actions.merge)
+        organize = self.organize_tab
+        organize.split_requested.connect(actions.split)
+        organize.extract_requested.connect(actions.extract)
+        organize.delete_requested.connect(actions.delete)
+        organize.rotate_requested.connect(actions.rotate)
+        convert = self.convert_tab
+        convert.to_word_requested.connect(actions.to_word)
+        convert.make_searchable_requested.connect(actions.make_searchable)
+        convert.to_images_requested.connect(actions.to_images)
+        convert.from_images_requested.connect(lambda: actions.from_images())
+        self.word_options_requested.connect(lambda _path: actions.to_word())
+        self.images_dropped.connect(actions.from_images)
+        self.ribbon.feedback_requested.connect(actions.feedback)
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        # Con una operación activa: se cancela y se espera el plazo configurado; los
+        # temporales los elimina el propio caso de uso al cancelarse.
+        if self._actions is not None:
+            self._actions.shutdown()
         if self.viewer is not None:
             self.viewer.shutdown()
         if self.thumbnails is not None:
@@ -328,6 +371,14 @@ class MainWindow(QMainWindow):
         return self._document_path
 
     @property
+    def total_pages(self) -> int:
+        return self._total_pages
+
+    def show_message(self, text: str) -> None:
+        """Muestra un Mensaje_Humano con el mecanismo configurado (inyectable en pruebas)."""
+        self._show_message(text)
+
+    @property
     def has_document(self) -> bool:
         return self._document_path is not None
 
@@ -340,6 +391,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Cambia entre bienvenida y visor y habilita las herramientas que requieren un PDF."""
         self._document_path = path
+        self._total_pages = total_pages if path is not None else 0
         is_open = path is not None
         self.stack.setCurrentIndex(_VIEWER_PAGE if is_open else _WELCOME_PAGE)
         self.home_tab.set_document_open(is_open)

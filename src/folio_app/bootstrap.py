@@ -24,6 +24,7 @@ from application.ports.feedback import FeedbackPort
 from application.ports.file_store import CleanupReport, FileStorePort
 from application.ports.image_converter import ImageConverterPort
 from application.ports.ocr_engine import OcrEnginePort
+from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.process import SubprocessRunnerPort
 from application.ports.system import ClockPort, SleeperPort, UrlOpenerPort
@@ -40,6 +41,8 @@ from application.use_cases.send_feedback import SendFeedback
 from application.use_cases.split_pdf import SplitPdf
 from application.use_cases.validate_input import OpenDocument, ValidateInputFile
 from domain.config import AppConfig
+from folio_app import __version__
+from infrastructure.cache.lru_page_cache import LruPageCache
 from infrastructure.config.config_loader import (
     ConfigIssue,
     default_config_path,
@@ -73,6 +76,7 @@ class AppContainer:
     app_dir: Path
     data_dir: Path
     log_path: Path | None
+    app_version: str
 
     # Puertos obligatorios
     pdf_engine: PdfEnginePort
@@ -82,6 +86,7 @@ class AppContainer:
     feedback: FeedbackPort
 
     # Puertos auxiliares
+    page_cache: PageCachePort
     files: FileStorePort
     clock: ClockPort
     sleeper: SleeperPort
@@ -181,11 +186,13 @@ def build_container(
         app_dir=base,
         data_dir=data,
         log_path=log_path,
+        app_version=__version__,
         pdf_engine=engine,
         ocr_engine=ocr,
         docx_converter=docx,
         image_converter=images,
         feedback=feedback,
+        page_cache=LruPageCache(config.page_cache_size),
         files=files,
         clock=clock,
         sleeper=sleeper,
