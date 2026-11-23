@@ -34,10 +34,15 @@ files = ["src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
-# PyMuPDF solo anota parte de su API: se permite llamar a sus funciones sin tipos, solo en el adaptador.
+# PyMuPDF solo anota parte de su API: se permite llamar a sus funciones sin tipos, solo en los adaptadores que la usan.
 [[tool.mypy.overrides]]
-module = "infrastructure.pdf.pymupdf_adapter"
+module = ["infrastructure.pdf.pymupdf_adapter", "infrastructure.docx.pdf2docx_adapter"]
 disallow_untyped_calls = false
+
+# pdf2docx no publica tipos (sin py.typed): se trata como Any solo en su adaptador.
+[[tool.mypy.overrides]]
+module = "pdf2docx.*"
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
