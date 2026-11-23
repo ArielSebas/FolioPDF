@@ -1,4 +1,4 @@
-﻿"""Verifica pdf2docx: subconjunto de paginas (`pages`) y conversion por lotes.
+"""Verifica pdf2docx: subconjunto de paginas (`pages`) y conversion por lotes.
 
 Uso: ``python tools/verify_pdf2docx.py``. Genera un PDF sintetico en un directorio
 temporal, convierte subconjuntos con ``Converter.convert(docx, pages=[...])`` y mide

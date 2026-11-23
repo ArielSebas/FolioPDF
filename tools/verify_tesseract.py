@@ -1,4 +1,4 @@
-﻿"""Verifica el binario de Tesseract portable que usara ``TesseractOcrAdapter``.
+"""Verifica el binario de Tesseract portable que usara ``TesseractOcrAdapter``.
 
 Uso: ``python tools/verify_tesseract.py [ruta_tesseract.exe] [ruta_tessdata]``.
 Sin argumentos busca, en orden: variables ``FOLIO_TESSERACT``/``FOLIO_TESSDATA``,
