@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from application.ports.file_store import FileStorePort
@@ -18,12 +19,20 @@ from domain.paths import same_path, validate_windows_path
 from domain.progress import ProgressUpdate
 
 
+class ResultNotice(StrEnum):
+    """Avisos informativos que la interfaz muestra junto al resultado."""
+
+    SCANNED_PAGES_MAY_BE_IMAGES = "SCANNED_PAGES_MAY_BE_IMAGES"
+    COMPLETED_WITHOUT_OCR = "COMPLETED_WITHOUT_OCR"
+
+
 @dataclass(frozen=True)
 class OperationResult:
-    """Archivos escritos (ya confirmados) y total de páginas de cada uno."""
+    """Archivos escritos (ya confirmados), páginas de cada uno y avisos para la interfaz."""
 
     outputs: tuple[Path, ...]
     page_counts: tuple[int, ...]
+    notices: tuple[ResultNotice, ...] = ()
 
 
 @contextmanager

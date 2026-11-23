@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Final
 
 from application.ports.feedback import DeliveryStatus
+from application.use_cases.common import ResultNotice
 from domain.errors import ErrorCode, ErrorParams, FolioError
 from application.input_problems import InputProblemsError
 from domain.file_policy import LIMIT_KIND_PAGES, LIMIT_KIND_SIZE, InputProblem
@@ -298,6 +299,18 @@ _DELIVERY: Final[dict[DeliveryStatus, str]] = {
 }
 
 
+_NOTICES: Final[dict[ResultNotice, str]] = {
+    ResultNotice.SCANNED_PAGES_MAY_BE_IMAGES: (
+        "Algunas páginas están escaneadas y, sin reconocimiento de texto, "
+        "podrían quedar como imágenes en el documento de Word."
+    ),
+    ResultNotice.COMPLETED_WITHOUT_OCR: (
+        "La operación se completó sin reconocimiento de texto (OCR). "
+        "El texto de las páginas escaneadas puede no ser editable."
+    ),
+}
+
+
 class MessageCatalog:
     """Convierte códigos de error y estados de entrega en mensajes para la persona usuaria."""
 
@@ -311,3 +324,6 @@ class MessageCatalog:
 
     def delivery_message(self, status: DeliveryStatus) -> str:
         return _DELIVERY[status]
+
+    def notice_message(self, notice: ResultNotice) -> str:
+        return _NOTICES[notice]

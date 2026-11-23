@@ -661,9 +661,12 @@ class FakeOcrEngine:
         self.availability = availability if availability is not None else OcrAvailability(True)
         self.fail_pages = fail_pages
         self.recognized: list[int] = []
+        self.check_timeouts: list[float] = []
+        self.page_calls: list[tuple[int, int, str, float]] = []
 
     def check_availability(self, timeout_s: float) -> OcrAvailability:
         self.log.add("ocr.check_availability")
+        self.check_timeouts.append(timeout_s)
         return self.availability
 
     def recognize_page(
@@ -677,6 +680,7 @@ class FakeOcrEngine:
     ) -> OcrPageResult:
         token.raise_if_cancelled()
         self.log.add(f"ocr.recognize_page:{page_index}")
+        self.page_calls.append((page_index, dpi, languages, timeout_s))
         if page_index in self.fail_pages:
             raise OcrPageError(page_index + 1, "fallo simulado")
         self.recognized.append(page_index)
