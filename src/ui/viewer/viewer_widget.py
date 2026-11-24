@@ -47,11 +47,40 @@ _PLACEHOLDER_TEXT: Final = QColor("#64748b")
 _ERROR_TEXT: Final = QColor("#b42318")
 
 
-def _to_image(page: RenderedPage) -> QImage:
+MAX_HIDPI_RENDER_CENTI: Final = 30_000
+"""Tope del refuerzo por pantalla HiDPI: escala de render 3,0 (300 %)."""
+MAX_RENDER_SIDE_PX: Final = 4096
+"""Tope del refuerzo por lado de la página más grande, para no disparar la memoria."""
+
+
+def render_zoom_key(
+    zoom_centi: int,
+    device_pixel_ratio: float,
+    largest_side_pt: float,
+    *,
+    max_hidpi_centi: int = MAX_HIDPI_RENDER_CENTI,
+    max_side_px: int = MAX_RENDER_SIDE_PX,
+) -> int:
+    """Escala de render (centésimas de porcentaje) para que la página se vea nítida.
+
+    Se renderiza a ``zoom × DPR`` para que cada píxel de la imagen sea un píxel físico. El
+    refuerzo por DPR se limita a ``max_hidpi_centi`` y a ``max_side_px`` en el lado más grande,
+    pero nunca baja del zoom lógico (en pantallas normales el resultado es el de siempre).
+    """
+    wanted = round(zoom_centi * max(1.0, device_pixel_ratio))
+    limit = max_hidpi_centi
+    if largest_side_pt > 0:
+        limit = min(limit, int(max_side_px * 10_000 / largest_side_pt))
+    return max(zoom_centi, min(wanted, limit))
+
+
+def _to_image(page: RenderedPage, device_pixel_ratio: float = 1.0) -> QImage:
     """Copia los bytes en un ``QImage`` propio (los bytes del motor pueden liberarse)."""
-    return QImage(
+    image = QImage(
         page.pixels, page.width_px, page.height_px, page.width_px * 3, QImage.Format.Format_RGB888
     ).copy()
+    image.setDevicePixelRatio(device_pixel_ratio)
+    return image
 
 
 class ViewerWidget(QAbstractScrollArea):
@@ -89,6 +118,7 @@ class ViewerWidget(QAbstractScrollArea):
         self._current_page = 0
         self._open_token = 0
         self._programmatic_scroll = False
+        self._render_key = 0
         self._zoom_locked = False
         self._pan_origin: QPoint | None = None
         self._pan_scroll = (0, 0)
@@ -165,6 +195,7 @@ class ViewerWidget(QAbstractScrollArea):
 
     def _reset_state(self) -> None:
         self._cache.clear()
+        self._render_key = 0
         self._sizes_pt = []
         had_preview = bool(self._preview)
         self._preview = {}
@@ -386,7 +417,8 @@ class ViewerWidget(QAbstractScrollArea):
         anchor = self._anchor()
         self._zoom = level
         self._scheduler.bump_generation()
-        self._cache.invalidate_except(level.centi_percent)
+        self._render_key = 0  # _refresh recalcula la escala de render y descarta otros zooms
+        self._cache.invalidate_except(self._desired_render_key())
         self._images.clear()
         self._pending.clear()
         self._failed.clear()
@@ -448,7 +480,8 @@ class ViewerWidget(QAbstractScrollArea):
         keep = set(wanted)
         for page in [page for page in self._images if page not in keep]:
             del self._images[page]
-        zoom_key = self._zoom.centi_percent
+        zoom_key = self._sync_render_key()
+        image_ratio = zoom_key / self._zoom.centi_percent
         generation = self._scheduler.generation
         for page in wanted:
             if page in self._failed:
@@ -456,7 +489,7 @@ class ViewerWidget(QAbstractScrollArea):
             cached = self._cache.get((page, zoom_key))  # también la marca como reciente
             if cached is not None:
                 if page not in self._images:
-                    self._images[page] = _to_image(cached)
+                    self._images[page] = _to_image(cached, image_ratio)
                     self.viewport().update()
             elif page in self._images:
                 continue
@@ -464,11 +497,31 @@ class ViewerWidget(QAbstractScrollArea):
                 self._pending.add((page, zoom_key, generation))
                 self._scheduler.submit(page, zoom_key, generation)
 
+    @property
+    def render_key(self) -> int:
+        """Escala a la que se piden las páginas al motor (incluye el refuerzo HiDPI)."""
+        return self._render_key
+
+    def _desired_render_key(self) -> int:
+        largest = max((max(w, h) for w, h in self._sizes_pt), default=0.0)
+        return render_zoom_key(self._zoom.centi_percent, self.devicePixelRatioF(), largest)
+
+    def _sync_render_key(self) -> int:
+        """Si cambió la escala de render (zoom o pantalla con otro DPR), descarta lo anterior."""
+        key = self._desired_render_key()
+        if key != self._render_key:
+            self._render_key = key
+            self._scheduler.bump_generation()
+            self._cache.invalidate_except(key)
+            self._images.clear()
+            self._pending.clear()
+        return key
+
     def _on_rendered(
         self, page: int, zoom_key: int, generation: int, result: RenderedPage | None
     ) -> None:
         self._pending.discard((page, zoom_key, generation))
-        if self._layout is None or zoom_key != self._zoom.centi_percent:
+        if self._layout is None or zoom_key != self._render_key:
             return
         failed = result is None
         if should_store(
@@ -480,7 +533,7 @@ class ViewerWidget(QAbstractScrollArea):
             self._cache.put((page, zoom_key), result)
             window = self.requested_window()
             if window is not None and page in window:
-                self._images[page] = _to_image(result)
+                self._images[page] = _to_image(result, zoom_key / self._zoom.centi_percent)
         elif failed and generation == self._scheduler.generation:
             self._failed.add(page)  # se muestra el indicador de error; no se guarda
         self.viewport().update()
@@ -489,6 +542,9 @@ class ViewerWidget(QAbstractScrollArea):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self.viewport())
+        # Suaviza solo cuando la imagen no coincide 1:1 con los píxeles físicos (DPR fraccionario
+        # o tope de resolución alcanzado); a escala exacta no cambia nada.
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.fillRect(event.rect(), _BACKGROUND)
         layout = self._layout
         if layout is None:

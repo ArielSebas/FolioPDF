@@ -9,6 +9,9 @@ import pytest
 
 # Debe fijarse antes de crear cualquier QApplication (la fixture ``qapp`` de pytest-qt).
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_WINDOWS_FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+if os.path.isdir(_WINDOWS_FONTS):
+    os.environ.setdefault("QT_QPA_FONTDIR", _WINDOWS_FONTS)
 
 _UI_DIR = Path(__file__).parent
 

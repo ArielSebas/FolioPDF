@@ -77,6 +77,8 @@ def test_shell_opener_rejects_missing_paths(tmp_path: Path) -> None:
         opener.reveal_in_folder(tmp_path / "no_existe.pdf")
 
 
-def test_reveal_arguments_are_a_list_without_shell(tmp_path: Path) -> None:
+def test_reveal_command_line_keeps_the_switch_outside_the_quotes(tmp_path: Path) -> None:
+    from ui.adapters.qt_shell_opener import reveal_command_line
+
     target = tmp_path / "con espacios.pdf"
-    assert QtShellOpener.reveal_arguments(target) == [f"/select,{target}"]
+    assert reveal_command_line(target) == f'/select,"{target}"'

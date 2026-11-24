@@ -9,6 +9,11 @@ from hypothesis.database import DirectoryBasedExampleDatabase
 
 # Las pruebas de interfaz nunca abren ventanas reales: Qt usa la plataforma sin pantalla.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Sin pantalla, Qt no encuentra las fuentes del sistema y usa una de reserva con otras medidas:
+# se apuntan las de Windows para que las pruebas de anchos midan como la aplicación real.
+_WINDOWS_FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+if os.path.isdir(_WINDOWS_FONTS):
+    os.environ.setdefault("QT_QPA_FONTDIR", _WINDOWS_FONTS)
 
 MIN_EXAMPLES = 100
 
