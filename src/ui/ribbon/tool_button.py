@@ -12,6 +12,7 @@ from ui.strings_es import ToolText
 
 DEFAULT_MIN_WIDTH = 72
 COMPACT_MIN_WIDTH = 36
+_LABEL_PADDING = 14  # relleno horizontal del QSS (4 + 4), borde (1 + 1) y 4 px de margen
 CONTROL_HEIGHT = 30  # altura común de los controles compactos del Ribbon
 SYMBOL_POINT_SIZE = 16
 
@@ -33,8 +34,8 @@ class RibbonToolButton(QToolButton):
         self.tool = tool
         self._blocked_reason: str | None = None
         self.setObjectName("ribbonButton")
-        self.setMinimumWidth(DEFAULT_MIN_WIDTH)
         self.setText(tool.label)
+        # Sin mínimo explícito: el layout usa ``minimumSizeHint`` (etiqueta entera).
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if icon is not None:
@@ -42,6 +43,22 @@ class RibbonToolButton(QToolButton):
             self.setIconSize(QSize(32, 32))
         self.setToolTip(tool.tooltip_with_shortcut())
         self.setAccessibleName(tool.label)
+
+    def _label_width(self) -> int:
+        """Ancho que deja ver la etiqueta entera con la fuente vigente (ya aplicada por el QSS)."""
+        if self.toolButtonStyle() is not Qt.ToolButtonStyle.ToolButtonTextUnderIcon:
+            return 0
+        text_width = self.fontMetrics().horizontalAdvance(self.text()) + _LABEL_PADDING
+        return max(DEFAULT_MIN_WIDTH, text_width)
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._label_width()), hint.height())
+
+    def minimumSizeHint(self) -> QSize:
+        # Sin esto Qt recortaría la etiqueta con "…" al estrechar la ventana.
+        hint = super().minimumSizeHint()
+        return QSize(max(hint.width(), self._label_width()), hint.height())
 
     def set_compact(self) -> None:
         """Solo icono (la etiqueta y el atajo quedan en el tooltip) para ahorrar ancho."""

@@ -52,10 +52,13 @@ class Ribbon:
     MOVE_DOWN: Final = ToolText("Bajar", "Baja el archivo seleccionado en la lista")
     REMOVE_FILE: Final = ToolText("Quitar", "Quita el archivo seleccionado de la lista")
 
-    SPLIT: Final = ToolText("Cortar páginas", "Divide el PDF en archivos por rangos de páginas")
-    EXTRACT: Final = ToolText("Extraer páginas", "Guarda en un PDF nuevo solo las páginas elegidas")
+    SPLIT: Final = ToolText("Cortar páginas", "Divide el documento en varios PDFs separados")
+    EXTRACT: Final = ToolText("Extraer páginas", "Guarda las páginas elegidas en un solo PDF")
     DELETE: Final = ToolText("Eliminar páginas", "Quita las páginas elegidas y guarda una copia")
-    ROTATE: Final = ToolText("Girar páginas", "Gira las páginas elegidas y guarda una copia")
+    ROTATE: Final = ToolText("Girar páginas", "Gira en pantalla las páginas elegidas (vacío = todas)")
+    SAVE_ROTATION: Final = ToolText("Guardar giro", "Guarda la orientación actual en un nuevo PDF")
+    DISCARD_PREVIEW: Final = ToolText("×", "Descartar la vista previa del giro")
+    SAVE_ROTATION_NEEDS_PREVIEW: Final = "Primero pulsa «Girar páginas» para ver el giro"
 
     TO_WORD: Final = ToolText("PDF a Word", "Convierte el PDF en un documento de Word")
     MAKE_SEARCHABLE: Final = ToolText("PDF buscable", "Reconoce el texto de un PDF escaneado")
@@ -73,6 +76,11 @@ class Ribbon:
     RANGE_TOTAL_HINT: Final = "de {total} páginas"
     RANGE_LABEL: Final = "Páginas:"
     ROTATE_ANGLE_LABEL: Final = "Giro:"
+    ROTATE_PREVIEW_BADGE: Final = "Vista previa sin guardar"
+    ROTATE_PREVIEW_TOOLTIP: Final = (
+        "El giro solo se ve en pantalla. Pulsa «Guardar giro» para guardarlo en un PDF nuevo."
+    )
+    VIEWER_PREVIEW_BADGE: Final = "Vista previa"
     ROTATE_OPTIONS: Final = (
         ("90° a la derecha", 90),
         ("180°", 180),
@@ -82,7 +90,7 @@ class Ribbon:
     TOOLS: Final = (
         OPEN, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH,
         MERGE, ADD_FILES, REMOVE_FILE,
-        SPLIT, EXTRACT, DELETE, ROTATE,
+        SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         FEEDBACK,
     )  # fmt: skip

@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -23,7 +23,10 @@ from application.ports.pdf_engine import PdfEnginePort, PdfInfo
 from application.ports.system import ShellOpenerPort
 from application.use_cases.common import ResultNotice
 from domain.config import ZoomConfig
+from application.use_cases.common import range_errors_with_total
 from domain.errors import FolioError, UnexpectedError
+from domain.page_range import parse_page_ranges
+from domain.rotation import normalize_angle
 from ui import strings_es
 from ui.dialogs.message_box import show_error
 from ui.ribbon.ribbon_widget import RibbonWidget
@@ -59,6 +62,8 @@ class OperationActions(Protocol):
     def shutdown(self) -> bool: ...
 
 MIN_WINDOW_WIDTH = 960
+MAX_MIN_WINDOW_WIDTH = 1020
+_RIBBON_SIDE_MARGIN = 4
 MIN_WINDOW_HEIGHT = 600
 _WELCOME_PAGE = 0
 _VIEWER_PAGE = 1
@@ -120,6 +125,8 @@ class MainWindow(QMainWindow):
         self._document_path: Path | None = None
         self._total_pages = 0
         self._actions: OperationActions | None = None
+        self._rotation_preview: tuple[str, int] | None = None
+        self._saving_rotation = False
         self._operation_running = False
         self._validate_pdf = validate_pdf
         self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
@@ -176,10 +183,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.confirmation_slot)
         self.setCentralWidget(content)
 
-        # El ancho mínimo asegura que "Sugerencias" quepa a la derecha en cada pestaña.
-        self.setMinimumSize(
-            max(MIN_WINDOW_WIDTH, self.ribbon.minimumSizeHint().width()), MIN_WINDOW_HEIGHT
-        )
+        # El ancho mínimo asegura que "Sugerencias" quepa a la derecha en cada pestaña y que
+        # las etiquetas del Ribbon no se recorten, sin pasar de MAX_MIN_WINDOW_WIDTH.
+        self.setMinimumSize(self._minimum_width(), MIN_WINDOW_HEIGHT)
         self.welcome_view = WelcomeView()
         self.set_welcome_widget(self.welcome_view)
         self.welcome_view.pdfs_dropped.connect(self._on_pdfs_dropped)
@@ -211,6 +217,12 @@ class MainWindow(QMainWindow):
         self.set_viewer_widget(viewer)
         self.set_thumbnails_widget(thumbnails)
         viewer.document_loaded.connect(self._on_document_loaded)
+        viewer.rotation_preview_changed.connect(self._on_viewer_preview_changed)
+        organize = self.organize_tab
+        organize.rotate_preview_requested.connect(self.preview_rotation)
+        organize.discard_preview_requested.connect(self.discard_rotation_preview)
+        organize.save_rotation_requested.connect(self._save_rotation)
+        self.ribbon.currentChanged.connect(self._on_tab_changed)
         viewer.document_failed.connect(self._on_viewer_failed)
         viewer.current_page_changed.connect(self._on_page_changed)
         viewer.zoom_changed.connect(self.home_tab.set_zoom)
@@ -261,6 +273,67 @@ class MainWindow(QMainWindow):
         self._show_message(self._catalog.message_for(folio_error))
         self.set_document_open(None)
 
+    # -- vista previa del giro ------------------------------------------------------------
+
+    @property
+    def rotation_preview_state(self) -> tuple[str, int] | None:
+        """Rango (vacío = todas) y ángulo efectivo de la vista previa activa, o ``None``."""
+        return self._rotation_preview
+
+    def preview_rotation(self, range_text: str, angle: int) -> bool:
+        """"Girar páginas": gira en pantalla, sin tocar el archivo. Devuelve si quedó activa.
+
+        Rango vacío = todas las páginas. Sobre las mismas páginas, el ángulo se acumula módulo
+        360 (al volver a 0° se quita la vista previa); con otras páginas, se reemplaza.
+        """
+        viewer = self.viewer
+        if viewer is None or not viewer.has_document():
+            return False
+        total = viewer.total_pages
+        try:
+            step = normalize_angle(angle)
+            with range_errors_with_total(total):
+                pages = parse_page_ranges(range_text, total) if range_text else list(range(total))
+        except FolioError as error:
+            self._show_message(self._catalog.message_for(error))
+            return self._rotation_preview is not None
+        current = viewer.rotation_preview
+        same_pages = bool(current) and set(current) == set(pages)
+        effective = (next(iter(current.values())) + step) % 360 if same_pages else step
+        if effective == 0:
+            self.discard_rotation_preview()
+            return False
+        self._rotation_preview = (range_text, effective)
+        viewer.set_rotation_preview(pages, effective)
+        return True
+
+    def discard_rotation_preview(self) -> None:
+        """Vuelve a mostrar el documento tal como está en disco."""
+        self._rotation_preview = None
+        self._saving_rotation = False
+        if self.viewer is not None:
+            self.viewer.clear_rotation_preview()
+        self.organize_tab.set_preview_active(False)
+
+    def _on_viewer_preview_changed(self, active: bool) -> None:
+        if not active:
+            self._rotation_preview = None
+        self.organize_tab.set_preview_active(active)
+
+    def _on_tab_changed(self, _index: int) -> None:
+        if self.ribbon.currentWidget() is not self.organize_tab and self._rotation_preview:
+            self.discard_rotation_preview()
+
+    def _save_rotation(self) -> None:
+        """"Guardar giro": guarda el rango y el ángulo efectivo de la vista previa."""
+        state = self._rotation_preview
+        if state is None or self._actions is None:
+            return
+        range_text, angle = state
+        self._saving_rotation = True
+        self._actions.rotate(range_text, angle)
+        if not self._operation_running:  # se canceló al elegir el destino o no se lanzó
+            self._saving_rotation = False
     def bind_operations(self, actions: OperationActions) -> None:
         """Conecta los botones del Ribbon con las acciones y el cierre con ``shutdown``."""
         self._actions = actions
@@ -270,7 +343,6 @@ class MainWindow(QMainWindow):
         organize.split_requested.connect(actions.split)
         organize.extract_requested.connect(actions.extract)
         organize.delete_requested.connect(actions.delete)
-        organize.rotate_requested.connect(actions.rotate)
         convert = self.convert_tab
         convert.to_word_requested.connect(actions.to_word)
         convert.make_searchable_requested.connect(actions.make_searchable)
@@ -290,6 +362,24 @@ class MainWindow(QMainWindow):
         if self.thumbnails is not None:
             self.thumbnails.shutdown()
         super().closeEvent(event)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            # Con el QSS ya aplicado las etiquetas miden lo real: se recalcula el mínimo.
+            self.setMinimumWidth(self._minimum_width())
+        return handled
+
+    def _minimum_width(self) -> int:
+        tabs = (self.home_tab, self.merge_tab, self.organize_tab, self.convert_tab)
+        for tab in tabs:
+            tab.ensurePolished()  # también los hijos ocultos (p. ej. el aviso de vista previa)
+            layout = tab.layout()
+            if layout is not None:
+                layout.invalidate()
+        natural = max(tab.minimumSizeHint().width() for tab in tabs) + _RIBBON_SIDE_MARGIN
+        wanted = max(MIN_WINDOW_WIDTH, natural, self.ribbon.minimumSizeHint().width())
+        return min(MAX_MIN_WINDOW_WIDTH, wanted)
 
     # -- abrir documentos -----------------------------------------------------------------
 
@@ -393,6 +483,9 @@ class MainWindow(QMainWindow):
         self, path: Path | None, total_pages: int = 0, current_page: int = 1
     ) -> None:
         """Cambia entre bienvenida y visor y habilita las herramientas que requieren un PDF."""
+        if path != self._document_path:
+            # Otro documento: el rango (y con él la vista previa del giro) empieza vacío.
+            self.organize_tab.range_edit.clear()
         self._document_path = path
         self._total_pages = total_pages if path is not None else 0
         is_open = path is not None
@@ -414,6 +507,14 @@ class MainWindow(QMainWindow):
         """Bloquea las herramientas durante una operación; "Sugerencias" sigue disponible."""
         self._operation_running = running
         self.ribbon.set_tools_enabled(not running)
+        if not running and self._saving_rotation:
+            # Si no llega el resultado (error, cancelación) la vista previa se conserva. Se
+            # comprueba después, porque un reintento (por ejemplo "Reemplazar") relanza ya.
+            QTimer.singleShot(0, self._end_rotation_save)
+
+    def _end_rotation_save(self) -> None:
+        if not self._operation_running:
+            self._saving_rotation = False
 
     # -- vistas intercambiables -----------------------------------------------------------
 
@@ -446,6 +547,9 @@ class MainWindow(QMainWindow):
         self, outputs: Sequence[Path], notices: Sequence[ResultNotice] = ()
     ) -> None:
         """Muestra el panel de confirmación con la ruta del resultado."""
+        if self._saving_rotation:
+            # El giro ya está en un PDF nuevo: en pantalla vuelve el documento tal como está.
+            self.discard_rotation_preview()
         if self.confirmation_panel is None:
             return
         self.confirmation_panel.show_result(outputs, notices)

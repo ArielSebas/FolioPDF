@@ -41,7 +41,7 @@ class ImagesToPdfDialog(QDialog):
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
-        self.setMinimumSize(420, 320)
+        self.setMinimumSize(640, 460)
 
         self.list_widget = ImageListWidget(max_images)
         self.add_button = QPushButton(text.ADD)
@@ -84,6 +84,11 @@ class ImagesToPdfDialog(QDialog):
     def images(self) -> list[Path]:
         """Imágenes en el orden elegido."""
         return self.list_widget.paths()
+
+    def done(self, result: int) -> None:
+        # Las miniaturas pendientes terminan antes de cerrar (el diálogo se destruye después).
+        self.list_widget.wait_for_thumbnails()
+        super().done(result)
 
     def accept(self) -> None:
         if not self.list_widget.has_enough():

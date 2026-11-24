@@ -1,6 +1,7 @@
 """Visor con renderizado perezoso: solo se renderizan las páginas visibles más un búfer."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
@@ -32,6 +33,8 @@ _BACKGROUND: Final = QColor("#e2e8f0")
 _PAGE_FILL: Final = QColor("#ffffff")
 _PAGE_BORDER: Final = QColor("#94a3b8")
 _PAGE_SHADOW: Final = QColor("#cbd5e1")
+_PREVIEW_BORDER: Final = QColor("#1d4ed8")
+_PREVIEW_TEXT: Final = QColor("#ffffff")
 _PLACEHOLDER_TEXT: Final = QColor("#64748b")
 _ERROR_TEXT: Final = QColor("#b42318")
 
@@ -51,6 +54,7 @@ class ViewerWidget(QAbstractScrollArea):
     document_loaded = Signal(int, list)  # total de páginas, tamaños en puntos
     document_failed = Signal(object)  # excepción
     document_closed = Signal()
+    rotation_preview_changed = Signal(bool)  # True mientras haya una vista previa de giro
 
     def __init__(
         self,
@@ -68,6 +72,7 @@ class ViewerWidget(QAbstractScrollArea):
         self._scheduler = scheduler if scheduler is not None else RenderScheduler(engine, self)
         self._zoom = clamp_zoom(ZoomLevel(centi_percent=DEFAULT_ZOOM_CENTI), self._zoom_cfg)
         self._sizes_pt: list[tuple[float, float]] = []
+        self._preview: dict[int, int] = {}  # página (base 0) -> giro de vista previa (90/180/270)
         self._layout: PageLayout | None = None
         self._widths_px: list[int] = []
         self._images: dict[int, QImage] = {}
@@ -112,7 +117,7 @@ class ViewerWidget(QAbstractScrollArea):
 
     def page_size_px(self, page_index: int) -> tuple[int, int]:
         """Tamaño de la página al zoom actual: el del marcador de posición."""
-        width_pt, height_pt = self._sizes_pt[page_index]
+        width_pt, height_pt = self._display_size_pt(page_index)
         scale = self._zoom.scale
         return max(1, round(width_pt * scale)), max(1, round(height_pt * scale))
 
@@ -149,6 +154,10 @@ class ViewerWidget(QAbstractScrollArea):
     def _reset_state(self) -> None:
         self._cache.clear()
         self._sizes_pt = []
+        had_preview = bool(self._preview)
+        self._preview = {}
+        if had_preview:
+            self.rotation_preview_changed.emit(False)
         self._layout = None
         self._widths_px = []
         self._images.clear()
@@ -181,8 +190,9 @@ class ViewerWidget(QAbstractScrollArea):
             self._widths_px = []
         else:
             scale = self._zoom.scale
-            heights = [max(1, round(h * scale)) for _, h in self._sizes_pt]
-            self._widths_px = [max(1, round(w * scale)) for w, _ in self._sizes_pt]
+            sizes = [self._display_size_pt(index) for index in range(len(self._sizes_pt))]
+            heights = [max(1, round(h * scale)) for _, h in sizes]
+            self._widths_px = [max(1, round(w * scale)) for w, _ in sizes]
             self._layout = PageLayout(tuple(heights), gap_px=GAP_PX)
         self._update_scrollbars()
         self.viewport().update()
@@ -251,6 +261,41 @@ class ViewerWidget(QAbstractScrollArea):
         self._refresh()
         self.viewport().update()
 
+    # -- vista previa del giro -----------------------------------------------------------------
+
+    @property
+    def rotation_preview(self) -> dict[int, int]:
+        """Páginas (base 0) con giro de vista previa; el archivo en disco no cambia."""
+        return dict(self._preview)
+
+    def set_rotation_preview(self, pages: Iterable[int], angle: int) -> None:
+        """Muestra ``pages`` giradas ``angle`` grados (0, 90, 180 o 270) solo en pantalla."""
+        normalized = angle % 360
+        preview = (
+            {page: normalized for page in pages if 0 <= page < self.total_pages}
+            if normalized
+            else {}
+        )
+        if preview == self._preview:
+            return
+        anchor = self._anchor()
+        was_active = bool(self._preview)
+        self._preview = preview
+        self._rebuild_layout()
+        self._restore_anchor(anchor)
+        self._refresh()
+        if bool(preview) != was_active or preview:
+            self.rotation_preview_changed.emit(bool(preview))
+
+    def clear_rotation_preview(self) -> None:
+        self.set_rotation_preview((), 0)
+
+    def _display_size_pt(self, page_index: int) -> tuple[float, float]:
+        width, height = self._sizes_pt[page_index]
+        if self._preview.get(page_index, 0) in (90, 270):
+            return height, width
+        return width, height
+
     # -- zoom ---------------------------------------------------------------------------------
 
     def set_zoom(self, centi_percent: int) -> None:
@@ -282,7 +327,7 @@ class ViewerWidget(QAbstractScrollArea):
             return
         page_index = max(0, self._current_page - 1)
         available = max(1, self.viewport().width() - 2 * MARGIN_PX)
-        level = fit_width_zoom(self._sizes_pt[page_index][0], available, self._zoom_cfg)
+        level = fit_width_zoom(self._display_size_pt(page_index)[0], available, self._zoom_cfg)
         self.set_zoom(level.centi_percent)
 
     def _anchor(self) -> tuple[int, float] | None:
@@ -385,7 +430,10 @@ class ViewerWidget(QAbstractScrollArea):
         # Sombra suave y borde alrededor de la hoja para que destaque sobre el fondo gris.
         painter.fillRect(target.translated(2, 2), _PAGE_SHADOW)
         image = self._images.get(page)
-        if image is not None:
+        angle = self._preview.get(page, 0)
+        if image is not None and angle:
+            self._paint_rotated(painter, image, target, angle)
+        elif image is not None:
             painter.drawImage(target, image)
         else:
             painter.fillRect(target, _PAGE_FILL)
@@ -396,6 +444,36 @@ class ViewerWidget(QAbstractScrollArea):
                 painter.setPen(_PLACEHOLDER_TEXT)
                 text = strings_es.Viewer.PAGE_PLACEHOLDER
             painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
-        painter.setPen(_PAGE_BORDER)
+        painter.setPen(_PREVIEW_BORDER if angle else _PAGE_BORDER)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(target.adjusted(0, 0, -1, -1))
+        if angle:
+            self._paint_preview_badge(painter, target)
+
+    @staticmethod
+    def _paint_rotated(painter: QPainter, image: QImage, target: QRect, angle: int) -> None:
+        """Dibuja la página girada ``angle`` grados dentro de ``target`` (ya con lados cambiados)."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(target.center().x() + 0.5, target.center().y() + 0.5)
+        painter.rotate(angle)
+        if angle in (90, 270):
+            width, height = target.height(), target.width()
+        else:
+            width, height = target.width(), target.height()
+        painter.drawImage(QRect(-width // 2, -height // 2, width, height), image)
+        painter.restore()
+
+    @staticmethod
+    def _paint_preview_badge(painter: QPainter, target: QRect) -> None:
+        text = strings_es.Ribbon.VIEWER_PREVIEW_BADGE
+        metrics = painter.fontMetrics()
+        badge = QRect(target.left() + 8, target.top() + 8, metrics.horizontalAdvance(text) + 16, 22)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_PREVIEW_BORDER)
+        painter.drawRoundedRect(badge, 11, 11)
+        painter.setPen(_PREVIEW_TEXT)
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()

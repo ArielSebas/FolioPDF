@@ -75,7 +75,7 @@ QTabBar::tab:focus {
 
 /* ---- Botones del Ribbon ---- */
 QToolButton#ribbonButton {
-    padding: 6px 8px;
+    padding: 6px 4px;
     border: 1px solid transparent;
     border-radius: 4px;
     background: transparent;
@@ -149,6 +149,44 @@ QToolButton#feedbackButton:pressed {
 
 QFrame#ribbonDivider {
     background-color: #cbd5e1;
+    border: none;
+}
+
+QLabel#previewBadge {
+    padding: 2px 10px;
+    border-radius: 10px;
+    background-color: #e8effc;
+    border: 1px solid #93aef0;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+QToolButton#previewDiscardButton {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 11px;
+    background: transparent;
+    color: #475569;
+    font-size: 12pt;
+}
+
+QToolButton#previewDiscardButton:hover {
+    background-color: #e8effc;
+    color: #1d4ed8;
+}
+
+QListWidget#fileCards {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+}
+
+QListWidget#fileCards::item,
+QListWidget#fileCards::item:selected,
+QListWidget#fileCards::item:hover {
+    background: transparent;
     border: none;
 }
 

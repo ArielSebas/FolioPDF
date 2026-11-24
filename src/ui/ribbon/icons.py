@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Final
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 INK: Final = QColor("#334155")
 ACCENT: Final = QColor("#1D4ED8")
@@ -149,7 +149,55 @@ def _fit_width(p: QPainter, ink: QColor, accent: QColor) -> None:
     _arrow_head(p, 24, 16, 1, 0)
 
 
+def _save_rotation(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Disquete con una flecha de giro: guardar la orientación."""
+    p.setPen(_pen(ink, 1.8))
+    disk = QPainterPath(QPointF(4, 6))
+    disk.lineTo(20, 6)
+    disk.lineTo(25, 11)
+    disk.lineTo(25, 28)
+    disk.lineTo(4, 28)
+    disk.closeSubpath()
+    p.drawPath(disk)
+    p.drawRect(QRectF(9, 6, 10, 6))
+    p.drawRoundedRect(QRectF(8, 18, 13, 10), 1, 1)
+    p.setPen(_pen(accent, 2.0))
+    p.drawArc(QRectF(19, 2, 11, 11), 60 * 16, 250 * 16)
+    _poly(p, (27.5, 1.5), (28.8, 5.5), (24.8, 6.2))
+
+
+_PDF_RED: Final = QColor("#DC2626")
+
+
+def _pdf_document(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja con esquina doblada y una etiqueta roja "PDF"."""
+    body = QPainterPath(QPointF(8, 3))
+    body.lineTo(19, 3)
+    body.lineTo(25, 9)
+    body.lineTo(25, 29)
+    body.lineTo(8, 29)
+    body.closeSubpath()
+    p.setPen(_pen(ink, 1.6))
+    p.setBrush(QColor("#FFFFFF"))
+    p.drawPath(body)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    _poly(p, (19, 3), (19, 9), (25, 9))
+    red = _PDF_RED if accent != DISABLED_INK else DISABLED_INK
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(red)
+    p.drawRoundedRect(QRectF(4, 15, 18, 9), 2, 2)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    font = QFont(p.font())
+    font.setPixelSize(7)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QColor("#FFFFFF"))
+    p.drawText(QRectF(4, 15, 18, 9), Qt.AlignmentFlag.AlignCenter, "PDF")
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
+    "pdf_document": _pdf_document,
+    "save_rotation": _save_rotation,
     "open": _open,
     "add": _add,
     "remove": _remove,

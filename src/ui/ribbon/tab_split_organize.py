@@ -1,18 +1,36 @@
-"""Pestaña "Cortar y Organizar": campo de rango y acciones sobre páginas."""
+"""Pestaña "Cortar y Organizar": campo de rango y acciones sobre páginas.
+
+El giro es explícito: "Girar páginas" solo gira en pantalla (vista previa) y "Guardar giro"
+guarda la orientación en un PDF nuevo. Escribir en el campo o cambiar el ángulo no gira nada.
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QWidget
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
+
+
+_LONGEST_TOTAL = 9_999  # por encima del máximo de páginas configurable (2000 por defecto)
 
 
 class SplitOrganizeTab(QWidget):
     split_requested = Signal(str)  # texto del rango
     extract_requested = Signal(str)
     delete_requested = Signal(str)
-    rotate_requested = Signal(str, int)  # texto del rango (puede ir vacío) y ángulo
+    rotate_preview_requested = Signal(str, int)  # rango (vacío = todas) y ángulo elegido
+    save_rotation_requested = Signal()
+    discard_preview_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -21,7 +39,7 @@ class SplitOrganizeTab(QWidget):
         self.range_edit.setPlaceholderText(ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
         self.range_edit.setAccessibleName(ribbon.RANGE_LABEL)
-        self.range_edit.setMinimumWidth(180)
+        self.range_edit.setMinimumWidth(120)
         self.total_hint = QLabel()
         self.total_hint.setObjectName("hintText")
         self.angle_combo = QComboBox()
@@ -29,29 +47,88 @@ class SplitOrganizeTab(QWidget):
             self.angle_combo.addItem(label, angle)
         self.angle_combo.setAccessibleName(ribbon.ROTATE_ANGLE_LABEL)
 
+        self.preview_label = QLabel(ribbon.ROTATE_PREVIEW_BADGE)
+        self.preview_label.setObjectName("previewBadge")
+        self.preview_label.setToolTip(ribbon.ROTATE_PREVIEW_TOOLTIP)
+        # Ancho fijo: la etiqueta nunca se recorta aunque se estreche la ventana.
+        self.preview_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.discard_button = QToolButton()
+        self.discard_button.setObjectName("previewDiscardButton")
+        self.discard_button.setText(ribbon.DISCARD_PREVIEW.label)
+        self.discard_button.setToolTip(ribbon.DISCARD_PREVIEW.tooltip)
+        self.discard_button.setAccessibleName(ribbon.DISCARD_PREVIEW.tooltip)
+        self.discard_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_box = QWidget()
+        preview_row = QHBoxLayout(self.preview_box)
+        preview_row.setContentsMargins(0, 0, 0, 0)
+        preview_row.setSpacing(4)
+        preview_row.addWidget(self.preview_label)
+        preview_row.addWidget(self.discard_button)
+        policy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        policy.setRetainSizeWhenHidden(True)  # mostrarlo no mueve ni recorta los botones
+        self.preview_box.setSizePolicy(policy)
+        self.preview_box.setVisible(False)
+
         self.split_button = RibbonToolButton(ribbon.SPLIT, "split")
         self.extract_button = RibbonToolButton(ribbon.EXTRACT, "extract")
         self.delete_button = RibbonToolButton(ribbon.DELETE, "delete")
         self.rotate_button = RibbonToolButton(ribbon.ROTATE, "rotate")
+        self.save_rotation_button = RibbonToolButton(ribbon.SAVE_ROTATION, "save_rotation")
+
+        range_row = QHBoxLayout()
+        range_row.addWidget(QLabel(ribbon.RANGE_LABEL))
+        range_row.addWidget(self.range_edit)
+        range_row.addWidget(self.total_hint)
+        info_row = QHBoxLayout()
+        info_row.addWidget(self.preview_box)
+        info_row.addStretch(1)
+        range_group = QVBoxLayout()
+        range_group.setSpacing(4)
+        range_group.addStretch(1)
+        range_group.addLayout(range_row)
+        range_group.addLayout(info_row)
+        range_group.addStretch(1)
+        angle_group = QVBoxLayout()
+        angle_group.setSpacing(2)
+        angle_group.addStretch(1)
+        angle_group.addWidget(QLabel(ribbon.ROTATE_ANGLE_LABEL))
+        angle_group.addWidget(self.angle_combo)
+        angle_group.addStretch(1)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
-        layout.addWidget(QLabel(ribbon.RANGE_LABEL))
-        layout.addWidget(self.range_edit)
-        layout.addWidget(self.total_hint)
-        for button in self.document_tools:
+        layout.setSpacing(6)
+        layout.addLayout(range_group)
+        for button in (self.split_button, self.extract_button, self.delete_button):
             layout.addWidget(button)
-        layout.addWidget(QLabel(ribbon.ROTATE_ANGLE_LABEL))
-        layout.addWidget(self.angle_combo)
+        layout.addLayout(angle_group)
+        layout.addWidget(self.rotate_button)
+        layout.addWidget(self.save_rotation_button)
         layout.addStretch(1)
 
         self.split_button.clicked.connect(lambda: self.split_requested.emit(self.range_text()))
         self.extract_button.clicked.connect(lambda: self.extract_requested.emit(self.range_text()))
         self.delete_button.clicked.connect(lambda: self.delete_requested.emit(self.range_text()))
         self.rotate_button.clicked.connect(
-            lambda: self.rotate_requested.emit(self.range_text(), self.selected_angle())
+            lambda: self.rotate_preview_requested.emit(self.range_text(), self.selected_angle())
         )
+        self.save_rotation_button.clicked.connect(self.save_rotation_requested)
+        self.discard_button.clicked.connect(self.discard_preview_requested)
+        self._document_open = False
+        self._preview_active = False
         self.set_document_open(False)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in (QEvent.Type.Polish, QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._reserve_hint_width()
+        return handled
+
+    def _reserve_hint_width(self) -> None:
+        """Reserva sitio para "de N páginas" con el N más largo: el texto no pisa el campo."""
+        longest = strings_es.Ribbon.RANGE_TOTAL_HINT.format(total=_LONGEST_TOTAL)
+        self.total_hint.ensurePolished()
+        self.total_hint.setMinimumWidth(self.total_hint.fontMetrics().horizontalAdvance(longest) + 4)
 
     @property
     def document_tools(self) -> tuple[RibbonToolButton, ...]:
@@ -63,8 +140,15 @@ class SplitOrganizeTab(QWidget):
     def selected_angle(self) -> int:
         return int(self.angle_combo.currentData())
 
+    def set_preview_active(self, active: bool) -> None:
+        """Muestra el aviso de vista previa y habilita "Guardar giro" solo con un giro activo."""
+        self._preview_active = active
+        self.preview_box.setVisible(active)
+        self._refresh_save_button()
+
     def set_document_open(self, document_open: bool, total_pages: int = 0) -> None:
         """Habilita las acciones y muestra el total de páginas junto al campo (req. 2.8)."""
+        self._document_open = document_open
         for button in self.document_tools:
             button.set_document_open(document_open)
         self.range_edit.setEnabled(document_open)
@@ -74,3 +158,12 @@ class SplitOrganizeTab(QWidget):
         else:
             self.total_hint.clear()
             self.range_edit.clear()
+        self._refresh_save_button()
+
+    def _refresh_save_button(self) -> None:
+        if not self._document_open:
+            self.save_rotation_button.set_document_open(False)
+        elif not self._preview_active:
+            self.save_rotation_button.set_blocked(strings_es.Ribbon.SAVE_ROTATION_NEEDS_PREVIEW)
+        else:
+            self.save_rotation_button.set_blocked(None)
