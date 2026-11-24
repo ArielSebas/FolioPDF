@@ -177,6 +177,35 @@ QToolButton#previewDiscardButton:hover {
     color: #1d4ed8;
 }
 
+QLabel#previewHeader {
+    font-size: 12pt;
+    font-weight: 600;
+    color: #1e293b;
+    padding: 4px 2px;
+}
+
+QWidget#previewGroups {
+    background-color: #f8fafc;
+}
+
+QFrame#previewGroup {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #1d4ed8;
+    border-radius: 6px;
+}
+
+QLabel#previewGroupTitle {
+    font-weight: 600;
+    color: #1d4ed8;
+}
+
+QLabel#previewThumb {
+    background-color: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 3px;
+}
+
 QListWidget#fileCards {
     background-color: #f8fafc;
     border: 1px solid #cbd5e1;

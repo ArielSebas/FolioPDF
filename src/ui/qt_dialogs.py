@@ -1,11 +1,13 @@
 """Implementación de ``Dialogs`` con los diálogos reales de Qt."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from application.messages_es import MessageCatalog
+from application.ports.pdf_engine import PdfEnginePort
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
 from ui import strings_es
@@ -15,6 +17,7 @@ from ui.dialogs.image_export_dialog import ImageExportDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
+from ui.dialogs.range_preview_dialog import PreviewMode, RangePreviewDialog
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
@@ -37,8 +40,10 @@ class QtDialogs:
         *,
         max_image_side_px: int | None = None,
         max_images: int = DEFAULT_MAX_IMAGES,
+        pdf_engine: PdfEnginePort | None = None,
     ) -> None:
         self._parent = parent
+        self._engine = pdf_engine
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._max_side = max_image_side_px
         self._max_images = max_images
@@ -73,6 +78,16 @@ class QtDialogs:
         )
         try:
             return dialog.images() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def range_preview(
+        self, source: Path, groups: Sequence[Sequence[int]], mode: PreviewMode
+    ) -> bool:
+        """Confirmación visual de Cortar o Extraer. ``True`` si la persona continúa."""
+        dialog = RangePreviewDialog(self._engine, source, groups, mode, parent=self._parent)
+        try:
+            return bool(dialog.exec())
         finally:
             _dispose(dialog)
 

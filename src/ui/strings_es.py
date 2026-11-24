@@ -61,7 +61,9 @@ class Ribbon:
     SAVE_ROTATION_NEEDS_PREVIEW: Final = "Primero pulsa «Girar páginas» para ver el giro"
 
     TO_WORD: Final = ToolText("PDF a Word", "Convierte el PDF en un documento de Word")
-    MAKE_SEARCHABLE: Final = ToolText("PDF buscable", "Reconoce el texto de un PDF escaneado")
+    MAKE_SEARCHABLE: Final = ToolText(
+        "PDF buscable", "Añade texto seleccionable y buscable (Ctrl+F) a PDFs escaneados"
+    )
     TO_IMAGES: Final = ToolText("PDF a imágenes", "Guarda cada página como imagen PNG o JPG")
     FROM_IMAGES: Final = ToolText("Imágenes a PDF", "Crea un PDF a partir de imágenes PNG o JPG")
 
@@ -220,6 +222,24 @@ class ImageExportDialog:
     JPG_QUALITY_LABEL: Final = "Calidad JPG (1 a 100):"
     RANGE_LABEL: Final = "Páginas (vacío = todas):"
     EXPORT: Final = "Exportar"
+
+
+class RangePreview:
+    TITLE_SPLIT: Final = "Revisa cómo se cortará el documento"
+    TITLE_EXTRACT: Final = "Revisa las páginas que se extraerán"
+    HEADER_SPLIT_ONE: Final = "Se creará 1 archivo PDF en una carpeta"
+    HEADER_SPLIT: Final = "Se crearán {count} archivos PDF separados en una carpeta"
+    HEADER_EXTRACT: Final = "Se guardarán las páginas elegidas en un nuevo PDF"
+    GROUP_SPLIT: Final = "PDF {number} · {pages}"
+    GROUP_EXTRACT_ONE: Final = "1 solo archivo PDF · 1 página"
+    GROUP_EXTRACT: Final = "1 solo archivo PDF · {count} páginas"
+    PAGE_ONE: Final = "Página {pages}"
+    PAGE_MANY: Final = "Páginas {pages}"
+    MORE_PAGES: Final = "+{count} más"
+    THUMB_CAPTION: Final = "{page}"
+    CHOOSE_FOLDER: Final = "Elegir carpeta…"
+    SAVE_PDF: Final = "Guardar PDF…"
+    CANCEL: Final = "Cancelar"
 
 
 class ImagesToPdfDialog:

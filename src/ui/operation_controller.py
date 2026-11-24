@@ -36,6 +36,7 @@ from domain.page_range import parse_page_ranges
 from domain.paths import alternative_name
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
+from ui.dialogs.range_preview_dialog import PreviewMode
 from ui.main_window import MainWindow
 from ui.workers.operation_signals import ErrorInfo
 from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, QtOperationRunner
@@ -200,7 +201,8 @@ class OperationController(QObject):
         if source is None:
             return
         texts = split_range_texts(range_text)
-        if not self._range_is_valid(lambda total: build_split_plan(texts, total)):
+        plan = self._plan(lambda total: build_split_plan(texts, total))
+        if plan is None or not self._preview(source, plan.groups, PreviewMode.SPLIT):
             return
         folder = self._dialogs.choose_folder(strings_es.FileDialogs.CHOOSE_FOLDER_TITLE, source.parent)
         if folder is None:
@@ -216,9 +218,10 @@ class OperationController(QObject):
 
     def extract(self, range_text: str) -> None:
         source = self._window.document_path
-        if source is None or not self._range_is_valid(
-            lambda total: build_extract_plan(range_text, total)
-        ):
+        if source is None:
+            return
+        plan = self._plan(lambda total: build_extract_plan(range_text, total))
+        if plan is None or not self._preview(source, [plan.indices], PreviewMode.EXTRACT):
             return
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_EXTRACTED)
@@ -378,6 +381,25 @@ class OperationController(QObject):
         return self._dialogs.save_file(
             strings_es.FileDialogs.SAVE_PDF_TITLE, suggested, strings_es.FileDialogs.PDF_FILTER
         )
+
+    def _plan[T](self, build: Callable[[int], T]) -> T | None:
+        """Plan del dominio para el rango, o ``None`` tras mostrar el motivo del rechazo."""
+        total = self._window.total_pages
+        try:
+            with range_errors_with_total(total):
+                return build(total)
+        except FolioError as error:
+            self._dialogs.message(self._catalog.message_for(error))
+            return None
+
+    def _preview(
+        self, source: Path, groups: Sequence[Sequence[int]], mode: PreviewMode
+    ) -> bool:
+        """Confirmación visual si los diálogos la ofrecen (los falsos de las pruebas, no)."""
+        preview = getattr(self._dialogs, "range_preview", None)
+        if preview is None:
+            return True
+        return bool(preview(source, groups, mode))
 
     def _range_is_valid(self, check: Callable[[int], object]) -> bool:
         """Comprueba el rango con el dominio antes de pedir el destino (mensaje inmediato)."""

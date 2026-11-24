@@ -86,6 +86,7 @@ def build_main_window(
             catalog,
             max_image_side_px=config.max_image_side_px,
             max_images=config.max_images,
+            pdf_engine=container.pdf_engine,
         )
     )
     controller = OperationController(
