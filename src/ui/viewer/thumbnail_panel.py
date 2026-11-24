@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QPoint, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap, QResizeEvent
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget, QListWidgetItem, QWidget
 
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
@@ -23,6 +23,7 @@ THUMB_HEIGHT: Final = 128
 DEFAULT_BUFFER: Final = 5
 SHUTDOWN_WAIT_MS: Final = 5000
 _PLACEHOLDER: Final = QColor("#f3f4f6")
+_PAGE_EDGE: Final = QColor("#cbd5e1")
 
 
 def thumbnail_zoom_key(page_width_pt: float) -> int:
@@ -38,6 +39,29 @@ def _same_in_all_states(pixmap: QPixmap) -> QIcon:
     for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
         icon.addPixmap(pixmap, mode)
     return icon
+
+
+def fit_in_box(image: QImage, width: int, height: int) -> QPixmap:
+    """``image`` escalada sin deformar en un lienzo transparente de tamaño fijo.
+
+    Centrada en horizontal y apoyada abajo: el número queda justo debajo de cualquier página.
+    """
+    canvas = QPixmap(width, height)
+    canvas.fill(Qt.GlobalColor.transparent)
+    if image.isNull():
+        return canvas
+    inner_w, inner_h = width - 2, height - 2  # 1 px para el borde de la hoja
+    scaled = image.scaled(
+        inner_w, inner_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    x = (width - scaled.width()) // 2
+    y = height - scaled.height() - 1
+    painter = QPainter(canvas)
+    painter.drawImage(x, y, scaled)
+    painter.setPen(_PAGE_EDGE)
+    painter.drawRect(x - 1, y - 1, scaled.width() + 1, scaled.height() + 1)
+    painter.end()
+    return canvas
 
 
 class _Generation:
@@ -249,11 +273,11 @@ class ThumbnailPanel(QListWidget):
 
     @staticmethod
     def _letterboxed_icon(image: QImage) -> QIcon:
-        scaled = image.scaled(
-            THUMB_WIDTH,
-            THUMB_HEIGHT,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        return _same_in_all_states(QPixmap.fromImage(scaled))
+        """La página, con su proporción, centrada en un lienzo fijo de THUMB_WIDTH×THUMB_HEIGHT.
+
+        Todos los iconos miden lo mismo: con ``uniformItemSizes`` Qt calcula el alto de un solo
+        elemento y lo aplica a todos, así que un icono más bajo (página horizontal) dejaría sin
+        sitio el número de las páginas verticales.
+        """
+        return _same_in_all_states(fit_in_box(image, THUMB_WIDTH, THUMB_HEIGHT))
 
