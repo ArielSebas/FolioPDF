@@ -8,6 +8,7 @@ import pytest
 
 from application.cancellation import ThreadingCancellationToken
 from application.ports.ocr_engine import OcrPageResult, OcrWord
+from application.ports.pdf_engine import TextLayerStyle
 from domain.errors import OperationCancelledError
 from domain.ocr_geometry import BoundingBox
 from domain.progress import ProgressUpdate
@@ -149,6 +150,98 @@ def test_overlay_sanitizes_unsupported_characters_and_skips_blank_words(
     apply(engine, source, dest, {0: layer(0, *words)})
     text = page_texts(dest)[0]
     assert "ok" in text and "uro" in text
+
+
+def _spans(page: pymupdf.Page) -> list[dict[str, object]]:
+    blocks = page.get_text("dict")["blocks"]
+    return [span for b in blocks if b["type"] == 0 for line in b["lines"] for span in line["spans"]]
+
+
+def apply_visible(engine: PyMuPdfAdapter, source: Path, dest: Path, layers: dict[int, OcrPageResult]) -> None:
+    with engine.open(source) as handle:
+        engine.overlay_text_layer(
+            handle, layers, dest, ignore, ThreadingCancellationToken(), TextLayerStyle.VISIBLE_REPLACING_IMAGE
+        )
+
+
+def test_visible_style_removes_images_and_writes_visible_black_text(
+    engine: PyMuPdfAdapter, folder: Path
+) -> None:
+    source = factory.make_scanned_pdf(folder / "escaneado.pdf", pages=2)
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: layer(0, *HOLA)})
+    with pymupdf.open(str(dest)) as doc:
+        first, second = doc[0], doc[1]
+        content = first.read_contents()
+        assert first.get_image_info() == []
+        assert b" 3 Tr" not in content  # ya no es texto invisible
+        assert {span["color"] for span in _spans(first)} == {0}  # negro
+        for expected in ("Hola", "mundo", "niño"):
+            assert expected in first.get_text("text")
+        # la página sin capa conserva su imagen
+        assert len(second.get_image_info()) == 1
+        # no hay cajas opacas: la página queda totalmente blanca salvo el texto negro
+        pixmap = first.get_pixmap(dpi=36)
+        assert min(pixmap.samples) < 128 and max(pixmap.samples) == 255
+        assert pixmap.samples.count(255) > len(pixmap.samples) * 0.9
+
+
+def test_visible_style_does_not_paint_opaque_boxes_over_vector_content(
+    engine: PyMuPdfAdapter, folder: Path
+) -> None:
+    source = folder / "fondo.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.draw_rect(pymupdf.Rect(0, 0, 200, 200), color=None, fill=(0.5, 0.5, 0.5))
+    page.insert_image(pymupdf.Rect(0, 0, 200, 200), stream=factory.scan_image_bytes())
+    doc.save(str(source))
+    doc.close()
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: layer(0, word("Hola", 10, 10, 60, 40))})
+    with pymupdf.open(str(dest)) as result:
+        assert result[0].get_image_info() == []
+        pixmap = result[0].get_pixmap(dpi=36, clip=pymupdf.Rect(150, 150, 190, 190))
+        assert set(pixmap.samples) == {127}  # el fondo gris vectorial sigue ahí, sin caja blanca
+
+
+def test_visible_style_second_application_does_not_duplicate(engine: PyMuPdfAdapter, folder: Path) -> None:
+    source = factory.make_scanned_pdf(folder / "escaneado.pdf", pages=1)
+    first, second = folder / "uno.pdf", folder / "dos.pdf"
+    apply_visible(engine, source, first, {0: layer(0, *HOLA)})
+    apply_visible(engine, first, second, {0: layer(0, *HOLA)})
+    assert page_texts(second)[0].count("Hola") == 1
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_visible_style_on_rotated_page_removes_image_and_keeps_text(
+    engine: PyMuPdfAdapter, folder: Path, rotation: int
+) -> None:
+    source = folder / "girado.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_image(page.rect, stream=factory.scan_image_bytes())
+    page.set_rotation(rotation)
+    doc.save(str(source))
+    doc.close()
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: layer(0, word("Hola", 300, 400, 700, 520))})
+    with pymupdf.open(str(dest)) as result:
+        assert result[0].rotation == rotation
+        assert result[0].get_image_info() == []
+        assert "Hola" in result[0].get_text("text")
+
+
+def test_visible_style_leaves_other_pages_untouched(engine: PyMuPdfAdapter, folder: Path) -> None:
+    text = factory.make_text_pdf(folder / "t.pdf", pages=1)
+    scanned = factory.make_scanned_pdf(folder / "s.pdf", pages=1)
+    mixed = folder / "mixto.pdf"
+    engine.merge([text, scanned], mixed, ignore, ThreadingCancellationToken())
+    before = page_texts(mixed)
+    dest = folder / "visible.pdf"
+    apply_visible(engine, mixed, dest, {1: layer(1, *HOLA)})
+    after = page_texts(dest)
+    assert after[0] == before[0]
+    assert "Hola" in after[1]
 
 
 def test_overlay_cancelled_writes_nothing(engine: PyMuPdfAdapter, folder: Path) -> None:

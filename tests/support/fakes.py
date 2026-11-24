@@ -34,6 +34,7 @@ from application.ports.pdf_engine import (
     PdfEnginePort,
     PdfInfo,
     RenderedPage,
+    TextLayerStyle,
 )
 from application.ports.process import ProcessHandle, SubprocessRunnerPort
 from application.progress import ProgressCallback
@@ -616,6 +617,7 @@ class FakePdfEngine:
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
+        style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None:
         handle = self._handle(doc)
         self.log.add("pdf.overlay_text_layer")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
@@ -10,6 +11,18 @@ from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.progress import ProgressCallback
 from domain.scan_policy import PageMetrics
+
+
+class TextLayerStyle(Enum):
+    """Cómo se escribe el texto reconocido por OCR en las páginas que reciben capa.
+
+    ``INVISIBLE`` conserva la imagen escaneada y añade texto invisible (PDF buscable).
+    ``VISIBLE_REPLACING_IMAGE`` quita las imágenes de esas páginas y escribe el texto visible,
+    para motores que ignoran el texto invisible (conversión a Word).
+    """
+
+    INVISIBLE = "INVISIBLE"
+    VISIBLE_REPLACING_IMAGE = "VISIBLE_REPLACING_IMAGE"
 
 
 @dataclass(frozen=True)
@@ -88,4 +101,5 @@ class PdfEnginePort(Protocol):
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
+        style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None: ...

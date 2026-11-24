@@ -8,7 +8,7 @@ from pathlib import Path
 from application.cancellation import CancellationToken
 from application.ports.file_store import FileStorePort
 from application.ports.ocr_engine import OcrEnginePort, OcrPageResult
-from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort
+from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort, TextLayerStyle
 from application.progress import ProgressCallback
 from domain.config import AppConfig
 from domain.errors import OcrPageError, OcrUnavailableError
@@ -131,10 +131,13 @@ class OcrPipeline:
         doc: PdfDocumentHandle,
         layers: Mapping[int, OcrPageResult],
         token: CancellationToken,
+        style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> Iterator[Path]:
         """PDF temporal (``PDF_Temporal_OCR``) con la capa de texto; se borra al salir."""
         with self._files.make_ocr_temp(".pdf") as temp:
-            self._engine.overlay_text_layer(doc, layers, temp.path, _ignore_progress, token)
+            self._engine.overlay_text_layer(
+                doc, layers, temp.path, _ignore_progress, token, style
+            )
             yield temp.path
 
 

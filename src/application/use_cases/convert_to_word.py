@@ -8,7 +8,7 @@ from application.cancellation import CancellationToken
 from application.ports.docx_converter import DocxConverterPort
 from application.ports.file_store import FileStorePort
 from application.ports.ocr_engine import OcrEnginePort
-from application.ports.pdf_engine import PdfEnginePort
+from application.ports.pdf_engine import PdfEnginePort, TextLayerStyle
 from application.progress import ProgressCallback
 from application.use_cases.common import (
     OperationResult,
@@ -91,7 +91,9 @@ class ConvertToWord:
                 ocr_pages = select_pages_for_ocr(mode, classes)
                 layers = self._pipeline.recognize(doc, ocr_pages, tracker, token)
                 if layers:
-                    with self._pipeline.text_layer_pdf(doc, layers, token) as ocr_pdf:
+                    with self._pipeline.text_layer_pdf(
+                        doc, layers, token, TextLayerStyle.VISIBLE_REPLACING_IMAGE
+                    ) as ocr_pdf:
                         final = self._convert(ocr_pdf, request, indices, size, tracker, token)
                 else:
                     final = self._convert(request.source, request, indices, size, tracker, token)

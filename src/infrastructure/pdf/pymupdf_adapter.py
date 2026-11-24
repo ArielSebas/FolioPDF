@@ -23,7 +23,7 @@ import pymupdf
 
 from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
-from application.ports.pdf_engine import PdfDocumentHandle, PdfInfo, RenderedPage
+from application.ports.pdf_engine import PdfDocumentHandle, PdfInfo, RenderedPage, TextLayerStyle
 from application.progress import ProgressCallback
 from domain.errors import (
     FolioError,
@@ -290,8 +290,13 @@ class PyMuPdfAdapter:
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
+        style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None:
-        """Añade texto invisible (``render_mode=3``) sobre las páginas de ``layers``.
+        """Añade el texto reconocido sobre las páginas de ``layers``.
+
+        Con ``INVISIBLE`` (por defecto) el texto es invisible (``render_mode=3``) y la imagen
+        se conserva. Con ``VISIBLE_REPLACING_IMAGE`` se quitan las imágenes de esas páginas
+        (sin dibujar cajas) y el texto se escribe visible en negro (``render_mode=0``).
 
         Las páginas que ya llevan la marca ``FolioPDFOcr`` se omiten, así que aplicar la capa
         dos veces no duplica el texto. Solo se admite texto Latin-1 (español e inglés); los
@@ -305,7 +310,9 @@ class PyMuPdfAdapter:
                 token.raise_if_cancelled()
                 page = _check_page(document, index)
                 if not _is_marked(document, page):
-                    _write_invisible_text(page, layers[index])
+                    if style is TextLayerStyle.VISIBLE_REPLACING_IMAGE:
+                        _remove_images(page)
+                    _write_text(page, layers[index], style)
                     document.xref_set_key(page.xref, OCR_MARK_KEY, "true")
                 progress(ProgressUpdate.of(done, total, STAGE_OVERLAY))
             _save(document, dest)
@@ -316,7 +323,19 @@ def _is_marked(document: pymupdf.Document, page: pymupdf.Page) -> bool:
     return bool(kind != "null" and value == "true")
 
 
-def _write_invisible_text(page: pymupdf.Page, layer: OcrPageResult) -> None:
+def _remove_images(page: pymupdf.Page) -> None:
+    """Quita las imágenes de la página sin pintar nada en su lugar (``fill=False``)."""
+    # ``fill=False`` no pinta nada; ``None`` pintaría blanco. El stub de PyMuPDF solo admite secuencias.
+    page.add_redact_annot(page.rect, fill=False)  # type: ignore[arg-type]
+    page.apply_redactions(
+        images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
+        graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+        text=pymupdf.PDF_REDACT_TEXT_NONE,
+    )
+
+
+def _write_text(page: pymupdf.Page, layer: OcrPageResult, style: TextLayerStyle) -> None:
+    visible = style is TextLayerStyle.VISIBLE_REPLACING_IMAGE
     rotation = int(page.rotation)
     derotate = page.derotation_matrix
     for word in layer.words:
@@ -339,7 +358,8 @@ def _write_invisible_text(page: pymupdf.Page, layer: OcrPageResult) -> None:
             text,
             fontname="helv",
             fontsize=fontsize,
-            render_mode=3,
+            render_mode=0 if visible else 3,
+            color=(0, 0, 0),
             rotate=(360 - rotation) % 360,
             morph=morph,
         )

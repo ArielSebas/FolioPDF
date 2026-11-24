@@ -132,6 +132,38 @@ def test_scanned_pdf_with_real_ocr_has_recognized_text(make_env: EnvFactory, mod
     env.assert_clean()  # el PDF temporal de OCR y el PNG temporal se eliminaron
 
 
+def media_files(path: Path) -> list[str]:
+    with zipfile.ZipFile(path) as archive:
+        return [name for name in archive.namelist() if name.startswith("word/media/")]
+
+
+@pytest.mark.requires_tesseract
+def test_mixed_native_and_scanned_pdf_keeps_both_pages(make_env: EnvFactory) -> None:
+    env = make_env(with_tesseract=True)
+    native = env.work / "nativa.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 100), "PAGINA-01 texto nativo", fontsize=18)
+    page.insert_image(pymupdf.Rect(72, 150, 272, 350), stream=factory.scan_image_bytes())
+    doc.save(str(native))
+    doc.close()
+    scanned = scanned_with_text_pdf(env.work / "escaneada.pdf", pages=1)
+    source = env.work / "mixto.pdf"
+    with pymupdf.open() as merged:
+        for part in (native, scanned):
+            with pymupdf.open(str(part)) as piece:
+                merged.insert_pdf(piece)
+        merged.save(str(source))
+    dest = env.work / "mixto.docx"
+    result = env.word.execute(WordRequest(source, dest), ProgressRecorder(), env.token())
+    assert result.page_counts == (2,)
+    text = docx_text(dest)
+    assert "PAGINA-01" in text and "texto nativo" in text  # la página nativa conserva su texto
+    assert "Hola" in text and "mundo" in text  # la escaneada llega por OCR
+    assert len(media_files(dest)) == 1  # solo la imagen de la página nativa; la del escaneo se quitó
+    env.assert_clean()
+
+
 @pytest.mark.requires_tesseract
 def test_real_ocr_with_partial_range(make_env: EnvFactory) -> None:
     env = make_env(with_tesseract=True)
