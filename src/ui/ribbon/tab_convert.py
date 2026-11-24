@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QStyle, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
@@ -17,17 +17,11 @@ class ConvertTab(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         ribbon = strings_es.Ribbon
-        self.to_word_button = RibbonToolButton(ribbon.TO_WORD, QStyle.StandardPixmap.SP_FileIcon)
-        self.make_searchable_button = RibbonToolButton(
-            ribbon.MAKE_SEARCHABLE, QStyle.StandardPixmap.SP_FileDialogContentsView
-        )
-        self.to_images_button = RibbonToolButton(
-            ribbon.TO_IMAGES, QStyle.StandardPixmap.SP_DirIcon
-        )
+        self.to_word_button = RibbonToolButton(ribbon.TO_WORD, "word")
+        self.make_searchable_button = RibbonToolButton(ribbon.MAKE_SEARCHABLE, "searchable")
+        self.to_images_button = RibbonToolButton(ribbon.TO_IMAGES, "to_images")
         # "Imágenes a PDF" parte de imágenes: no necesita un PDF abierto.
-        self.from_images_button = RibbonToolButton(
-            ribbon.FROM_IMAGES, QStyle.StandardPixmap.SP_DirOpenIcon
-        )
+        self.from_images_button = RibbonToolButton(ribbon.FROM_IMAGES, "from_images")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         for button in (

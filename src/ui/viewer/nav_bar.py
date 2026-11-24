@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QStyle, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from application.messages_es import MessageCatalog
 from domain.errors import FolioError
 from domain.navigation import parse_page_input
 from ui import strings_es
-from ui.ribbon.tool_button import RibbonToolButton
+from ui.ribbon.tool_button import CONTROL_HEIGHT, RibbonToolButton
 
 _PAGE_EDIT_WIDTH = 56
+_MESSAGE_MAX_WIDTH = 240
 
 
 class NavBar(QWidget):
@@ -24,14 +25,12 @@ class NavBar(QWidget):
         self._current = 0
         self._total = 0
         ribbon = strings_es.Ribbon
-        self.previous_button = RibbonToolButton(
-            ribbon.PREVIOUS_PAGE, QStyle.StandardPixmap.SP_ArrowLeft
-        )
-        self.next_button = RibbonToolButton(ribbon.NEXT_PAGE, QStyle.StandardPixmap.SP_ArrowRight)
-        self.previous_button.set_compact()
-        self.next_button.set_compact()
+        self.previous_button = RibbonToolButton(ribbon.PREVIOUS_PAGE)
+        self.next_button = RibbonToolButton(ribbon.NEXT_PAGE)
+        self.previous_button.set_symbol(strings_es.Ribbon.SYMBOL_PREVIOUS)
+        self.next_button.set_symbol(strings_es.Ribbon.SYMBOL_NEXT)
         self.page_edit = QLineEdit()
-        self.page_edit.setFixedWidth(_PAGE_EDIT_WIDTH)
+        self.page_edit.setFixedSize(_PAGE_EDIT_WIDTH, CONTROL_HEIGHT)
         self.page_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.page_edit.setToolTip(strings_es.Viewer.PAGE_INPUT_TOOLTIP)
         self.page_edit.setAccessibleName(strings_es.Viewer.PAGE_RANGE_LABEL)
@@ -39,14 +38,20 @@ class NavBar(QWidget):
         self.message_label = QLabel()
         self.message_label.setObjectName("errorText")
         self.message_label.setWordWrap(True)
+        self.message_label.setMaximumWidth(_MESSAGE_MAX_WIDTH)
+        self.message_label.setVisible(False)
 
-        row = QHBoxLayout()
-        for widget in (self.previous_button, self.page_edit, self.total_label, self.next_button):
-            row.addWidget(widget)
-        layout = QVBoxLayout(self)
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(row)
-        layout.addWidget(self.message_label)
+        layout.setSpacing(6)
+        for widget in (
+            self.previous_button,
+            self.page_edit,
+            self.total_label,
+            self.next_button,
+            self.message_label,
+        ):
+            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.previous_button.clicked.connect(self.previous_requested)
         self.next_button.clicked.connect(self.next_requested)
@@ -73,7 +78,7 @@ class NavBar(QWidget):
         """Muestra la página actual y el total; deshabilita anterior/siguiente en los extremos."""
         self._current = current
         self._total = total
-        self.message_label.clear()
+        self._set_message("")
         self._show_state()
         if total > 0 and self.previous_button.blocked_reason is None:
             self.previous_button.setEnabled(current > 1)
@@ -89,9 +94,13 @@ class NavBar(QWidget):
         except FolioError as error:
             # La página y el contenido se conservan; solo se explica el rango válido (req. 15.5).
             self.page_edit.setText(str(self._current))
-            self.message_label.setText(self._catalog.message_for(error))
+            self._set_message(self._catalog.message_for(error))
             return
         except ValueError:
             return
-        self.message_label.clear()
+        self._set_message("")
         self.page_requested.emit(page)
+
+    def _set_message(self, text: str) -> None:
+        self.message_label.setText(text)
+        self.message_label.setVisible(bool(text))

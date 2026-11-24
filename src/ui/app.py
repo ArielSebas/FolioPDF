@@ -23,7 +23,7 @@ from ui.adapters.qt_shell_opener import QtShellOpener
 from ui.main_window import MainWindow
 from ui.operation_controller import Dialogs, FeedbackServices, OperationController, UseCases
 from ui.qt_dialogs import QtDialogs
-from ui.styles.loader import apply_stylesheet
+from ui.styles.loader import apply_theme
 from ui.workers.qt_operation_runner import QtOperationRunner
 
 EXIT_OK = 0
@@ -106,7 +106,7 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
     ``.pdf``): se abre el primero que sea válido."""
     app = QApplication.instance() or QApplication(sys.argv[:1])
     if isinstance(app, QApplication):
-        apply_stylesheet(app)
+        apply_theme(app)
     window, _controller = build_main_window(container)
     window.show()
     for path in paths:

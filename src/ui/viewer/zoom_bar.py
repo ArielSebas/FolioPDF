@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Final
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QStyle, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QWidget
 
 from domain.config import ZoomConfig
 from ui import strings_es
@@ -23,13 +23,11 @@ class ZoomBar(QWidget):
     def __init__(self, zoom: ZoomConfig | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         ribbon = strings_es.Ribbon
-        self.zoom_out_button = RibbonToolButton(ribbon.ZOOM_OUT, QStyle.StandardPixmap.SP_ArrowDown)
-        self.zoom_in_button = RibbonToolButton(ribbon.ZOOM_IN, QStyle.StandardPixmap.SP_ArrowUp)
-        self.fit_width_button = RibbonToolButton(
-            ribbon.FIT_WIDTH, QStyle.StandardPixmap.SP_FileDialogDetailedView
-        )
-        self.zoom_out_button.set_compact()
-        self.zoom_in_button.set_compact()
+        self.zoom_out_button = RibbonToolButton(ribbon.ZOOM_OUT)
+        self.zoom_in_button = RibbonToolButton(ribbon.ZOOM_IN)
+        self.fit_width_button = RibbonToolButton(ribbon.FIT_WIDTH, "fit_width")
+        self.zoom_out_button.set_symbol(ribbon.SYMBOL_ZOOM_OUT)
+        self.zoom_in_button.set_symbol(ribbon.SYMBOL_ZOOM_IN)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setAccessibleName(strings_es.Viewer.ZOOM_LABEL)
         self.slider.setMinimumWidth(100)
@@ -39,6 +37,7 @@ class ZoomBar(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
         for widget in (
             self.zoom_out_button,
             self.slider,
@@ -46,7 +45,7 @@ class ZoomBar(QWidget):
             self.zoom_in_button,
             self.fit_width_button,
         ):
-            layout.addWidget(widget)
+            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.configure(zoom if zoom is not None else ZoomConfig())
         self.zoom_in_button.clicked.connect(self.zoom_in_requested)

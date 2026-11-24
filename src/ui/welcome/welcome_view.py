@@ -64,7 +64,7 @@ class WelcomeView(QWidget):
         self.drop_zone.setAcceptDrops(False)  # el soltado lo atiende la vista completa
         zone_layout = QVBoxLayout(self.drop_zone)
         self.title_label = QLabel(text.TITLE)
-        self.title_label.setObjectName("confirmationTitle")
+        self.title_label.setObjectName("welcomeTitle")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.drop_label = QLabel(text.DROP_AREA)
         self.drop_label.setObjectName("dropZoneText")

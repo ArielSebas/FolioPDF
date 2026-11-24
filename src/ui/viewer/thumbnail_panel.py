@@ -30,6 +30,14 @@ def thumbnail_zoom_key(page_width_pt: float) -> int:
     return max(1, round(THUMB_WIDTH / page_width_pt * CENTI_PERCENT_PER_UNIT))
 
 
+def _same_in_all_states(pixmap: QPixmap) -> QIcon:
+    """Evita que Qt tiña la miniatura de azul al seleccionarla (el resalte lo da el borde)."""
+    icon = QIcon()
+    for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+        icon.addPixmap(pixmap, mode)
+    return icon
+
+
 class _ThumbnailBatch(QRunnable):
     """Abre su propio manejador del documento, renderiza ``pages`` y lo cierra en ``finally``."""
 
@@ -95,7 +103,11 @@ class ThumbnailPanel(QListWidget):
         self._pool.setMaxThreadCount(1)
         self.setObjectName("thumbnailPanel")
         self.setAccessibleName(strings_es.Viewer.THUMBNAILS)
-        self.setViewMode(QListView.ViewMode.ListMode)
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setFlow(QListView.Flow.TopToBottom)
+        self.setWrapping(False)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setSpacing(4)
         self.setIconSize(QSize(THUMB_WIDTH, THUMB_HEIGHT))
         self.setUniformItemSizes(True)
         self.setMovement(QListView.Movement.Static)
@@ -214,7 +226,7 @@ class ThumbnailPanel(QListWidget):
     def _placeholder_icon() -> QIcon:
         pixmap = QPixmap(THUMB_WIDTH, THUMB_HEIGHT)
         pixmap.fill(_PLACEHOLDER)
-        return QIcon(pixmap)
+        return _same_in_all_states(pixmap)
 
     @staticmethod
     def _letterboxed_icon(image: QImage) -> QIcon:
@@ -224,5 +236,5 @@ class ThumbnailPanel(QListWidget):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        return QIcon(QPixmap.fromImage(scaled))
+        return _same_in_all_states(QPixmap.fromImage(scaled))
 

@@ -1,0 +1,188 @@
+"""Iconos minimalistas del Ribbon dibujados con ``QPainter`` (sin SVG ni archivos externos)."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Final
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+INK: Final = QColor("#334155")
+ACCENT: Final = QColor("#1D4ED8")
+DISABLED_INK: Final = QColor("#A8B3C2")
+LOGICAL_SIZE: Final = 32
+_SCALE: Final = 2  # se dibuja al doble de resolución para que se vea nítido
+
+_Drawer = Callable[[QPainter, QColor, QColor], None]
+
+
+def _pen(color: QColor, width: float = 1.8) -> QPen:
+    pen = QPen(color, width)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    return pen
+
+
+def _line(p: QPainter, x1: float, y1: float, x2: float, y2: float) -> None:
+    p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+
+def _poly(p: QPainter, *points: tuple[float, float]) -> None:
+    path = QPainterPath(QPointF(*points[0]))
+    for x, y in points[1:]:
+        path.lineTo(x, y)
+    p.drawPath(path)
+
+
+def _page(p: QPainter, ink: QColor, x: float = 8, y: float = 4, w: float = 16, h: float = 24) -> None:
+    p.setPen(_pen(ink))
+    p.drawRoundedRect(QRectF(x, y, w, h), 2, 2)
+
+
+def _arrow_head(p: QPainter, x: float, y: float, dx: float, dy: float) -> None:
+    """Punta de flecha en (x, y) apuntando en la dirección (dx, dy) (valores -1, 0 o 1)."""
+    _poly(p, (x - 4 * dx - 4 * dy, y - 4 * dy + 4 * dx), (x, y), (x - 4 * dx + 4 * dy, y - 4 * dy - 4 * dx))
+
+
+def _open(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(ink))
+    _poly(p, (4, 25), (4, 8), (12, 8), (14.5, 11), (26, 11), (26, 14))
+    p.setPen(_pen(accent))
+    _poly(p, (4, 25), (8, 14), (29, 14), (25, 25), (4, 25))
+
+
+def _add(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(accent, 2.4))
+    _line(p, 16, 7, 16, 25)
+    _line(p, 7, 16, 25, 16)
+
+
+def _remove(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(ink, 2.2))
+    _line(p, 9, 9, 23, 23)
+    _line(p, 23, 9, 9, 23)
+
+
+def _merge(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink, 4, 4, 13, 18)
+    _page(p, ink, 15, 10, 13, 18)
+    p.setPen(_pen(accent))
+    _line(p, 9, 14, 21, 14)
+    _line(p, 9, 18, 21, 18)
+
+
+def _split(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink)
+    pen = _pen(accent, 2.0)
+    pen.setStyle(Qt.PenStyle.DashLine)
+    p.setPen(pen)
+    _line(p, 3, 16, 29, 16)
+
+
+def _extract(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink, 4, 4, 15, 22)
+    p.setPen(_pen(accent, 2.0))
+    _line(p, 12, 15, 28, 15)
+    _arrow_head(p, 28, 15, 1, 0)
+
+
+def _delete(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(ink))
+    _line(p, 7, 9, 25, 9)
+    _poly(p, (13, 9), (13, 6), (19, 6), (19, 9))
+    _poly(p, (9.5, 9), (10.5, 26), (21.5, 26), (22.5, 9))
+    p.setPen(_pen(accent))
+    _line(p, 14, 13, 14, 22)
+    _line(p, 18, 13, 18, 22)
+
+
+def _rotate(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(accent, 2.0))
+    p.drawArc(QRectF(6, 6, 20, 20), 40 * 16, 270 * 16)
+    _poly(p, (22, 4), (24.5, 9.5), (19, 11.5))
+    _page(p, ink, 12, 12, 8, 9)
+
+
+def _word(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink)
+    p.setPen(_pen(accent, 2.0))
+    _poly(p, (10.5, 11), (13, 21), (16, 13.5), (19, 21), (21.5, 11))
+
+
+def _searchable(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink, 5, 4, 16, 24)
+    p.setPen(_pen(ink))
+    _line(p, 9, 10, 17, 10)
+    _line(p, 9, 14, 14, 14)
+    p.setPen(_pen(accent, 2.0))
+    p.drawEllipse(QRectF(15, 15, 9, 9))
+    _line(p, 23, 23, 28, 28)
+
+
+def _frame(p: QPainter, ink: QColor, accent: QColor, x: float, y: float, w: float, h: float) -> None:
+    p.setPen(_pen(ink))
+    p.drawRoundedRect(QRectF(x, y, w, h), 2, 2)
+    p.setPen(_pen(accent))
+    _poly(p, (x + 2, y + h - 3), (x + w * 0.4, y + h * 0.45), (x + w * 0.6, y + h * 0.7), (x + w * 0.75, y + h * 0.55), (x + w - 2, y + h - 3))
+
+
+def _to_images(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _frame(p, ink, accent, 4, 6, 24, 20)
+    p.drawEllipse(QRectF(20, 9, 4, 4))
+
+
+def _from_images(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _frame(p, ink, accent, 2, 9, 14, 12)
+    p.setPen(_pen(accent, 1.8))
+    _line(p, 17, 15, 21, 15)
+    _arrow_head(p, 21, 15, 1, 0)
+    _page(p, ink, 23, 7, 7, 17)
+
+
+def _fit_width(p: QPainter, ink: QColor, accent: QColor) -> None:
+    p.setPen(_pen(ink, 2.0))
+    _line(p, 4, 8, 4, 24)
+    _line(p, 28, 8, 28, 24)
+    p.setPen(_pen(accent, 2.0))
+    _line(p, 8, 16, 24, 16)
+    _arrow_head(p, 8, 16, -1, 0)
+    _arrow_head(p, 24, 16, 1, 0)
+
+
+_DRAWERS: Final[dict[str, _Drawer]] = {
+    "open": _open,
+    "add": _add,
+    "remove": _remove,
+    "merge": _merge,
+    "split": _split,
+    "extract": _extract,
+    "delete": _delete,
+    "rotate": _rotate,
+    "word": _word,
+    "searchable": _searchable,
+    "to_images": _to_images,
+    "from_images": _from_images,
+    "fit_width": _fit_width,
+}
+
+ICON_NAMES: Final = frozenset(_DRAWERS)
+
+
+def _render(drawer: _Drawer, ink: QColor, accent: QColor) -> QPixmap:
+    pixmap = QPixmap(LOGICAL_SIZE * _SCALE, LOGICAL_SIZE * _SCALE)
+    pixmap.setDevicePixelRatio(_SCALE)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    drawer(painter, ink, accent)
+    painter.end()
+    return pixmap
+
+
+def make_icon(name: str) -> QIcon:
+    """Icono con aspecto normal y atenuado para el estado deshabilitado."""
+    drawer = _DRAWERS[name]
+    icon = QIcon()
+    icon.addPixmap(_render(drawer, INK, ACCENT), QIcon.Mode.Normal)
+    icon.addPixmap(_render(drawer, DISABLED_INK, DISABLED_INK), QIcon.Mode.Disabled)
+    return icon

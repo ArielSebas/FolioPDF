@@ -28,10 +28,11 @@ MARGIN_PX: Final = 12
 GAP_PX: Final = 12
 SCROLL_STEP_PX: Final = 40
 DEFAULT_ZOOM_CENTI: Final = 10_000
-_BACKGROUND: Final = QColor("#e5e7eb")
+_BACKGROUND: Final = QColor("#e2e8f0")
 _PAGE_FILL: Final = QColor("#ffffff")
-_PAGE_BORDER: Final = QColor("#9ca3af")
-_PLACEHOLDER_TEXT: Final = QColor("#6b7280")
+_PAGE_BORDER: Final = QColor("#94a3b8")
+_PAGE_SHADOW: Final = QColor("#cbd5e1")
+_PLACEHOLDER_TEXT: Final = QColor("#64748b")
 _ERROR_TEXT: Final = QColor("#b42318")
 
 
@@ -76,6 +77,7 @@ class ViewerWidget(QAbstractScrollArea):
         self._open_token = 0
         self._programmatic_scroll = False
 
+        self.setObjectName("viewer")
         # Barra vertical siempre visible: el ancho útil no cambia al aparecer o no.
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -380,17 +382,20 @@ class ViewerWidget(QAbstractScrollArea):
         painter.end()
 
     def _paint_page(self, painter: QPainter, page: int, target: QRect) -> None:
+        # Sombra suave y borde alrededor de la hoja para que destaque sobre el fondo gris.
+        painter.fillRect(target.translated(2, 2), _PAGE_SHADOW)
         image = self._images.get(page)
         if image is not None:
             painter.drawImage(target, image)
-            return
-        painter.fillRect(target, _PAGE_FILL)
-        painter.setPen(_PAGE_BORDER)
-        painter.drawRect(target.adjusted(0, 0, -1, -1))
-        if page in self._failed:
-            painter.setPen(_ERROR_TEXT)
-            text = strings_es.Viewer.PAGE_ERROR.format(page=page + 1)
         else:
-            painter.setPen(_PLACEHOLDER_TEXT)
-            text = strings_es.Viewer.PAGE_PLACEHOLDER
-        painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+            painter.fillRect(target, _PAGE_FILL)
+            if page in self._failed:
+                painter.setPen(_ERROR_TEXT)
+                text = strings_es.Viewer.PAGE_ERROR.format(page=page + 1)
+            else:
+                painter.setPen(_PLACEHOLDER_TEXT)
+                text = strings_es.Viewer.PAGE_PLACEHOLDER
+            painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+        painter.setPen(_PAGE_BORDER)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(target.adjusted(0, 0, -1, -1))

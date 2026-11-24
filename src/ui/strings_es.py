@@ -62,6 +62,10 @@ class Ribbon:
     TO_IMAGES: Final = ToolText("PDF a imágenes", "Guarda cada página como imagen PNG o JPG")
     FROM_IMAGES: Final = ToolText("Imágenes a PDF", "Crea un PDF a partir de imágenes PNG o JPG")
 
+    SYMBOL_PREVIOUS: Final = "‹"
+    SYMBOL_NEXT: Final = "›"
+    SYMBOL_ZOOM_OUT: Final = "−"
+    SYMBOL_ZOOM_IN: Final = "+"
     MERGE_NEEDS_TWO_TOOLTIP: Final = "Agrega al menos 2 PDFs a la lista para poder unirlos"
     MERGE_LIST_HINT: Final = "Arrastra aquí tus PDFs. Puedes cambiar su orden arrastrándolos."
     PAGE_INDICATOR: Final = "{current} / {total}"

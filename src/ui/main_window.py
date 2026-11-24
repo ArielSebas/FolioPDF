@@ -62,6 +62,7 @@ MIN_WINDOW_WIDTH = 960
 MIN_WINDOW_HEIGHT = 600
 _WELCOME_PAGE = 0
 _VIEWER_PAGE = 1
+_THUMBNAIL_PANEL_WIDTH = 170
 
 
 def _slot(name: str) -> QFrame:
@@ -159,6 +160,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.thumbnails_slot)
         splitter.addWidget(self.viewer_slot)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([_THUMBNAIL_PANEL_WIDTH, MIN_WINDOW_WIDTH - _THUMBNAIL_PANEL_WIDTH])
         self.stack = QStackedWidget()
         self.stack.addWidget(self.welcome_slot)
         self.stack.addWidget(splitter)

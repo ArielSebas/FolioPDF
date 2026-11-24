@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QStyle, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
@@ -29,10 +29,10 @@ class SplitOrganizeTab(QWidget):
             self.angle_combo.addItem(label, angle)
         self.angle_combo.setAccessibleName(ribbon.ROTATE_ANGLE_LABEL)
 
-        self.split_button = RibbonToolButton(ribbon.SPLIT, QStyle.StandardPixmap.SP_FileDialogContentsView)
-        self.extract_button = RibbonToolButton(ribbon.EXTRACT, QStyle.StandardPixmap.SP_ArrowRight)
-        self.delete_button = RibbonToolButton(ribbon.DELETE, QStyle.StandardPixmap.SP_TrashIcon)
-        self.rotate_button = RibbonToolButton(ribbon.ROTATE, QStyle.StandardPixmap.SP_BrowserReload)
+        self.split_button = RibbonToolButton(ribbon.SPLIT, "split")
+        self.extract_button = RibbonToolButton(ribbon.EXTRACT, "extract")
+        self.delete_button = RibbonToolButton(ribbon.DELETE, "delete")
+        self.rotate_button = RibbonToolButton(ribbon.ROTATE, "rotate")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)

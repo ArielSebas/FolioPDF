@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QStyle, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from domain.operations import MAX_MERGE_FILES
 from ui import strings_es
@@ -22,11 +22,9 @@ class MergeTab(QWidget):
         ribbon = strings_es.Ribbon
         self.list_widget = MergeListWidget(max_files)
         self.list_widget.setMaximumHeight(96)
-        self.add_button = RibbonToolButton(ribbon.ADD_FILES, QStyle.StandardPixmap.SP_FileIcon)
-        self.remove_button = RibbonToolButton(
-            ribbon.REMOVE_FILE, QStyle.StandardPixmap.SP_TrashIcon
-        )
-        self.merge_button = RibbonToolButton(ribbon.MERGE, QStyle.StandardPixmap.SP_DialogApplyButton)
+        self.add_button = RibbonToolButton(ribbon.ADD_FILES, "add")
+        self.remove_button = RibbonToolButton(ribbon.REMOVE_FILE, "remove")
+        self.merge_button = RibbonToolButton(ribbon.MERGE, "merge")
 
         buttons = QVBoxLayout()
         row = QHBoxLayout()

@@ -1,16 +1,19 @@
 """Botón grande de herramienta del Ribbon, con tooltip, atajo y bloqueo con motivo."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QFocusEvent
-from PySide6.QtWidgets import QApplication, QStyle, QToolButton, QToolTip, QWidget
+from PySide6.QtWidgets import QToolButton, QToolTip, QWidget
 
 from ui import strings_es
+from ui.ribbon.icons import make_icon
 from ui.strings_es import ToolText
 
 
 DEFAULT_MIN_WIDTH = 72
 COMPACT_MIN_WIDTH = 36
+CONTROL_HEIGHT = 30  # altura común de los controles compactos del Ribbon
+SYMBOL_POINT_SIZE = 16
 
 
 class RibbonToolButton(QToolButton):
@@ -23,7 +26,7 @@ class RibbonToolButton(QToolButton):
     def __init__(
         self,
         tool: ToolText,
-        icon: QStyle.StandardPixmap | None = None,
+        icon: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -35,9 +38,8 @@ class RibbonToolButton(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if icon is not None:
-            style = QApplication.style()
-            if style is not None:
-                self.setIcon(style.standardIcon(icon))
+            self.setIcon(make_icon(icon))
+            self.setIconSize(QSize(32, 32))
         self.setToolTip(tool.tooltip_with_shortcut())
         self.setAccessibleName(tool.label)
 
@@ -45,6 +47,18 @@ class RibbonToolButton(QToolButton):
         """Solo icono (la etiqueta y el atajo quedan en el tooltip) para ahorrar ancho."""
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.setMinimumWidth(COMPACT_MIN_WIDTH)
+
+    def set_symbol(self, symbol: str) -> None:
+        """Botón compacto con un símbolo de alto contraste (‹ › − +) en lugar de un icono."""
+        self.setObjectName("ribbonSymbolButton")
+        self.setText(symbol)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.setMinimumWidth(COMPACT_MIN_WIDTH)
+        self.setFixedHeight(CONTROL_HEIGHT)
+        font = self.font()
+        font.setPointSize(SYMBOL_POINT_SIZE)
+        font.setBold(True)
+        self.setFont(font)
 
     @property
     def blocked_reason(self) -> str | None:
