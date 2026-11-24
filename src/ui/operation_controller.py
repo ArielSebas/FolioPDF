@@ -239,9 +239,10 @@ class OperationController(QObject):
 
     def delete(self, range_text: str) -> None:
         source = self._window.document_path
-        if source is None or not self._range_is_valid(
-            lambda total: build_delete_plan(range_text, total)
-        ):
+        if source is None:
+            return
+        plan = self._plan(lambda total: build_delete_plan(range_text, total))
+        if plan is None or not self._preview(source, [plan.removed], PreviewMode.DELETE):
             return
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_DELETED)
@@ -399,7 +400,7 @@ class OperationController(QObject):
         preview = getattr(self._dialogs, "range_preview", None)
         if preview is None:
             return True
-        return bool(preview(source, groups, mode))
+        return bool(preview(source, groups, mode, self._window.total_pages))
 
     def _range_is_valid(self, check: Callable[[int], object]) -> bool:
         """Comprueba el rango con el dominio antes de pedir el destino (mensaje inmediato)."""

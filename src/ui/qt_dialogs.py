@@ -82,10 +82,16 @@ class QtDialogs:
             _dispose(dialog)
 
     def range_preview(
-        self, source: Path, groups: Sequence[Sequence[int]], mode: PreviewMode
+        self,
+        source: Path,
+        groups: Sequence[Sequence[int]],
+        mode: PreviewMode,
+        total_pages: int | None = None,
     ) -> bool:
-        """Confirmación visual de Cortar o Extraer. ``True`` si la persona continúa."""
-        dialog = RangePreviewDialog(self._engine, source, groups, mode, parent=self._parent)
+        """Confirmación visual de Cortar, Extraer o Eliminar. ``True`` si la persona continúa."""
+        dialog = RangePreviewDialog(
+            self._engine, source, groups, mode, parent=self._parent, total_pages=total_pages
+        )
         try:
             return bool(dialog.exec())
         finally:

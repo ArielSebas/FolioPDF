@@ -5,8 +5,16 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QRect, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent, QResizeEvent
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QAbstractScrollArea, QWidget
 
 from application.ports.page_cache import PageCachePort
@@ -81,8 +89,12 @@ class ViewerWidget(QAbstractScrollArea):
         self._current_page = 0
         self._open_token = 0
         self._programmatic_scroll = False
+        self._zoom_locked = False
+        self._pan_origin: QPoint | None = None
+        self._pan_scroll = (0, 0)
 
         self.setObjectName("viewer")
+        self.viewport().setMouseTracking(True)
         # Barra vertical siempre visible: el ancho útil no cambia al aparecer o no.
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -213,6 +225,7 @@ class ViewerWidget(QAbstractScrollArea):
         vbar.setPageStep(max(1, viewport.height()))
         hbar.setRange(0, max(0, width - viewport.width()))
         hbar.setPageStep(max(1, viewport.width()))
+        self._refresh_cursor()
 
     def _set_scroll(self, value: int) -> None:
         self._programmatic_scroll = True
@@ -242,6 +255,73 @@ class ViewerWidget(QAbstractScrollArea):
                 self.current_page_changed.emit(page)
         self._refresh()
         self.viewport().update()
+
+    # -- rueda y arrastre -------------------------------------------------------------------
+
+    def set_zoom_locked(self, locked: bool) -> None:
+        """Bloquea el zoom con Ctrl+rueda (por ejemplo, mientras hay una operación activa)."""
+        self._zoom_locked = locked
+
+    def can_pan(self) -> bool:
+        """``True`` si la página no cabe en el área visible y se puede arrastrar."""
+        return self.horizontalScrollBar().maximum() > 0 or self.verticalScrollBar().maximum() > 0
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        modifiers = event.modifiers()
+        delta = event.angleDelta()
+        steps = delta.y() or delta.x()
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            # Ctrl+rueda: zoom un paso por cada muesca, dentro de los límites de ZoomConfig.
+            if not self._zoom_locked and self._layout is not None and steps:
+                (self.zoom_in if steps > 0 else self.zoom_out)()
+            event.accept()
+            return
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            # Shift+rueda: desplazamiento horizontal (Windows deja el giro en el eje vertical).
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() - steps)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def _refresh_cursor(self) -> None:
+        if self._pan_origin is not None:
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self.can_pan():
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() is Qt.MouseButton.LeftButton and self.can_pan():
+            self._pan_origin = event.position().toPoint()
+            self._pan_scroll = (
+                self.horizontalScrollBar().value(),
+                self.verticalScrollBar().value(),
+            )
+            self._refresh_cursor()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        origin = self._pan_origin
+        if origin is not None:
+            offset = event.position().toPoint() - origin
+            self.horizontalScrollBar().setValue(self._pan_scroll[0] - offset.x())
+            self.verticalScrollBar().setValue(self._pan_scroll[1] - offset.y())
+            event.accept()
+            return
+        self._refresh_cursor()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() is Qt.MouseButton.LeftButton and self._pan_origin is not None:
+            self._pan_origin = None
+            self._refresh_cursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

@@ -6,8 +6,9 @@ guarda la orientación en un PDF nuevo. Escribir en el campo o cambiar el ángul
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QComboBox,
+    QMenu,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,6 +22,7 @@ from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
 
 
+DEFAULT_ROTATION = 90  # la parte principal de "Girar páginas" gira 90° a la derecha
 _LONGEST_TOTAL = 9_999  # por encima del máximo de páginas configurable (2000 por defecto)
 
 
@@ -42,10 +44,6 @@ class SplitOrganizeTab(QWidget):
         self.range_edit.setMinimumWidth(120)
         self.total_hint = QLabel()
         self.total_hint.setObjectName("hintText")
-        self.angle_combo = QComboBox()
-        for label, angle in ribbon.ROTATE_OPTIONS:
-            self.angle_combo.addItem(label, angle)
-        self.angle_combo.setAccessibleName(ribbon.ROTATE_ANGLE_LABEL)
 
         self.preview_label = QLabel(ribbon.ROTATE_PREVIEW_BADGE)
         self.preview_label.setObjectName("previewBadge")
@@ -73,6 +71,15 @@ class SplitOrganizeTab(QWidget):
         self.extract_button = RibbonToolButton(ribbon.EXTRACT, "extract")
         self.delete_button = RibbonToolButton(ribbon.DELETE, "delete")
         self.rotate_button = RibbonToolButton(ribbon.ROTATE, "rotate")
+        # Parte principal: 90° a la derecha. Flecha: menú con los tres giros, que giran ya.
+        self.rotate_menu = QMenu(self.rotate_button)
+        self.rotate_actions: dict[int, QAction] = {}
+        for label, angle in ribbon.ROTATE_OPTIONS:
+            action = self.rotate_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, angle=angle: self._emit_rotate(angle))
+            self.rotate_actions[angle] = action
+        self.rotate_button.setMenu(self.rotate_menu)
+        self.rotate_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.save_rotation_button = RibbonToolButton(ribbon.SAVE_ROTATION, "save_rotation")
 
         range_row = QHBoxLayout()
@@ -88,12 +95,6 @@ class SplitOrganizeTab(QWidget):
         range_group.addLayout(range_row)
         range_group.addLayout(info_row)
         range_group.addStretch(1)
-        angle_group = QVBoxLayout()
-        angle_group.setSpacing(2)
-        angle_group.addStretch(1)
-        angle_group.addWidget(QLabel(ribbon.ROTATE_ANGLE_LABEL))
-        angle_group.addWidget(self.angle_combo)
-        angle_group.addStretch(1)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
@@ -101,7 +102,6 @@ class SplitOrganizeTab(QWidget):
         layout.addLayout(range_group)
         for button in (self.split_button, self.extract_button, self.delete_button):
             layout.addWidget(button)
-        layout.addLayout(angle_group)
         layout.addWidget(self.rotate_button)
         layout.addWidget(self.save_rotation_button)
         layout.addStretch(1)
@@ -109,9 +109,7 @@ class SplitOrganizeTab(QWidget):
         self.split_button.clicked.connect(lambda: self.split_requested.emit(self.range_text()))
         self.extract_button.clicked.connect(lambda: self.extract_requested.emit(self.range_text()))
         self.delete_button.clicked.connect(lambda: self.delete_requested.emit(self.range_text()))
-        self.rotate_button.clicked.connect(
-            lambda: self.rotate_preview_requested.emit(self.range_text(), self.selected_angle())
-        )
+        self.rotate_button.clicked.connect(lambda: self._emit_rotate(DEFAULT_ROTATION))
         self.save_rotation_button.clicked.connect(self.save_rotation_requested)
         self.discard_button.clicked.connect(self.discard_preview_requested)
         self._document_open = False
@@ -137,8 +135,8 @@ class SplitOrganizeTab(QWidget):
     def range_text(self) -> str:
         return self.range_edit.text().strip()
 
-    def selected_angle(self) -> int:
-        return int(self.angle_combo.currentData())
+    def _emit_rotate(self, angle: int) -> None:
+        self.rotate_preview_requested.emit(self.range_text(), angle)
 
     def set_preview_active(self, active: bool) -> None:
         """Muestra el aviso de vista previa y habilita "Guardar giro" solo con un giro activo."""
@@ -152,7 +150,6 @@ class SplitOrganizeTab(QWidget):
         for button in self.document_tools:
             button.set_document_open(document_open)
         self.range_edit.setEnabled(document_open)
-        self.angle_combo.setEnabled(document_open)
         if document_open and total_pages > 0:
             self.total_hint.setText(strings_es.Ribbon.RANGE_TOTAL_HINT.format(total=total_pages))
         else:

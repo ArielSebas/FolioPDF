@@ -55,7 +55,9 @@ class Ribbon:
     SPLIT: Final = ToolText("Cortar páginas", "Divide el documento en varios PDFs separados")
     EXTRACT: Final = ToolText("Extraer páginas", "Guarda las páginas elegidas en un solo PDF")
     DELETE: Final = ToolText("Eliminar páginas", "Quita las páginas elegidas y guarda una copia")
-    ROTATE: Final = ToolText("Girar páginas", "Gira en pantalla las páginas elegidas (vacío = todas)")
+    ROTATE: Final = ToolText(
+        "Girar páginas", "Gira 90° en pantalla (vacío = todas). La flecha ofrece más giros"
+    )
     SAVE_ROTATION: Final = ToolText("Guardar giro", "Guarda la orientación actual en un nuevo PDF")
     DISCARD_PREVIEW: Final = ToolText("×", "Descartar la vista previa del giro")
     SAVE_ROTATION_NEEDS_PREVIEW: Final = "Primero pulsa «Girar páginas» para ver el giro"
@@ -230,6 +232,12 @@ class RangePreview:
     HEADER_SPLIT_ONE: Final = "Se creará 1 archivo PDF en una carpeta"
     HEADER_SPLIT: Final = "Se crearán {count} archivos PDF separados en una carpeta"
     HEADER_EXTRACT: Final = "Se guardarán las páginas elegidas en un nuevo PDF"
+    TITLE_DELETE: Final = "Revisa las páginas que se eliminarán"
+    HEADER_DELETE: Final = "Se eliminarán {removed}. El nuevo PDF conservará {kept}."
+    GROUP_DELETE: Final = "Se eliminarán · {pages}"
+    COUNT_ONE_PAGE: Final = "1 página"
+    COUNT_PAGES: Final = "{count} páginas"
+    DELETE_NOTE: Final = "Tu archivo original no se modifica: se guarda una copia sin estas páginas."
     GROUP_SPLIT: Final = "PDF {number} · {pages}"
     GROUP_EXTRACT_ONE: Final = "1 solo archivo PDF · 1 página"
     GROUP_EXTRACT: Final = "1 solo archivo PDF · {count} páginas"

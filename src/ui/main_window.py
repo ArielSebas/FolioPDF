@@ -507,6 +507,8 @@ class MainWindow(QMainWindow):
         """Bloquea las herramientas durante una operación; "Sugerencias" sigue disponible."""
         self._operation_running = running
         self.ribbon.set_tools_enabled(not running)
+        if self.viewer is not None:
+            self.viewer.set_zoom_locked(running)
         if not running and self._saving_rotation:
             # Si no llega el resultado (error, cancelación) la vista previa se conserva. Se
             # comprueba después, porque un reintento (por ejemplo "Reemplazar") relanza ya.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 from PySide6.QtCore import QPoint, QSize
-from PySide6.QtWidgets import QListView
+from PySide6.QtWidgets import QListView, QToolButton
 from pytestqt.qtbot import QtBot
 
 from application.ports.pdf_engine import PdfInfo, RenderedPage
@@ -177,14 +177,22 @@ class _Actions:
         return lambda *args, **kwargs: None
 
 
-def test_typing_a_range_or_changing_the_angle_does_not_rotate(qtbot: QtBot, tmp_path: Path) -> None:
+def test_typing_a_range_does_not_rotate_and_the_menu_offers_three_turns(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     window = _window_with_document(qtbot, tmp_path)
     viewer = window.viewer
     assert viewer is not None
     organize = window.organize_tab
     window.ribbon.setCurrentWidget(organize)
+    assert not hasattr(organize, "angle_combo")  # ya no hay selector fijo de giro
+    assert organize.rotate_button.popupMode() is QToolButton.ToolButtonPopupMode.MenuButtonPopup
+    assert [action.text() for action in organize.rotate_menu.actions()] == [
+        "90° a la derecha",
+        "180°",
+        "90° a la izquierda",
+    ]
     organize.range_edit.setText("1-2, 3-4")
-    organize.angle_combo.setCurrentIndex(1)
     assert viewer.rotation_preview == {}
     assert organize.preview_box.isHidden()
     assert not organize.save_rotation_button.isEnabled()
@@ -222,12 +230,16 @@ def test_empty_range_means_all_pages_and_a_new_range_replaces(qtbot: QtBot, tmp_
     assert viewer is not None
     organize = window.organize_tab
     window.ribbon.setCurrentWidget(organize)
-    organize.angle_combo.setCurrentIndex(2)  # 90° a la izquierda
-    organize.rotate_button.click()
+    organize.rotate_actions[-90].trigger()  # elegir en el menú gira al momento
     assert viewer.rotation_preview == {page: 270 for page in range(PAGES)}
     assert window.rotation_preview_state == ("", 270)
     organize.range_edit.setText("3")
-    organize.angle_combo.setCurrentIndex(0)
+    organize.rotate_actions[180].trigger()  # otras páginas: reemplaza
+    assert viewer.rotation_preview == {2: 180}
+    organize.rotate_actions[90].trigger()  # mismas páginas: acumula
+    assert viewer.rotation_preview == {2: 270}
+    organize.rotate_button.click()  # la parte principal suma 90°: vuelve a 0° y se quita
+    assert viewer.rotation_preview == {}
     organize.rotate_button.click()
     assert viewer.rotation_preview == {2: 90}
     organize.range_edit.setText("1-99")

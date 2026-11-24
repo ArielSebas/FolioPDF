@@ -134,9 +134,13 @@ class _Dialogs:
     def __init__(self, preview: bool | None) -> None:
         self.calls: list[str] = []
         self.previews: list[tuple[list[list[int]], PreviewMode]] = []
+        self.totals: list[int | None] = []
         if preview is not None:
-            def range_preview(source: Path, groups: Any, mode: PreviewMode) -> bool:
+            def range_preview(
+                source: Path, groups: Any, mode: PreviewMode, total_pages: int | None = None
+            ) -> bool:
                 self.previews.append(([list(group) for group in groups], mode))
+                self.totals.append(total_pages)
                 return preview
 
             self.range_preview = range_preview

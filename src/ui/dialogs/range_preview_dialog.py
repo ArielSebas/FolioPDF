@@ -45,6 +45,12 @@ WAIT_ON_CLOSE_MS: Final = 5000
 class PreviewMode(StrEnum):
     SPLIT = "SPLIT"
     EXTRACT = "EXTRACT"
+    DELETE = "DELETE"
+
+
+def count_pages(count: int) -> str:
+    text = strings_es.RangePreview
+    return text.COUNT_ONE_PAGE if count == 1 else text.COUNT_PAGES.format(count=count)
 
 
 def describe_pages(indices: Sequence[int]) -> str:
@@ -66,6 +72,8 @@ def describe_pages(indices: Sequence[int]) -> str:
 def group_titles(mode: PreviewMode, groups: Sequence[Sequence[int]]) -> list[str]:
     """Títulos de las tarjetas según el modo."""
     text = strings_es.RangePreview
+    if mode is PreviewMode.DELETE:
+        return [text.GROUP_DELETE.format(pages=describe_pages(groups[0]))] if groups else []
     if mode is PreviewMode.SPLIT:
         return [
             text.GROUP_SPLIT.format(number=number, pages=describe_pages(pages))
@@ -97,12 +105,15 @@ class RangePreviewDialog(QDialog):
         mode: PreviewMode,
         page_sizes_pt: Sequence[tuple[float, float]] | None = None,
         parent: QWidget | None = None,
+        *,
+        total_pages: int | None = None,
     ) -> None:
         super().__init__(parent)
         text = strings_es.RangePreview
         self.mode = mode
-        # Extraer reúne todas las páginas en un solo bloque, en orden y sin repetidos.
-        if mode is PreviewMode.EXTRACT:
+        self._total_pages = total_pages
+        # Extraer y Eliminar reúnen las páginas en un solo bloque, en orden y sin repetidos.
+        if mode is not PreviewMode.SPLIT:
             merged = sorted({page for group in groups for page in group})
             self.groups: list[list[int]] = [merged]
         else:
@@ -113,7 +124,12 @@ class RangePreviewDialog(QDialog):
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._dispatcher = UiDispatcher(parent=self)
-        self.setWindowTitle(text.TITLE_SPLIT if mode is PreviewMode.SPLIT else text.TITLE_EXTRACT)
+        titles = {
+            PreviewMode.SPLIT: text.TITLE_SPLIT,
+            PreviewMode.EXTRACT: text.TITLE_EXTRACT,
+            PreviewMode.DELETE: text.TITLE_DELETE,
+        }
+        self.setWindowTitle(titles[mode])
         self.setModal(True)
         self.setMinimumSize(720, 480)
 
@@ -129,6 +145,11 @@ class RangePreviewDialog(QDialog):
         self.group_title_labels: list[QLabel] = []
         for group_number, (title, pages) in enumerate(zip(group_titles(mode, self.groups), self.groups, strict=True)):
             groups_layout.addWidget(self._build_group(group_number, title, pages))
+        if mode is PreviewMode.DELETE:
+            note = QLabel(text.DELETE_NOTE)
+            note.setObjectName("hintText")
+            note.setWordWrap(True)
+            groups_layout.addWidget(note)
         groups_layout.addStretch(1)
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
@@ -160,15 +181,21 @@ class RangePreviewDialog(QDialog):
         text = strings_es.RangePreview
         if self.mode is PreviewMode.EXTRACT:
             return text.HEADER_EXTRACT
+        if self.mode is PreviewMode.DELETE:
+            removed = len(self.groups[0]) if self.groups else 0
+            kept = max(0, (self._total_pages or removed) - removed)
+            return text.HEADER_DELETE.format(removed=count_pages(removed), kept=count_pages(kept))
         count = len(self.groups)
         return text.HEADER_SPLIT_ONE if count == 1 else text.HEADER_SPLIT.format(count=count)
 
     def _build_group(self, group_number: int, title: str, pages: Sequence[int]) -> QFrame:
         frame = QFrame()
-        frame.setObjectName("previewGroup")
+        frame.setObjectName("previewGroupDanger" if self.mode is PreviewMode.DELETE else "previewGroup")
         layout = QVBoxLayout(frame)
         title_label = QLabel(title)
-        title_label.setObjectName("previewGroupTitle")
+        title_label.setObjectName(
+            "previewGroupTitleDanger" if self.mode is PreviewMode.DELETE else "previewGroupTitle"
+        )
         layout.addWidget(title_label)
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)

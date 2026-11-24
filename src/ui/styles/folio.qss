@@ -200,6 +200,18 @@ QLabel#previewGroupTitle {
     color: #1d4ed8;
 }
 
+QFrame#previewGroupDanger {
+    background-color: #fef2f2;
+    border: 1px solid #fecaca;
+    border-left: 4px solid #dc2626;
+    border-radius: 6px;
+}
+
+QLabel#previewGroupTitleDanger {
+    font-weight: 600;
+    color: #b42318;
+}
+
 QLabel#previewThumb {
     background-color: #f1f5f9;
     border: 1px solid #cbd5e1;
