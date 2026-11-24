@@ -1,0 +1,8 @@
+{
+  "_instrucciones": "SHA-256 esperados (en hexadecimal) de los archivos de third_party/tesseract. Un valor vacío significa 'sin verificar'. Rellénalo con los hashes reales de tus archivos: (Get-FileHash -Algorithm SHA256 <archivo>).Hash, o con: .venv\\Scripts\\python.exe packaging\\bundle_files.py hashes --write. No copies hashes de otra fuente sin comprobarlos.",
+  "sha256": {
+    "tesseract.exe": "",
+    "tessdata/spa.traineddata": "",
+    "tessdata/eng.traineddata": ""
+  }
+}

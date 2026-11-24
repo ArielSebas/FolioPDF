@@ -7,3 +7,7 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# Tesseract portable: se monta en cada equipo de build (ver third_party/README.md).
+# Se versionan third_party/README.md y third_party/tesseract.sha256.json, nunca los binarios.
+third_party/tesseract/

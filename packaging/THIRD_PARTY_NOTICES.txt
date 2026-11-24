@@ -1,0 +1,43 @@
+﻿FolioPDF: avisos de componentes de terceros
+============================================
+
+FolioPDF funciona 100 % sin conexión. Incluye o usa los siguientes componentes de terceros,
+cada uno bajo su propia licencia.
+
+Reconocimiento de texto (OCR), solo si se incluye en la compilación
+--------------------------------------------------------------------
+Los textos completos de las licencias de Tesseract OCR, de sus datos de idioma y de las
+bibliotecas que acompañan a tesseract.exe están en la carpeta:
+
+    third_party\tesseract\licenses\
+
+dentro de la carpeta de la aplicación (en las compilaciones con PyInstaller, bajo _internal\).
+Si esa carpeta no existe, esta compilación se generó sin reconocimiento de texto (OCR).
+
+- Tesseract OCR, compilación para Windows de UB Mannheim.
+  https://github.com/tesseract-ocr/tesseract
+  https://github.com/UB-Mannheim/tesseract/wiki
+- Datos de idioma tessdata_fast 4.1.0 (spa, eng).
+  https://github.com/tesseract-ocr/tessdata_fast
+- Bibliotecas incluidas junto a tesseract.exe (las DLL de esa misma carpeta).
+
+Bibliotecas de Python incluidas en la aplicación
+------------------------------------------------
+Licencia según los metadatos de cada paquete en la versión empaquetada:
+
+- PySide6 y shiboken6 (Qt for Python) 6.12.0: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- PyMuPDF 2.1 (MuPDF): GNU AGPL 3.0 o licencia comercial de Artifex
+- pdf2docx 0.5.13: MIT
+- python-docx 1.2.0: MIT
+- Pillow 13.0.0: MIT-CMU
+- pydantic 2.14.4 y pydantic-core 2.50.5: MIT
+- lxml 6.1.3: BSD-3-Clause
+- NumPy 2.5.5: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+- opencv-python-headless 5.1.0.95: Apache 2.0
+- fontTools 4.68.0: MIT
+- fire 0.7.1: Apache-2.0
+- typing_extensions 4.16.0: PSF-2.0
+- annotated-types 0.8.0: MIT
+
+Al actualizar dependencias, revisa esta lista con los metadatos de los paquetes instalados.
+Revisa las licencias de cada componente antes de redistribuir FolioPDF.

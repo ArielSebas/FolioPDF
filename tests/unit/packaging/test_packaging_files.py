@@ -30,6 +30,7 @@ SCRIPTS = [
     ROOT / "scripts" / "build_pyinstaller.ps1",
     ROOT / "scripts" / "build_nuitka.ps1",
     ROOT / "scripts" / "build_installer.ps1",
+    ROOT / "scripts" / "prepare_tesseract.ps1",
 ]
 ALL_FILES = [SPEC, ISS, LAUNCHER, BUNDLE, *SCRIPTS]
 

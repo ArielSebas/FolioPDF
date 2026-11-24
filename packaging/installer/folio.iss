@@ -9,6 +9,9 @@
 ;   disponibles sin quitar el visor predeterminado; Windows pregunta a la persona usuaria.
 ; - La desinstalación conserva la configuración (%APPDATA%\FolioPDF) y borra solo los
 ;   temporales propios (%LOCALAPPDATA%\FolioPDF\tmp).
+; - Avisos de terceros: se muestran al terminar la instalación y quedan en
+;   {app}\THIRD_PARTY_NOTICES.txt. Salen de la copia versionada en packaging\, así que el
+;   instalador se genera aunque third_party\tesseract\licenses no esté montado (sin OCR).
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -20,6 +23,7 @@
 #define AppName "FolioPDF"
 #define AppExe "FolioPDF.exe"
 #define ProgId "FolioPDF.Document"
+#define NoticesFile "..\THIRD_PARTY_NOTICES.txt"
 
 [Setup]
 AppId={{6F2C3A9E-4B1D-4E8A-9C57-2D8E1F0B7A43}
@@ -44,6 +48,7 @@ UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 ChangesAssociations=yes
 CloseApplications=yes
+InfoAfterFile={#NoticesFile}
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -54,10 +59,12 @@ Name: "pdfassoc"; Description: "Ofrecer FolioPDF para abrir archivos PDF"; Group
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName} - Avisos de terceros"; Filename: "{app}\THIRD_PARTY_NOTICES.txt"
 
 [Registry]
 ; Tipo de documento propio de FolioPDF.
