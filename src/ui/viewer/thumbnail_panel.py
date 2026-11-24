@@ -2,19 +2,21 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QPoint, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget, QListWidgetItem, QWidget
 
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from domain.viewport import CENTI_PERCENT_PER_UNIT, visible_window
 from ui import strings_es
+from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger("foliopdf.ui.thumbnails")
 
 THUMB_WIDTH: Final = 96
 THUMB_HEIGHT: Final = 128
@@ -38,52 +40,60 @@ def _same_in_all_states(pixmap: QPixmap) -> QIcon:
     return icon
 
 
-class _ThumbnailBatch(QRunnable):
-    """Abre su propio manejador del documento, renderiza ``pages`` y lo cierra en ``finally``."""
+class _Generation:
+    """Generación vigente, legible desde el worker sin tocar ningún objeto de Qt."""
 
-    def __init__(
-        self,
-        engine: PdfEnginePort,
-        path: Path,
-        jobs: Sequence[tuple[int, int]],
-        generation: int,
-        is_current: Callable[[int], bool],
-        deliver: Callable[[int, int, object], None],
-    ) -> None:
-        super().__init__()
-        self._engine = engine
-        self._path = path
-        self._jobs = list(jobs)
-        self._generation = generation
-        self._is_current = is_current
-        self._deliver = deliver
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._value = 0
 
-    def run(self) -> None:
-        try:
-            handle = self._engine.open(self._path)
-        except Exception:
-            _LOGGER.warning("No se pudieron cargar las miniaturas")
-            for page, _ in self._jobs:
-                self._deliver(self._generation, page, None)
-            return
-        try:
-            for page, zoom_key in self._jobs:
-                if not self._is_current(self._generation):
-                    return
-                try:
-                    result: RenderedPage | None = self._engine.render_page(handle, page, zoom_key)
-                except Exception:
-                    result = None
-                self._deliver(self._generation, page, result)
-        finally:
-            handle.close()
+    @property
+    def value(self) -> int:
+        with self._lock:
+            return self._value
+
+    def bump(self) -> int:
+        with self._lock:
+            self._value += 1
+            return self._value
+
+
+def _render_batch(
+    engine: PdfEnginePort,
+    path: Path,
+    jobs: Sequence[tuple[int, int]],
+    generation: int,
+    current: _Generation,
+    deliver: Callable[[int, int, RenderedPage | None], None],
+) -> None:
+    """Se ejecuta en el worker: abre su propio manejador, renderiza y lo cierra en ``finally``.
+
+    ``deliver`` solo encola en el ``UiDispatcher``; nunca toca Qt.
+    """
+    try:
+        handle = engine.open(path)
+    except Exception:
+        _LOGGER.warning("No se pudieron cargar las miniaturas")
+        for page, _ in jobs:
+            deliver(generation, page, None)
+        return
+    try:
+        for page, zoom_key in jobs:
+            if current.value != generation:
+                return
+            try:
+                result: RenderedPage | None = engine.render_page(handle, page, zoom_key)
+            except Exception:
+                result = None
+            deliver(generation, page, result)
+    finally:
+        handle.close()
 
 
 class ThumbnailPanel(QListWidget):
     """Una miniatura por página; solo se cargan las visibles más ``buffer`` antes y después."""
 
     page_requested = Signal(int)  # base 1
-    _thumbnail_ready = Signal(int, int, object)  # generación, página, RenderedPage | None
 
     def __init__(
         self,
@@ -96,11 +106,12 @@ class ThumbnailPanel(QListWidget):
         self._buffer = buffer
         self._path: Path | None = None
         self._widths_pt: list[float] = []
-        self._generation = 0
+        self._generation = _Generation()
         self._requested: set[int] = set()
         self._loaded: set[int] = set()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        self._dispatcher = UiDispatcher(parent=self)
         self.setObjectName("thumbnailPanel")
         self.setAccessibleName(strings_es.Viewer.THUMBNAILS)
         self.setViewMode(QListView.ViewMode.IconMode)
@@ -117,7 +128,6 @@ class ThumbnailPanel(QListWidget):
         self.verticalScrollBar().valueChanged.connect(lambda _: self._refresh())
         self.currentRowChanged.connect(self._on_row_changed)
         self.itemClicked.connect(lambda item: self.page_requested.emit(self.row(item) + 1))
-        self._thumbnail_ready.connect(self._on_ready)
 
     # -- documento ------------------------------------------------------------------------
 
@@ -134,7 +144,7 @@ class ThumbnailPanel(QListWidget):
 
     def clear_document(self) -> None:
         """Descarta las miniaturas y los trabajos en curso."""
-        self._generation += 1
+        self._generation.bump()
         self._path = None
         self._widths_pt = []
         self._requested.clear()
@@ -146,7 +156,13 @@ class ThumbnailPanel(QListWidget):
     def shutdown(self) -> bool:
         """Cancela los trabajos y espera a que el hilo termine (cierra su manejador)."""
         self.clear_document()
-        return self._pool.waitForDone(SHUTDOWN_WAIT_MS)
+        finished = self._pool.waitForDone(SHUTDOWN_WAIT_MS)
+        self._dispatcher.flush()
+        return finished
+
+    def flush(self) -> None:
+        """Entrega ya las miniaturas pendientes (útil en pruebas)."""
+        self._dispatcher.flush()
 
     def set_current_page(self, page: int) -> None:
         """Resalta una sola miniatura (``page`` en base 1) sin emitir ``page_requested``."""
@@ -190,19 +206,22 @@ class ThumbnailPanel(QListWidget):
             return
         self._requested.update(missing)
         jobs = [(page, thumbnail_zoom_key(self._widths_pt[page])) for page in missing]
+        engine, path, generation = self._engine, self._path, self._generation.value
+        current, dispatcher = self._generation, self._dispatcher
+
+        def deliver(gen: int, page: int, result: RenderedPage | None) -> None:
+            dispatcher.post(lambda: self._on_ready(gen, page, result))
+
+        dispatcher.begin()
         self._pool.start(
-            _ThumbnailBatch(
-                self._engine,
-                self._path,
-                jobs,
-                self._generation,
-                lambda generation: generation == self._generation,
-                self._thumbnail_ready.emit,
+            DispatchedTask(
+                lambda: _render_batch(engine, path, jobs, generation, current, deliver),
+                dispatcher,
             )
         )
 
     def _on_ready(self, generation: int, page: int, result: RenderedPage | None) -> None:
-        if generation != self._generation or page >= self.count():
+        if generation != self._generation.value or page >= self.count():
             return
         self._loaded.add(page)
         if result is None:

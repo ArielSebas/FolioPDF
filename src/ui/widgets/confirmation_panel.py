@@ -4,8 +4,16 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from application.messages_es import MessageCatalog
 from application.ports.system import ShellOpenerPort
@@ -20,8 +28,11 @@ class ConfirmationPanel(QFrame):
     """Un archivo: "Abrir archivo" y "Abrir carpeta". Dos o más: carpeta y "Abrir carpeta".
 
     Si el elemento ya no existe o Windows no puede abrirlo, muestra un Mensaje_Humano dentro
-    del panel y el panel sigue visible con la ruta del resultado.
+    del panel y el panel sigue visible con la ruta del resultado. Solo se oculta cuando la
+    persona pulsa "×" (o al empezar otra operación).
     """
+
+    dismissed = Signal()
 
     def __init__(
         self,
@@ -38,6 +49,13 @@ class ConfirmationPanel(QFrame):
 
         self.title_label = QLabel(text.SUCCESS)
         self.title_label.setObjectName("confirmationTitle")
+        self.close_button = QToolButton()
+        self.close_button.setObjectName("panelCloseButton")
+        self.close_button.setText(text.CLOSE_SYMBOL)
+        self.close_button.setToolTip(text.CLOSE_TOOLTIP)
+        self.close_button.setAccessibleName(text.CLOSE_TOOLTIP)
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.setAutoRaise(True)
         self.summary_label = QLabel()
         self.path_caption = QLabel()
         self.path_label = QLabel()
@@ -61,8 +79,11 @@ class ConfirmationPanel(QFrame):
         buttons.addWidget(self.open_folder_button)
         buttons.addStretch(1)
         layout = QVBoxLayout(self)
+        header = QHBoxLayout()
+        header.addWidget(self.title_label, 1)
+        header.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        layout.addLayout(header)
         for widget in (
-            self.title_label,
             self.summary_label,
             self.path_caption,
             self.path_label,
@@ -74,6 +95,7 @@ class ConfirmationPanel(QFrame):
 
         self.open_file_button.clicked.connect(self.open_file)
         self.open_folder_button.clicked.connect(self.open_folder)
+        self.close_button.clicked.connect(self.dismiss)
         self.hide()
 
     # -- contenido ---------------------------------------------------------------------------
@@ -115,6 +137,11 @@ class ConfirmationPanel(QFrame):
         self.show()
 
     # -- acciones -----------------------------------------------------------------------------
+
+    def dismiss(self) -> None:
+        """Oculta el panel a petición de la persona."""
+        self.hide()
+        self.dismissed.emit()
 
     def open_file(self) -> bool:
         """Abre el resultado con su aplicación predeterminada (solo con un archivo)."""

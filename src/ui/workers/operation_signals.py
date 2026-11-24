@@ -17,7 +17,7 @@ class ErrorInfo:
 
 
 class OperationSignals(QObject):
-    """Se crea en el hilo de UI; el worker emite y Qt entrega en cola al hilo de UI.
+    """Vive en el hilo de UI y solo se emite desde él (``QtOperationRunner.poll``).
 
     Orden garantizado: ``progress``* y luego exactamente uno de ``succeeded``, ``failed`` o
     ``cancelled``, y por último ``finished``.

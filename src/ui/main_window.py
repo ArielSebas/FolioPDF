@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
         self.confirmation_panel: ConfirmationPanel | None = None
         if shell_opener is not None:
             self.confirmation_panel = ConfirmationPanel(shell_opener, self._catalog)
+            self.confirmation_panel.dismissed.connect(self.confirmation_slot.hide)
             _fill(self.confirmation_slot, self.confirmation_panel)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)

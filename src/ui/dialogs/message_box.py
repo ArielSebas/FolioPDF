@@ -25,11 +25,18 @@ def build_message_box(
     return box
 
 
+def _show_and_dispose(box: QMessageBox) -> None:
+    box.exec()
+    box.deleteLater()  # se destruye en el hilo de la interfaz, no en la recolección de ciclos
+
+
 def show_error(parent: QWidget | None, text: str) -> None:
-    build_message_box(parent, text).exec()
+    _show_and_dispose(build_message_box(parent, text))
 
 
 def show_info(parent: QWidget | None, text: str) -> None:
-    build_message_box(
-        parent, text, title=strings_es.Dialogs.INFO_TITLE, icon=QMessageBox.Icon.Information
-    ).exec()
+    _show_and_dispose(
+        build_message_box(
+            parent, text, title=strings_es.Dialogs.INFO_TITLE, icon=QMessageBox.Icon.Information
+        )
+    )

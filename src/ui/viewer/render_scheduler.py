@@ -1,4 +1,8 @@
-"""Hilo único de renderizado del visor, dueño del manejador del documento."""
+"""Hilo único de renderizado del visor, dueño del manejador del documento.
+
+El hilo de renderizado nunca emite señales de Qt: deja cada resultado en un ``UiDispatcher``
+y las señales ``opened``, ``open_failed`` y ``rendered`` se emiten desde el hilo de la interfaz.
+"""
 from __future__ import annotations
 
 import logging
@@ -7,11 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QThreadPool, Signal
 
-from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort
+from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort, RenderedPage
+from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger("foliopdf.ui.render")
 
 SHUTDOWN_WAIT_MS: Final = 5000
 
@@ -21,23 +26,12 @@ def should_store(*, failed: bool, result_generation: int, current_generation: in
     return not failed and result_generation == current_generation
 
 
-class _Task(QRunnable):
-    def __init__(self, action: Callable[[], None]) -> None:
-        super().__init__()
-        self._action = action
-
-    def run(self) -> None:
-        try:
-            self._action()
-        except Exception:  # un fallo de una tarea nunca debe tumbar el hilo de renderizado
-            _LOGGER.exception("Fallo inesperado en el hilo de renderizado")
-
-
 class RenderScheduler(QObject):
     """Todas las llamadas al motor ocurren en un ``QThreadPool`` de un solo hilo.
 
     ``generation`` identifica el estado del visor (zoom y documento): los trabajos de una
     generación anterior se descartan sin renderizar y sus resultados no deben guardarse.
+    Debe crearse y usarse desde el hilo de la interfaz.
     """
 
     opened = Signal(int, list)  # token de apertura, tamaños de página en puntos [(ancho, alto)]
@@ -49,6 +43,7 @@ class RenderScheduler(QObject):
         self._engine = engine
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        self._dispatcher = UiDispatcher(parent=self)
         self._lock = threading.Lock()
         self._generation = 0
         self._open_token = 0
@@ -71,23 +66,33 @@ class RenderScheduler(QObject):
             self._generation += 1
             self._open_token += 1
             token = self._open_token
-        self._pool.start(_Task(lambda: self._do_open(path, token)))
+        self._start(lambda: self._do_open(path, token))
         return token
 
     def submit(self, page_index: int, zoom_key: int, generation: int) -> None:
-        self._pool.start(_Task(lambda: self._do_render(page_index, zoom_key, generation)))
+        self._start(lambda: self._do_render(page_index, zoom_key, generation))
 
     def close(self) -> None:
         """Invalida todo y cierra el documento en el hilo de render."""
         with self._lock:
             self._generation += 1
             self._open_token += 1
-        self._pool.start(_Task(self._close_handle))
+        self._start(self._close_handle)
 
     def shutdown(self) -> bool:
         """Cierra el documento y espera a que el hilo termine. ``True`` si terminó a tiempo."""
         self.close()
-        return self._pool.waitForDone(SHUTDOWN_WAIT_MS)
+        finished = self._pool.waitForDone(SHUTDOWN_WAIT_MS)
+        self._dispatcher.flush()
+        return finished
+
+    def flush(self) -> None:
+        """Entrega ya los resultados pendientes (útil en pruebas)."""
+        self._dispatcher.flush()
+
+    def _start(self, work: Callable[[], None]) -> None:
+        self._dispatcher.begin()
+        self._pool.start(DispatchedTask(work, self._dispatcher))
 
     # -- se ejecutan en el hilo de render ---------------------------------------------------
 
@@ -100,6 +105,9 @@ class RenderScheduler(QObject):
         with self._lock:
             return self._open_token
 
+    def _post_open_failed(self, token: int, error: Exception) -> None:
+        self._dispatcher.post(lambda: self.open_failed.emit(token, error))
+
     def _do_open(self, path: Path, token: int) -> None:
         self._close_handle()
         if token != self._current_open_token():
@@ -107,7 +115,7 @@ class RenderScheduler(QObject):
         try:
             handle = self._engine.open(path)
         except Exception as error:
-            self.open_failed.emit(token, error)
+            self._post_open_failed(token, error)
             return
         try:
             sizes = [
@@ -115,22 +123,24 @@ class RenderScheduler(QObject):
             ]
         except Exception as error:
             handle.close()
-            self.open_failed.emit(token, error)
+            self._post_open_failed(token, error)
             return
         if token != self._current_open_token():
             handle.close()
             return
         self._handle = handle
-        self.opened.emit(token, sizes)
+        self._dispatcher.post(lambda: self.opened.emit(token, sizes))
 
     def _do_render(self, page_index: int, zoom_key: int, generation: int) -> None:
         if generation != self.generation:
             return  # trabajo obsoleto: ni se renderiza ni se avisa
         handle = self._handle
-        result = None
+        result: RenderedPage | None = None
         if handle is not None:
             try:
                 result = self._engine.render_page(handle, page_index, zoom_key)
             except Exception:
                 _LOGGER.warning("No se pudo renderizar la página %d", page_index + 1)
-        self.rendered.emit(page_index, zoom_key, generation, result)
+        self._dispatcher.post(
+            lambda: self.rendered.emit(page_index, zoom_key, generation, result)
+        )

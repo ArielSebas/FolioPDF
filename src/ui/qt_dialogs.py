@@ -20,6 +20,15 @@ from ui.operation_controller import FeedbackServices
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
 
 
+def _dispose(dialog: QWidget) -> None:
+    """Destruye el diálogo en el hilo de la interfaz en cuanto vuelva el bucle de eventos.
+
+    Sin esto, el diálogo cerrado queda vivo (lo retiene su padre) y sus envoltorios de Python
+    acaban en la recolección de ciclos, que no debe tocar widgets fuera del hilo de la UI.
+    """
+    dialog.deleteLater()
+
+
 class QtDialogs:
     def __init__(
         self,
@@ -62,13 +71,19 @@ class QtDialogs:
         dialog = ImagesToPdfDialog(
             preselected, max_images=self._max_images, catalog=self._catalog, parent=self._parent
         )
-        return dialog.images() if dialog.exec() else None
+        try:
+            return dialog.images() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
 
     def word_options(self, total_pages: int) -> tuple[OcrMode, str | None] | None:
         dialog = WordOptionsDialog(total_pages, catalog=self._catalog, parent=self._parent)
-        if not dialog.exec():
-            return None
-        return dialog.ocr_mode, dialog.range_text() or None
+        try:
+            if not dialog.exec():
+                return None
+            return dialog.ocr_mode, dialog.range_text() or None
+        finally:
+            _dispose(dialog)
 
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None:
         if self._max_side is None:
@@ -80,24 +95,33 @@ class QtDialogs:
                 catalog=self._catalog,
                 parent=self._parent,
             )
-        if not dialog.exec():
-            return None
-        return dialog.options(), dialog.range_text() or None
+        try:
+            if not dialog.exec():
+                return None
+            return dialog.options(), dialog.range_text() or None
+        finally:
+            _dispose(dialog)
 
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice:
         dialog = ConflictDialog(file_name, alternative, self._parent)
         dialog.exec()
-        return dialog.choice
+        choice = dialog.choice
+        _dispose(dialog)
+        return choice
 
     def locked(self, message: str) -> LockedChoice:
         dialog = LockedDialog(message, self._parent)
         dialog.exec()
-        return dialog.choice
+        choice = dialog.choice
+        _dispose(dialog)
+        return choice
 
     def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback:
         dialog = OcrUnavailableDialog(operation, message, self._parent)
         dialog.exec()
-        return dialog.choice
+        choice = dialog.choice
+        _dispose(dialog)
+        return choice
 
     def confirm(self, title: str, message: str) -> bool:
         box = QMessageBox(self._parent)
@@ -107,7 +131,9 @@ class QtDialogs:
         proceed = box.addButton(strings_es.WordDialog.CONTINUE, QMessageBox.ButtonRole.AcceptRole)
         box.addButton(strings_es.Dialogs.CANCEL, QMessageBox.ButtonRole.RejectRole)
         box.exec()
-        return box.clickedButton() is proceed
+        accepted = box.clickedButton() is proceed
+        _dispose(box)
+        return accepted
 
     def message(self, text: str) -> None:
         show_error(self._parent, text)
@@ -125,3 +151,4 @@ class QtDialogs:
             parent=self._parent,
         )
         dialog.exec()
+        _dispose(dialog)

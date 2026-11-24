@@ -20,6 +20,7 @@ from domain.config import AppConfig
 from domain.feedback import is_valid_email
 from ui.adapters.qt_clipboard import QtClipboard
 from ui.adapters.qt_shell_opener import QtShellOpener
+from ui.gc_guard import MainThreadGarbageCollector
 from ui.main_window import MainWindow
 from ui.operation_controller import Dialogs, FeedbackServices, OperationController, UseCases
 from ui.qt_dialogs import QtDialogs
@@ -107,9 +108,15 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     if isinstance(app, QApplication):
         apply_theme(app)
-    window, _controller = build_main_window(container)
-    window.show()
-    for path in paths:
-        if window.open_pdf(path):
-            break
-    return app.exec()
+    # La recolección de ciclos de Python solo se ejecuta en el hilo de la interfaz.
+    collector = MainThreadGarbageCollector(parent=app)
+    collector.start()
+    try:
+        window, _controller = build_main_window(container)
+        window.show()
+        for path in paths:
+            if window.open_pdf(path):
+                break
+        return app.exec()
+    finally:
+        collector.stop()

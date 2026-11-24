@@ -249,6 +249,8 @@ class Confirmation:
     PATH_LABEL: Final = "Se guardó en:"
     OPEN_FILE: Final = ToolText("Abrir archivo", "Abre el resultado con su aplicación")
     OPEN_FOLDER: Final = ToolText("Abrir carpeta", "Abre la carpeta donde se guardó")
+    CLOSE_SYMBOL: Final = "×"
+    CLOSE_TOOLTIP: Final = "Cerrar aviso"
     FOLDER_LABEL: Final = "Carpeta:"
     FILES_COUNT: Final = "Se crearon {count} archivos."
     MISSING: Final = (
