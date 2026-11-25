@@ -28,6 +28,9 @@ DEFAULT_MAX_IMAGE_SIDE_PX = 10_000
 DEFAULT_MAILTO_MAX_URL_LENGTH = 2_000
 DEFAULT_OCR_DPI: Literal[300] = 300
 DEFAULT_OCR_LANGUAGES: Literal["spa+eng"] = "spa+eng"
+# La primera ejecución de ``tesseract --version`` tras arrancar Windows puede tardar varios
+# segundos mientras Windows Defender analiza el binario (medido: > 2 s en frío, ~1 s en caliente).
+DEFAULT_OCR_CHECK_TIMEOUT_S = 10.0
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -89,7 +92,7 @@ class AppConfig(BaseModel):
 
     ocr_dpi: Literal[300] = DEFAULT_OCR_DPI
     ocr_languages: Literal["spa+eng"] = DEFAULT_OCR_LANGUAGES
-    ocr_check_timeout_s: float = Field(default=2.0, gt=0)
+    ocr_check_timeout_s: float = Field(default=DEFAULT_OCR_CHECK_TIMEOUT_S, gt=0)
     ocr_page_timeout_s: float = Field(default=120.0, gt=0)
     terminate_grace_s: float = Field(default=5.0, gt=0)
     tesseract_path: str = ""

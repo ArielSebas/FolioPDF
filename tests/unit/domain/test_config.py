@@ -5,7 +5,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from domain.config import DEFAULT_TEXT_THRESHOLD, AppConfig, ZoomConfig
+from domain.config import (
+    DEFAULT_OCR_CHECK_TIMEOUT_S,
+    DEFAULT_TEXT_THRESHOLD,
+    AppConfig,
+    ZoomConfig,
+)
 
 
 def test_defaults_match_the_approved_design() -> None:
@@ -22,9 +27,16 @@ def test_defaults_match_the_approved_design() -> None:
     assert cfg.ocr_dpi == 300
     assert cfg.ocr_languages == "spa+eng"
     assert cfg.terminate_grace_s == 5.0
-    assert cfg.ocr_check_timeout_s == 2.0
+    assert cfg.ocr_check_timeout_s == 10.0
     assert cfg.ocr_page_timeout_s == 120.0
     assert cfg.developer_email == ""
+
+
+def test_ocr_check_timeout_tolerates_a_cold_start_antivirus_scan() -> None:
+    """Medido en el ejecutable: la primera comprobación en frío superó 2 s."""
+    assert DEFAULT_OCR_CHECK_TIMEOUT_S == 10.0
+    assert AppConfig().ocr_check_timeout_s == DEFAULT_OCR_CHECK_TIMEOUT_S
+    assert AppConfig(ocr_check_timeout_s=3.5).ocr_check_timeout_s == 3.5  # sigue configurable
 
 
 @pytest.mark.parametrize("size", [5, 20, 200])

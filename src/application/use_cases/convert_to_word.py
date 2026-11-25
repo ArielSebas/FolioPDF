@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from application.cancellation import CancellationToken
-from application.ports.docx_converter import DocxConverterPort
+from application.ports.docx_converter import DocxConverterPort, docx_progress_units
 from application.ports.file_store import FileStorePort
 from application.ports.ocr_engine import OcrEnginePort
 from application.ports.pdf_engine import PdfEnginePort, TextLayerStyle
@@ -78,7 +78,9 @@ class ConvertToWord:
             overwrite=request.overwrite,
         )
         mode = OcrMode.DISABLED if request.completed_without_ocr else request.mode
-        tracker = PipelineProgress(progress, len(indices), len(indices))
+        # El conversor informa ``docx_progress_units``; una unidad más espera a que el archivo
+        # quede confirmado en disco, de modo que el 100 % solo llegue al terminar de guardar.
+        tracker = PipelineProgress(progress, len(indices), docx_progress_units(len(indices)) + 1)
         size = self._files.stat_input(request.source).size_bytes
         notices: list[ResultNotice] = []
         with controlled_errors():
@@ -90,13 +92,21 @@ class ConvertToWord:
                     notices.append(ResultNotice.SCANNED_PAGES_MAY_BE_IMAGES)
                 ocr_pages = select_pages_for_ocr(mode, classes)
                 layers = self._pipeline.recognize(doc, ocr_pages, tracker, token)
+                tracker.set_overlay_units(len(layers))
                 if layers:
                     with self._pipeline.text_layer_pdf(
-                        doc, layers, token, TextLayerStyle.VISIBLE_REPLACING_IMAGE
+                        doc,
+                        layers,
+                        token,
+                        TextLayerStyle.VISIBLE_REPLACING_IMAGE,
+                        tracker.overlay_callback(),
                     ) as ocr_pdf:
-                        final = self._convert(ocr_pdf, request, indices, size, tracker, token)
+                        final = self._convert(
+                            ocr_pdf, request, indices, size, tracker, token, frozenset(layers)
+                        )
                 else:
                     final = self._convert(request.source, request, indices, size, tracker, token)
+        tracker.complete()
         return OperationResult((final,), (len(indices),), tuple(notices))
 
     def _convert(
@@ -107,9 +117,10 @@ class ConvertToWord:
         size: int,
         tracker: PipelineProgress,
         token: CancellationToken,
+        ocr_pages: frozenset[int] = frozenset(),
     ) -> Path:
         with self._files.begin_write(request.destination, size) as pending:
             self._converter.convert(
-                source, pending.temp_path, indices, tracker.final_callback(), token
+                source, pending.temp_path, indices, tracker.final_callback(), token, ocr_pages
             )
             return pending.commit(token)

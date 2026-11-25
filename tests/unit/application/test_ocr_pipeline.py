@@ -303,6 +303,58 @@ def test_progress_is_monotonic_and_reaches_100() -> None:
     assert {u.stage for u in updates} >= {"Analizando páginas", "Reconociendo texto"}
 
 
+def test_progress_stays_below_100_until_the_file_is_committed() -> None:
+    env = Env([S, T, S, S])
+    seen: list[tuple[ProgressUpdate, bool]] = []
+
+    def record(update: ProgressUpdate) -> None:
+        seen.append((update, "store.commit" in env.log.entries))
+
+    env.word.execute(WordRequest(SRC, OUT), record, env.token)
+    before_commit = [u for u, committed in seen if not committed]
+    after_commit = [u for u, committed in seen if committed]
+    assert before_commit and max(u.percent for u in before_commit) <= 99
+    assert [u.percent for u in after_commit] == [100]  # solo el aviso final, ya guardado
+    assert [u.percent for u, _ in seen] == sorted(u.percent for u, _ in seen)
+
+
+def test_progress_covers_every_phase_with_page_counts() -> None:
+    env = Env([S, T, S])
+    updates: list[ProgressUpdate] = []
+    env.word.execute(WordRequest(SRC, OUT), updates.append, env.token)
+    stages = [u.stage for i, u in enumerate(updates) if i == 0 or u.stage != updates[i - 1].stage]
+    assert stages == [
+        "Analizando páginas",
+        "Reconociendo texto",
+        "Preparando el texto reconocido",
+        "Convirtiendo a Word",
+        "Listo",
+    ]
+    ocr = [(u.step_done, u.step_total) for u in updates if u.stage == "Reconociendo texto"]
+    assert ocr == [(0, 2), (1, 2), (2, 2)]  # aviso de inicio y una actualización por página
+    overlay = [(u.step_done, u.step_total) for u in updates if u.stage == "Preparando el texto reconocido"]
+    assert overlay == [(1, 2), (2, 2)]
+
+
+def test_the_converter_receives_exactly_the_pages_that_went_through_ocr() -> None:
+    env = Env([S, T, S, S, T])
+    env.run_word()
+    assert env.docx.ocr_pages_calls == [frozenset({0, 2, 3})]
+
+
+def test_ocr_page_indices_are_pdf_indices_not_positions_in_the_range() -> None:
+    env = Env([S, S, T, S, S])
+    env.run_word(range_text="2-4")  # páginas 2, 3 y 4 del PDF: índices 1, 2 y 3
+    assert env.docx.calls[0][2] == (1, 2, 3)
+    assert env.docx.ocr_pages_calls == [frozenset({1, 3})]
+
+
+def test_without_ocr_the_converter_gets_no_ocr_pages() -> None:
+    env = Env([T, T])
+    env.run_word()
+    assert env.docx.ocr_pages_calls == [frozenset()]
+
+
 # --- MakeSearchablePdf ----------------------------------------------------------------------------
 
 

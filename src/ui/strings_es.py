@@ -171,6 +171,20 @@ class Dialogs:
     PROGRESS_TITLE: Final = "Trabajando"
     PROGRESS_STARTING: Final = "Preparando…"
     PROGRESS_PERCENT: Final = "{percent} %"
+    PROGRESS_PAGE_OF: Final = "{stage} · Página {done} de {total}"
+    PROGRESS_ELAPSED: Final = "Tiempo transcurrido: {elapsed}"
+    PROGRESS_ELAPSED_REMAINING: Final = (
+        "Tiempo transcurrido: {elapsed} · Restante de esta etapa: ≈ {remaining}"
+    )
+    PROGRESS_ELAPSED_CALCULATING: Final = (
+        "Tiempo transcurrido: {elapsed} · Calculando el tiempo restante…"
+    )
+    PROGRESS_CANCELLING_NOTE: Final = (
+        "Cancelando… puede tardar unos segundos. Tiempo transcurrido: {elapsed}"
+    )
+    PROGRESS_REMAINING_SECONDS: Final = "{seconds} s"
+    PROGRESS_REMAINING_MINUTES: Final = "{minutes} min"
+    PROGRESS_REMAINING_HOURS: Final = "{hours} h {minutes} min"
 
 
 class RangeDialog:

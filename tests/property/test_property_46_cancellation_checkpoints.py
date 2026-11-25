@@ -106,6 +106,8 @@ def test_property_46_cancellation_stops_at_the_next_checkpoint(
         machine.finish_ok()
 
     assert machine.state is OperationState.CANCELLED
-    assert len(updates) <= k  # como máximo k páginas procesadas
+    # Un aviso de inicio de etapa (``step_done == 0``) no es una página procesada.
+    processed = [update for update in updates if update.step_done != 0]
+    assert len(processed) <= k  # como máximo k páginas procesadas
     assert token.checkpoints <= k + 1  # se detiene en el primer checkpoint cancelado
     env.assert_nothing_left(before)

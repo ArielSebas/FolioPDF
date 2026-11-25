@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from application.cancellation import CancellationToken
-from application.ports.docx_converter import DocxConverterPort
+from application.ports.docx_converter import DocxConverterPort, docx_progress_units
 from application.ports.feedback import DeliveryResult, DeliveryStatus, FeedbackPort
 from application.ports.file_store import (
     CleanupReport,
@@ -702,6 +702,7 @@ class FakeDocxConverter:
         self.log = log if log is not None else files.log
         self.error = error
         self.calls: list[tuple[Path, Path, tuple[int, ...]]] = []
+        self.ocr_pages_calls: list[frozenset[int]] = []
 
     def convert(
         self,
@@ -710,14 +711,18 @@ class FakeDocxConverter:
         page_indices: Sequence[int],
         progress: ProgressCallback,
         token: CancellationToken,
+        ocr_pages: frozenset[int] = frozenset(),
     ) -> None:
         self.log.add("docx.convert")
         self.calls.append((source_pdf, dest, tuple(page_indices)))
+        self.ocr_pages_calls.append(ocr_pages)
         if self.error is not None:
             raise self.error
-        for done, _ in enumerate(page_indices, start=1):
+        # Mismo reparto que el adaptador real: ``docx_progress_units`` unidades en total.
+        units = docx_progress_units(len(page_indices))
+        for done in range(1, units + 1):
             token.raise_if_cancelled()
-            progress(ProgressUpdate.of(done, len(page_indices), "Convirtiendo a Word"))
+            progress(ProgressUpdate.of(done, units, "Convirtiendo a Word", done, units))
         self.files.write(dest, b"DOCX:" + ",".join(map(str, page_indices)).encode("ascii"))
 
 

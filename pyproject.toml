@@ -11,6 +11,7 @@ dependencies = [
     "PySide6",
     "PyMuPDF",
     "pdf2docx",
+    "python-docx",
     "Pillow",
     "pydantic>=2,<3",
 ]

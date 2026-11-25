@@ -62,6 +62,8 @@ def test_text_pdf_converts_in_auto_without_needing_ocr(env: RealEnv) -> None:
     assert page_markers(dest) == ["PAGINA-01", "PAGINA-02", "PAGINA-03"]
     assert result.notices == ()
     assert recorder.updates[-1].percent == 100
+    # El 100 % llega solo al final, cuando el .docx ya está guardado y confirmado.
+    assert max(u.percent for u in recorder.updates[:-1]) <= 99
     assert sha256(source) == before
     env.assert_clean()
 

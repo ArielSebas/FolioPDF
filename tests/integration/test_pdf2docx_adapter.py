@@ -16,7 +16,15 @@ from domain.errors import (
     UnexpectedError,
 )
 from domain.progress import ProgressUpdate
-from infrastructure.docx.pdf2docx_adapter import DEFAULT_BATCH_SIZE, Pdf2DocxAdapter
+from application.ports.docx_converter import docx_progress_units
+from infrastructure.docx.pdf2docx_adapter import (
+    DEFAULT_BATCH_SIZE,
+    STAGE_ANALYZE,
+    STAGE_BUILD,
+    STAGE_CONVERT,
+    STAGE_SAVE,
+    Pdf2DocxAdapter,
+)
 from infrastructure.files.atomic_file_store import AtomicFileStore
 from domain.config import AppConfig
 from infrastructure.system.clock import SystemClock, SystemSleeper
@@ -34,6 +42,9 @@ class Recorder:
         self.updates.append(update)
         if callable(self._on_update):
             self._on_update(update)
+
+    def steps(self, stage: str) -> list[tuple[int | None, int | None]]:
+        return [(u.step_done, u.step_total) for u in self.updates if u.stage == stage]
 
 
 def docx_markers(path: Path) -> list[str]:
@@ -72,9 +83,20 @@ def test_full_conversion_contains_every_page_in_a_single_docx(folder: Path, toke
     recorder = Recorder()
     Pdf2DocxAdapter().convert(pdf, dest, [0, 1, 2, 3], recorder, token)
     assert docx_markers(dest) == ["PAGINA-01", "PAGINA-02", "PAGINA-03", "PAGINA-04"]
-    assert [u.done_units for u in recorder.updates] == [1, 2, 3, 4]
-    assert all(u.total_units == 4 for u in recorder.updates)
+    units = docx_progress_units(4)
+    assert all(u.total_units == units for u in recorder.updates)
+    assert recorder.updates[-1].done_units == units
     assert recorder.updates[-1].percent == 100
+    # Las etapas van en orden: analizar documento, analizar páginas, crear Word y guardar.
+    stages = [u.stage for u in recorder.updates]
+    assert [s for i, s in enumerate(stages) if i == 0 or s != stages[i - 1]] == [
+        STAGE_ANALYZE, STAGE_CONVERT, STAGE_BUILD, STAGE_SAVE,
+    ]
+    assert recorder.steps(STAGE_CONVERT) == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+    assert recorder.steps(STAGE_BUILD) == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+    assert recorder.steps(STAGE_SAVE) == [(0, 1), (1, 1)]
+    done = [u.done_units for u in recorder.updates]
+    assert done == sorted(done)
 
 
 def test_range_conversion_contains_only_requested_pages(folder: Path, token) -> None:  # type: ignore[no-untyped-def]
@@ -90,7 +112,7 @@ def test_non_contiguous_pages_and_duplicates(folder: Path, token) -> None:  # ty
     recorder = Recorder()
     Pdf2DocxAdapter().convert(pdf, dest, [4, 0, 4], recorder, token)
     assert docx_markers(dest) == ["PAGINA-01", "PAGINA-05"]
-    assert recorder.updates[-1].total_units == 2
+    assert recorder.updates[-1].total_units == docx_progress_units(2)
 
 
 def test_input_of_ten_pages_converts_with_progress_per_page(folder: Path, token) -> None:  # type: ignore[no-untyped-def]
@@ -99,23 +121,28 @@ def test_input_of_ten_pages_converts_with_progress_per_page(folder: Path, token)
     recorder = Recorder()
     Pdf2DocxAdapter().convert(pdf, dest, list(range(10)), recorder, token)
     assert len(docx_markers(dest)) == 10
-    assert len(recorder.updates) == 10
+    assert [step for step, _ in recorder.steps(STAGE_CONVERT)] == list(range(11))
+    assert [step for step, _ in recorder.steps(STAGE_BUILD)] == list(range(11))
     percents = [u.percent for u in recorder.updates]
     assert percents == sorted(percents) and percents[-1] == 100
+    # El 100 % solo llega con la última unidad: guardar el archivo.
+    assert [u.percent for u in recorder.updates if u.stage != STAGE_SAVE or u.step_done == 0][-1] < 100
 
 
 def test_custom_batch_size_reports_progress_per_batch(folder: Path, token) -> None:  # type: ignore[no-untyped-def]
     pdf = factory.make_text_pdf(folder / "diez.pdf", pages=10)
     recorder = Recorder()
     Pdf2DocxAdapter(batch_size=4).convert(pdf, folder / "lotes.docx", list(range(10)), recorder, token)
-    assert [u.done_units for u in recorder.updates] == [4, 8, 10]
+    assert [step for step, _ in recorder.steps(STAGE_CONVERT)] == [0, 4, 8, 10]
 
 
 def test_cancellation_between_batches_leaves_no_partial_file(folder: Path) -> None:
     pdf = factory.make_text_pdf(folder / "informe.pdf", pages=5)
     dest = folder / "cancelado.docx"
     token = ThreadingCancellationToken()
-    recorder = Recorder(on_update=lambda update: token.cancel() if update.done_units == 2 else None)
+    recorder = Recorder(
+        on_update=lambda u: token.cancel() if (u.stage, u.step_done) == (STAGE_CONVERT, 2) else None
+    )
     store = AtomicFileStore(
         AppConfig(),
         SystemClock(),
@@ -127,9 +154,25 @@ def test_cancellation_between_batches_leaves_no_partial_file(folder: Path) -> No
         with store.begin_write(dest, 1000) as pending:
             Pdf2DocxAdapter().convert(pdf, pending.temp_path, [0, 1, 2, 3, 4], recorder, token)
             pending.commit(token)
-    assert [u.done_units for u in recorder.updates] == [1, 2]  # no procesó más lotes
+    assert [step for step, _ in recorder.steps(STAGE_CONVERT)] == [0, 1, 2]  # no procesó más
+    assert recorder.steps(STAGE_BUILD) == []
     assert not dest.exists()
     assert sorted(p.name for p in folder.iterdir() if p.is_file()) == ["informe.pdf"]
+
+
+def test_cancellation_while_building_the_word_stops_before_saving(folder: Path) -> None:
+    """Antes la generación del ``.docx`` era una sola llamada sin puntos de cancelación."""
+    pdf = factory.make_text_pdf(folder / "informe.pdf", pages=6)
+    dest = folder / "cancelado.docx"
+    token = ThreadingCancellationToken()
+    recorder = Recorder(
+        on_update=lambda u: token.cancel() if (u.stage, u.step_done) == (STAGE_BUILD, 2) else None
+    )
+    with pytest.raises(OperationCancelledError):
+        Pdf2DocxAdapter().convert(pdf, dest, list(range(6)), recorder, token)
+    assert recorder.steps(STAGE_BUILD) == [(0, 6), (1, 6), (2, 6)]
+    assert recorder.steps(STAGE_SAVE) == []
+    assert not dest.exists()
 
 
 def test_cancelled_before_start_does_nothing(folder: Path) -> None:
