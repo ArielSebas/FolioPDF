@@ -11,11 +11,15 @@ Comprobaciones de Tesseract:
 - Estructura (siempre): ``tesseract.exe`` y al menos una DLL no vacíos, ``spa``/``eng`` no
   vacíos y ``tessdata/configs/tsv``. Si ``third_party/tesseract.sha256.json`` tiene un hash
   rellenado para un archivo, también debe coincidir.
-- Publicación (``--require-tesseract``): además, ``licenses/`` con al menos un archivo no vacío.
+- Publicación (``--require-tesseract``): además, ``licenses/`` con al menos un archivo no vacío y
+  un SHA-256 rellenado y correcto para ``tesseract.exe``, ``spa``, ``eng`` y cada DLL.
+- Paquete compilado (``verify-dist``): la copia de Tesseract que quedó dentro de la carpeta de
+  salida tiene los mismos SHA-256 del manifiesto y ningún ``.exe``/``.dll`` que no figure en él.
 
 Uso desde los scripts de compilación:
     python packaging/bundle_files.py check [--require-tesseract]
     python packaging/bundle_files.py hashes [--write]
+    python packaging/bundle_files.py verify-dist <carpeta del paquete> [--require-tesseract]
     python packaging/bundle_files.py stage <carpeta dentro de build/>
 Solo usa la biblioteca estándar.
 """
@@ -37,6 +41,9 @@ TSV_CONFIG = Path("tessdata") / "configs" / "tsv"
 LICENSES_DIR = "licenses"
 MANIFEST_FILE = Path("third_party") / "tesseract.sha256.json"
 MANIFEST_KEYS = ("tesseract.exe", "tessdata/spa.traineddata", "tessdata/eng.traineddata")
+"""Archivos que siempre llevan hash; ``manifest_keys`` añade además cada DLL."""
+DIST_TESSERACT_DIRS = (Path("_internal") / TESSERACT_DIR, TESSERACT_DIR)
+"""Dónde queda Tesseract dentro del paquete: PyInstaller (``_internal``) o Nuitka (raíz)."""
 STYLES_DIR = Path("src") / "ui" / "styles"
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 NOTICES_FILE = Path("packaging") / "THIRD_PARTY_NOTICES.txt"
@@ -141,12 +148,22 @@ def unverified_files(root: Path = ROOT) -> list[str]:
         manifest = load_manifest(root)
     except ValueError:
         return []
-    return [key for key in MANIFEST_KEYS if not manifest.get(key)]
+    return [key for key in manifest_keys(root) if not manifest.get(key)]
+
+
+def manifest_keys(root: Path = ROOT) -> list[str]:
+    """Archivos de Tesseract que deben tener hash: ``tesseract.exe``, ``spa``, ``eng`` y las DLL."""
+    return _keys_in(root / TESSERACT_DIR)
+
+
+def _keys_in(base: Path) -> list[str]:
+    dlls = sorted(path.name for path in base.glob("*.dll") if path.is_file()) if base.is_dir() else []
+    return [MANIFEST_KEYS[0], *dlls, *MANIFEST_KEYS[1:]]
 
 
 def current_hashes(root: Path = ROOT) -> dict[str, str]:
     base = root / TESSERACT_DIR
-    return {key: sha256_of(base / key) for key in MANIFEST_KEYS if (base / key).is_file()}
+    return {key: sha256_of(base / key) for key in manifest_keys(root) if (base / key).is_file()}
 
 
 def write_manifest(root: Path = ROOT) -> dict[str, str]:
@@ -158,9 +175,11 @@ def write_manifest(root: Path = ROOT) -> dict[str, str]:
         if isinstance(loaded, dict):
             data = loaded
     hashes = current_hashes(root)
-    data["sha256"] = {key: hashes.get(key, "") for key in MANIFEST_KEYS}
+    data["sha256"] = {key: hashes.get(key, "") for key in manifest_keys(root)}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # newline="\n": LF en cualquier sistema (el repositorio usa LF).
+    with path.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     return hashes
 
 
@@ -199,12 +218,58 @@ def license_problems(root: Path = ROOT) -> list[str]:
     return []
 
 
+def unverified_problems(root: Path = ROOT) -> list[str]:
+    """Archivos sin hash en el manifiesto: en una compilación de publicación es un error."""
+    return [
+        f"{TESSERACT_DIR / key} no tiene SHA-256 en {MANIFEST_FILE} "
+        f"(rellénalo con: python packaging\\bundle_files.py hashes --write)"
+        for key in unverified_files(root)
+    ]
+
+
 def release_problems(root: Path = ROOT) -> list[str]:
     """Lo que exige una compilación de publicación (``--require-tesseract``)."""
     problems = tesseract_problems(root)
     if problems and problems[0].startswith(f"falta {TESSERACT_DIR / TESSERACT_EXE}"):
         return problems
-    return problems + license_problems(root)
+    return problems + unverified_problems(root) + license_problems(root)
+
+
+def dist_problems(dist: Path, root: Path = ROOT, *, require: bool = True) -> list[str]:
+    """Compara la copia de Tesseract dentro del paquete ``dist`` con el manifiesto.
+
+    Con ``require`` el paquete debe incluir Tesseract y todos sus hashes deben estar rellenados;
+    sin ``require`` un paquete sin Tesseract (compilación sin OCR) es válido.
+    """
+    base = next((dist / rel for rel in DIST_TESSERACT_DIRS if (dist / rel).is_dir()), None)
+    if base is None:
+        return [f"el paquete no incluye {TESSERACT_DIR}"] if require else []
+    try:
+        manifest = load_manifest(root)
+    except ValueError as error:
+        return [str(error)]
+    problems: list[str] = []
+    packaged = _keys_in(base)
+    for key in packaged:
+        path = base / key
+        expected = manifest.get(key, "")
+        if not path.is_file():
+            problems.append(f"falta {key} en el paquete")
+        elif not expected:
+            if require:
+                problems.append(f"{key} no tiene SHA-256 en {MANIFEST_FILE}")
+        elif not _SHA256.fullmatch(expected) or sha256_of(path) != expected.upper():
+            problems.append(f"el SHA-256 de {key} en el paquete no coincide con {MANIFEST_FILE}")
+    for key in manifest:
+        if key.lower().endswith(".dll") and key not in packaged and manifest[key]:
+            problems.append(f"falta {key} en el paquete (figura en {MANIFEST_FILE})")
+    for path in sorted(base.rglob("*")):
+        if path.is_file() and path.suffix.lower() in {".exe", ".dll"}:
+            relative = path.relative_to(base).as_posix()
+            if relative not in manifest:
+                problems.append(f"el paquete incluye {relative}, que no figura en {MANIFEST_FILE}")
+    return problems
+
 
 
 # --- Preparación --------------------------------------------------------------------------------
@@ -251,12 +316,30 @@ def _check(root: Path, require: bool) -> int:
     return 0
 
 
+def _verify_dist(root: Path, dist: Path, require: bool) -> int:
+    if not dist.is_dir():
+        print(f"ERROR: no existe la carpeta del paquete: {dist}")
+        return 1
+    problems = dist_problems(dist, root, require=require)
+    for problem in problems:
+        print(f"ERROR: paquete: {problem}")
+    if problems:
+        return 1
+    print(f"Paquete {dist.name}: Tesseract coincide con {MANIFEST_FILE}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Archivos que se empaquetan con FolioPDF")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="comprueba Tesseract y lista los recursos")
     check.add_argument("--require-tesseract", action="store_true")
+    verify = commands.add_parser(
+        "verify-dist", help="comprueba la copia de Tesseract dentro de un paquete compilado"
+    )
+    verify.add_argument("dist", type=Path)
+    verify.add_argument("--require-tesseract", action="store_true")
     hashes = commands.add_parser("hashes", help="muestra los SHA-256 de los archivos de Tesseract")
     hashes.add_argument("--write", action="store_true", help=f"los guarda en {MANIFEST_FILE}")
     staging = commands.add_parser("stage", help="copia los recursos a una carpeta de build/")
@@ -268,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
         count = stage(args.dest, root)
         print(f"{count} archivos preparados en {args.dest}")
         return 0
+    if args.command == "verify-dist":
+        return _verify_dist(root, args.dist, args.require_tesseract)
     if args.command == "hashes":
         values = write_manifest(root) if args.write else current_hashes(root)
         if not values:

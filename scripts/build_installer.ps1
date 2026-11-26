@@ -6,6 +6,10 @@
     Carpeta de salida de PyInstaller (dist\pyinstaller\FolioPDF, por defecto) o de Nuitka
     (dist\nuitka\FolioPDF). Debe contener FolioPDF.exe.
 
+.PARAMETER RequireTesseract
+    Falla si el paquete no incluye Tesseract o si algún SHA-256 no está rellenado (instalador de
+    publicación). Sin este indicador, un paquete sin OCR se acepta; uno con Tesseract siempre se
+    verifica contra third_party\tesseract.sha256.json.
 .PARAMETER Iscc
     Ruta de ISCC.exe. Por defecto se busca en el PATH y en la instalación estándar.
 
@@ -15,7 +19,8 @@
 [CmdletBinding()]
 param(
     [string]$SourceDir,
-    [string]$Iscc
+    [string]$Iscc,
+    [switch]$RequireTesseract
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +34,10 @@ if (-not (Test-Path (Join-Path $SourceDir 'FolioPDF.exe'))) {
     throw "No se encontró FolioPDF.exe en $SourceDir. Compila primero con PyInstaller o Nuitka."
 }
 
+$verifyArgs = @((Join-Path $Root 'packaging\bundle_files.py'), 'verify-dist', $SourceDir)
+if ($RequireTesseract) { $verifyArgs += '--require-tesseract' }
+& $Python @verifyArgs
+if ($LASTEXITCODE -ne 0) { throw 'La copia de Tesseract del paquete no coincide con third_party\tesseract.sha256.json.' }
 if (-not $Iscc) {
     $found = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
     if ($found) {

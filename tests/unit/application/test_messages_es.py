@@ -17,6 +17,7 @@ from domain.errors import (
     LimitExceededError,
     OcrPageError,
     PageOutOfBounds,
+    PageTooLargeError,
     PathInvalidError,
     InsufficientSpaceError,
 )
@@ -37,6 +38,7 @@ def _sample_errors() -> list[FolioError]:
         LimitExceededError("a.pdf", "size", 50 * 1024 * 1024),
         LimitExceededError("a.pdf", "pages", 1000),
         OcrPageError(3, "ValueError: boom"),
+        PageTooLargeError(4),
         InsufficientSpaceError(300 * 1024 * 1024),
     ]
 
@@ -140,3 +142,9 @@ def test_unreadable_input_says_which_condition_failed(reason: str, expected: str
     assert expected in text
     assert "a.pdf" in text
     assert reason not in text
+
+
+def test_page_too_large_names_the_page_and_says_what_to_do() -> None:
+    text = CATALOG.message_for(PageTooLargeError(12))
+    assert "página 12" in text and "zoom" in text and "Word" in text and "imagen" in text
+    assert "página" in CATALOG.message(ErrorCode.PAGE_TOO_LARGE, {})  # sin parámetros también sirve

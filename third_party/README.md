@@ -92,21 +92,27 @@ vacíos, `tessdata/configs/tsv` y, con `--require-tesseract`, la carpeta `licens
 menos un archivo no vacío.
 
 ## Hashes SHA-256 (`tesseract.sha256.json`)
-
-El manifiesto empieza **vacío a propósito**: un valor vacío significa "sin verificar" (solo
-se avisa). Una vez descargados los archivos en tu equipo, rellénalo con sus hashes reales:
-
+El manifiesto guarda el SHA-256 de `tesseract.exe`, de **cada DLL** que hay junto a él y de
+`spa.traineddata` y `eng.traineddata`. Se calcularon sobre los archivos del equipo de
+compilación y **no sustituyen** a comprobar el origen: antes de cambiar de versión, descarga
+los archivos de los enlaces oficiales de arriba y calcula tú los hashes.
 ```powershell
-Get-FileHash -Algorithm SHA256 third_party\tesseract\tesseract.exe,
-    third_party\tesseract\tessdata\spa.traineddata,
-    third_party\tesseract\tessdata\eng.traineddata
-# o directamente:
+# Ver los hashes actuales de la carpeta montada
+.venv\Scripts\python.exe packaging\bundle_files.py hashes
+# Comprobar uno a mano (mismo formato que el manifiesto)
+Get-FileHash -Algorithm SHA256 third_party\tesseract\tesseract.exe
+# Guardarlos en el manifiesto (solo tras comprobar que los archivos son los oficiales)
 .venv\Scripts\python.exe packaging\bundle_files.py hashes --write
 ```
-
-Desde ese momento `check` falla si algún archivo cambia. No copies hashes de otra fuente sin
-haberlos calculado tú sobre los archivos descargados de los enlaces oficiales.
-
+Qué hace cada comprobación:
+- `check` (desarrollo): avisa si falta algún hash y falla si un hash rellenado no coincide.
+- `check --require-tesseract` (publicación): además **falla** si algún archivo no tiene hash.
+- `verify-dist <carpeta del paquete> [--require-tesseract]`: comprueba que la copia de
+  Tesseract que quedó dentro del paquete (`_internal\third_party\tesseract` en PyInstaller) tiene
+  los mismos hashes y que no hay ningún `.exe` o `.dll` que no figure en el manifiesto. Los
+  scripts `build_pyinstaller.ps1`, `build_nuitka.ps1` y `build_installer.ps1` la ejecutan solos.
+La aplicación no recalcula los hashes al arrancar: sirven para el build y para detectar copias
+dañadas, no protegen frente a quien pueda escribir en la carpeta de instalación.
 ## Licencias
 
 - Tesseract OCR y `tessdata_fast`: Apache License 2.0 (ver el `LICENSE` de cada repositorio).

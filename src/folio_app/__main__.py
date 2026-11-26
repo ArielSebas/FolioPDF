@@ -83,6 +83,15 @@ def run_check(container: "AppContainer", out: TextIO) -> int:
 
 def run_app(container: "AppContainer", out: TextIO, paths: Sequence[Path] = ()) -> int:
     """``paths`` son los PDF recibidos al abrir con doble clic (asociación ``.pdf``)."""
+    # Primero se anuncia esta instancia: otra que arranque después no limpiará nuestros temporales.
+    container.instance_lock.register()
+    try:
+        return _run_registered(container, out, paths)
+    finally:
+        container.instance_lock.release()
+
+
+def _run_registered(container: "AppContainer", out: TextIO, paths: Sequence[Path]) -> int:
     from folio_app.bootstrap import start_orphan_cleanup
 
     cleanup = start_orphan_cleanup(container)

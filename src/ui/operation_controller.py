@@ -38,7 +38,7 @@ from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
 from domain.operations import build_delete_plan, build_extract_plan, build_split_plan
 from domain.page_range import parse_page_ranges
-from domain.paths import alternative_name
+from domain.paths import alternative_name, ensure_extension
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.range_preview_dialog import PreviewMode
@@ -346,10 +346,11 @@ class OperationController(QObject):
         choice = self._dialogs.word_options(source, analysis.page_count, analysis.scanned_pages)
         if choice is None:
             return
-        destination = self._dialogs.save_file(
+        destination = self._ask_destination(
             strings_es.FileDialogs.SAVE_WORD_TITLE,
             source.with_suffix(_DOCX),
             strings_es.FileDialogs.WORD_FILTER,
+            _DOCX,
         )
         if destination is None:
             return
@@ -436,9 +437,22 @@ class OperationController(QObject):
     # -- preparación --------------------------------------------------------------------------
 
     def _ask_pdf_destination(self, suggested: Path) -> Path | None:
-        return self._dialogs.save_file(
-            strings_es.FileDialogs.SAVE_PDF_TITLE, suggested, strings_es.FileDialogs.PDF_FILTER
+        return self._ask_destination(
+            strings_es.FileDialogs.SAVE_PDF_TITLE,
+            suggested,
+            strings_es.FileDialogs.PDF_FILTER,
+            _PDF,
         )
+
+    def _ask_destination(
+        self, title: str, suggested: Path, file_filter: str, extension: str
+    ) -> Path | None:
+        """Pide dónde guardar. El nombre siempre termina en ``extension``: lo que se escriba sin
+        ella, o con otra (``.bat``), recibe la extensión correcta al final."""
+        chosen = self._dialogs.save_file(title, suggested, file_filter)
+        if chosen is None:
+            return None
+        return Path(ensure_extension(str(chosen), extension))
 
     def _plan[T](self, build: Callable[[int], T]) -> T | None:
         """Plan del dominio para el rango, o ``None`` tras mostrar el motivo del rechazo."""
@@ -571,7 +585,7 @@ class OperationController(QObject):
         return None
 
     def _with_new_destination(self, pending: _Pending, current: Path) -> _Pending | None:
-        extension = current.suffix or _PDF
+        extension = _DOCX if current.suffix.lower() == _DOCX else _PDF
         title = (
             strings_es.FileDialogs.SAVE_WORD_TITLE
             if extension == _DOCX
@@ -582,7 +596,7 @@ class OperationController(QObject):
             if extension == _DOCX
             else strings_es.FileDialogs.PDF_FILTER
         )
-        chosen = self._dialogs.save_file(title, current, file_filter)
+        chosen = self._ask_destination(title, current, file_filter, extension)
         if chosen is None:
             return None
         return pending.changed(destination=chosen, overwrite=False)

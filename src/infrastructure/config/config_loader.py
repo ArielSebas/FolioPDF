@@ -126,7 +126,7 @@ def _field_is_valid(field: object, value: object, source: Path, issues: list[Con
     try:
         candidate = AppConfig.model_validate({field: value})
     except ValidationError:
-        issues.append(ConfigIssue(name, field, "valor no válido"))
+        issues.append(ConfigIssue(name, field, _INVALID_REASONS.get(field, "valor no válido")))
         return False
     if field in _SILENT_FALLBACK_FIELDS:
         # Estos validadores no fallan: sustituyen el valor inválido por el de por defecto.
@@ -141,6 +141,11 @@ def _field_is_valid(field: object, value: object, source: Path, issues: list[Con
     return True
 
 
+_INVALID_REASONS = {
+    "tesseract_path": "debe ser la ruta de un tesseract.exe de este equipo (no de red); se usa el OCR incluido",
+    "tessdata_dir": "debe ser una carpeta de este equipo (no de red); se usa la incluida",
+}
+"""Motivo claro (sin el valor) para los campos cuyo valor no válido tiene una causa conocida."""
 _SILENT_FALLBACK_FIELDS = frozenset({"page_cache_size", "zoom", "developer_email"})
 _DEFAULTS: dict[str, Any] = AppConfig().model_dump()
 

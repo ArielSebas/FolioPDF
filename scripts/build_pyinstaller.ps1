@@ -56,6 +56,11 @@ if ($Clean) { $buildArgs += '--clean' }
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller terminó con código $LASTEXITCODE." }
 
 $AppDir = Join-Path $DistPath 'FolioPDF'
+# La copia de Tesseract que quedó dentro del paquete debe ser idéntica a la del manifiesto.
+$verifyArgs = @((Join-Path $Root 'packaging\bundle_files.py'), 'verify-dist', $AppDir)
+if ($RequireTesseract) { $verifyArgs += '--require-tesseract' }
+& $Python @verifyArgs
+if ($LASTEXITCODE -ne 0) { throw 'La copia de Tesseract del paquete no coincide con third_party\tesseract.sha256.json.' }
 $Cli = Join-Path $AppDir 'FolioPDF-cli.exe'
 & $Cli --version
 if ($LASTEXITCODE -ne 0) { throw 'El ejecutable compilado no arranca (--version).' }

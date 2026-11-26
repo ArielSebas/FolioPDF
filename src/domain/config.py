@@ -6,6 +6,7 @@ validadores. El zoom se expresa en centésimas de porcentaje (100 % == 10_000).
 
 from __future__ import annotations
 
+import ntpath
 import re
 from typing import Any, Literal
 
@@ -25,6 +26,16 @@ DEFAULT_MAX_FILE_SIZE_BYTES = 524_288_000
 DEFAULT_MAX_PAGES = 2_000
 DEFAULT_MAX_PATH_LENGTH = 259
 DEFAULT_MAX_IMAGE_SIDE_PX = 10_000
+DEFAULT_MAX_IMAGE_PIXELS = 100_000_000  # imagen de entrada; Pillow solo avisa hasta ~179 millones
+DEFAULT_MAX_RENDER_PIXELS = 150_000_000  # página renderizada (una A0 a 300 DPI son ~139 millones)
+# Cotas superiores de los límites configurables: un ``config.json`` manipulado o con un error de
+# tecleo no puede desactivar en la práctica las defensas contra archivos hostiles.
+MAX_FILE_SIZE_CEILING = 4 * 1024**3
+MAX_PAGES_CEILING = 20_000
+MAX_IMAGES_CEILING = 2_000
+MAX_IMAGE_BYTES_CEILING = 1024**3
+MAX_PIXELS_CEILING = 500_000_000
+MAX_IMAGE_SIDE_CEILING = 30_000
 DEFAULT_MAILTO_MAX_URL_LENGTH = 2_000
 DEFAULT_OCR_DPI: Literal[300] = 300
 DEFAULT_OCR_LANGUAGES: Literal["spa+eng"] = "spa+eng"
@@ -33,6 +44,13 @@ DEFAULT_OCR_LANGUAGES: Literal["spa+eng"] = "spa+eng"
 DEFAULT_OCR_CHECK_TIMEOUT_S = 10.0
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TESSERACT_EXE_NAME = "tesseract.exe"
+
+
+
+def is_network_path(raw: str) -> bool:
+    r"""Ruta UNC o de dispositivo: ``\\servidor\recurso``, ``//servidor`` o ``\\?\``."""
+    return raw.strip().startswith(("\\\\", "//"))
 
 
 def _is_plain_int(value: object) -> bool:
@@ -82,39 +100,59 @@ class AppConfig(BaseModel):
     # Correo del desarrollador: opcional, nunca una constante en el código.
     developer_email: str = ""
 
-    max_file_size_bytes: int = Field(default=DEFAULT_MAX_FILE_SIZE_BYTES, gt=0)
-    max_pages: int = Field(default=DEFAULT_MAX_PAGES, gt=0)
+    max_file_size_bytes: int = Field(default=DEFAULT_MAX_FILE_SIZE_BYTES, gt=0, le=MAX_FILE_SIZE_CEILING)
+    max_pages: int = Field(default=DEFAULT_MAX_PAGES, gt=0, le=MAX_PAGES_CEILING)
     max_merge_files: int = Field(default=50, ge=2, le=50)
-    max_images: int = Field(default=200, gt=0)
-    max_image_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
+    max_images: int = Field(default=200, gt=0, le=MAX_IMAGES_CEILING)
+    max_image_bytes: int = Field(default=50 * 1024 * 1024, gt=0, le=MAX_IMAGE_BYTES_CEILING)
+    max_image_pixels: int = Field(default=DEFAULT_MAX_IMAGE_PIXELS, ge=1_000_000, le=MAX_PIXELS_CEILING)
+    max_render_pixels: int = Field(default=DEFAULT_MAX_RENDER_PIXELS, ge=1_000_000, le=MAX_PIXELS_CEILING)
 
-    text_threshold: int = Field(default=DEFAULT_TEXT_THRESHOLD, ge=0)
+    text_threshold: int = Field(default=DEFAULT_TEXT_THRESHOLD, ge=0, le=100_000)
 
     ocr_dpi: Literal[300] = DEFAULT_OCR_DPI
     ocr_languages: Literal["spa+eng"] = DEFAULT_OCR_LANGUAGES
-    ocr_check_timeout_s: float = Field(default=DEFAULT_OCR_CHECK_TIMEOUT_S, gt=0)
-    ocr_page_timeout_s: float = Field(default=120.0, gt=0)
-    terminate_grace_s: float = Field(default=5.0, gt=0)
+    ocr_check_timeout_s: float = Field(default=DEFAULT_OCR_CHECK_TIMEOUT_S, gt=0, le=300)
+    ocr_page_timeout_s: float = Field(default=120.0, gt=0, le=3_600)
+    terminate_grace_s: float = Field(default=5.0, gt=0, le=60)
     tesseract_path: str = ""
     tessdata_dir: str = ""
 
     page_cache_size: int = DEFAULT_PAGE_CACHE_SIZE
-    render_buffer_pages: int = Field(default=2, ge=0)
-    thumb_buffer: int = Field(default=5, ge=0)
+    render_buffer_pages: int = Field(default=2, ge=0, le=20)
+    thumb_buffer: int = Field(default=5, ge=0, le=50)
     zoom: ZoomConfig = Field(default_factory=ZoomConfig)
 
-    max_image_side_px: int = Field(default=DEFAULT_MAX_IMAGE_SIDE_PX, gt=0)
+    max_image_side_px: int = Field(default=DEFAULT_MAX_IMAGE_SIDE_PX, gt=0, le=MAX_IMAGE_SIDE_CEILING)
     jpg_quality_default: int = Field(default=85, ge=1, le=100)
 
-    mailto_max_url_length: int = Field(default=DEFAULT_MAILTO_MAX_URL_LENGTH, ge=200)
-    subject_max_chars: int = Field(default=150, gt=0)
+    mailto_max_url_length: int = Field(default=DEFAULT_MAILTO_MAX_URL_LENGTH, ge=200, le=8_000)
+    subject_max_chars: int = Field(default=150, gt=0, le=500)
 
     max_path_length: int = Field(default=DEFAULT_MAX_PATH_LENGTH, ge=100, le=259)
 
-    delete_retries: int = Field(default=3, ge=0)
-    delete_retry_wait_s: float = Field(default=0.5, ge=0)
-    orphan_cleanup_budget_s: float = Field(default=2.0, gt=0)
-    shutdown_wait_s: float = Field(default=5.0, gt=0)
+    delete_retries: int = Field(default=3, ge=0, le=20)
+    delete_retry_wait_s: float = Field(default=0.5, ge=0, le=10)
+    orphan_cleanup_budget_s: float = Field(default=2.0, gt=0, le=60)
+    shutdown_wait_s: float = Field(default=5.0, gt=0, le=60)
+
+    @field_validator("tesseract_path", mode="after")
+    @classmethod
+    def _local_tesseract_executable(cls, value: str) -> str:
+        """Solo un ``tesseract.exe`` de este equipo: ni rutas de red ni otros programas."""
+        text = value.strip()
+        if not text:
+            return ""
+        if is_network_path(text) or ntpath.basename(text).lower() != TESSERACT_EXE_NAME:
+            raise ValueError("tesseract_path debe ser un tesseract.exe local")
+        return value
+
+    @field_validator("tessdata_dir", mode="after")
+    @classmethod
+    def _local_tessdata_folder(cls, value: str) -> str:
+        if is_network_path(value):
+            raise ValueError("tessdata_dir no puede ser una ruta de red")
+        return value
 
     @field_validator("page_cache_size", mode="before")
     @classmethod

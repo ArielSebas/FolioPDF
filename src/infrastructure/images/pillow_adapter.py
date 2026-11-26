@@ -6,8 +6,10 @@
   coloca en una página propia con PyMuPDF, una a una, para no cargar todas en memoria.
 - ``validate_images`` abre, verifica (``Image.verify``) y decodifica por completo cada imagen.
 
-Los formatos de entrada admitidos son PNG, JPEG, BMP, TIFF, GIF y WEBP. El límite de píxeles
-de Pillow sigue activo: una imagen enorme se rechaza como no decodificable.
+Los formatos de entrada admitidos son PNG, JPEG, BMP, TIFF, GIF y WEBP. Pillow solo avisa
+(``DecompressionBombWarning``) entre su límite y el doble, y rechaza por encima. Para no depender de
+eso, ``max_pixels`` se comprueba con el tamaño declarado en la cabecera, antes de decodificar:
+una imagen mayor se rechaza como demasiado grande.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from application.cancellation import CancellationToken
 from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort
 from application.progress import ProgressCallback
+from domain.config import DEFAULT_MAX_IMAGE_PIXELS
 from domain.errors import ImageDecodeError, UnexpectedError
 from domain.images import ImageExportOptions, ImageFormat, page_file_name
 from domain.progress import ProgressUpdate
@@ -41,8 +44,9 @@ REASON_UNREADABLE = "no se puede leer el archivo"
 class PillowAdapter:
     """Implementa ``ImageConverterPort``."""
 
-    def __init__(self, engine: PdfEnginePort) -> None:
+    def __init__(self, engine: PdfEnginePort, max_pixels: int = DEFAULT_MAX_IMAGE_PIXELS) -> None:
         self._engine = engine
+        self._max_pixels = max_pixels
 
     # --- PDF a imágenes ----------------------------------------------------------------
 
@@ -83,7 +87,7 @@ class PillowAdapter:
 
     def validate_images(self, paths: Sequence[Path]) -> None:
         for path in paths:
-            reason = _decode_problem(path)
+            reason = _decode_problem(path, self._max_pixels)
             if reason is not None:
                 raise ImageDecodeError(path.name, reason)
 
@@ -105,7 +109,7 @@ class PillowAdapter:
         try:
             for done, path in enumerate(paths, start=1):
                 token.raise_if_cancelled()
-                stream, width_pt, height_pt = _page_image(path)
+                stream, width_pt, height_pt = _page_image(path, self._max_pixels)
                 page = output.new_page(width=width_pt, height=height_pt)
                 page.insert_image(page.rect, stream=stream)
                 progress(ProgressUpdate.of(done, total, STAGE_IMPORT))
@@ -114,12 +118,14 @@ class PillowAdapter:
             output.close()
 
 
-def _decode_problem(path: Path) -> str | None:
+def _decode_problem(path: Path, max_pixels: int = DEFAULT_MAX_IMAGE_PIXELS) -> str | None:
     """Motivo por el que ``path`` no es una imagen utilizable, o ``None`` si lo es."""
     try:
         with Image.open(path) as image:
             if image.format not in SUPPORTED_FORMATS:
                 return REASON_UNSUPPORTED
+            if image.width * image.height > max_pixels:
+                return REASON_TOO_LARGE  # tamaño de la cabecera: aún no se decodificó nada
             image.verify()
         with Image.open(path) as image:  # verify() deja la imagen inutilizable: se reabre
             image.load()
@@ -148,10 +154,14 @@ def _image_dpi(image: Image.Image) -> float:
     return DEFAULT_IMAGE_DPI
 
 
-def _page_image(path: Path) -> tuple[bytes, float, float]:
+def _page_image(
+    path: Path, max_pixels: int = DEFAULT_MAX_IMAGE_PIXELS
+) -> tuple[bytes, float, float]:
     """Imagen lista para el PDF (PNG sin pérdida, o el JPEG original) y su tamaño en puntos."""
     try:
         with Image.open(path) as source:
+            if source.width * source.height > max_pixels:
+                raise ImageDecodeError(path.name, REASON_TOO_LARGE)
             dpi = _image_dpi(source)
             is_plain_jpeg = source.format == "JPEG" and source.mode in ("RGB", "L")
             orientation = source.getexif().get(0x0112, 1)
@@ -165,8 +175,10 @@ def _page_image(path: Path) -> tuple[bytes, float, float]:
             buffer = io.BytesIO()
             image.save(buffer, "PNG")
             return buffer.getvalue(), width_pt, height_pt
+    except ImageDecodeError:
+        raise
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
-        raise ImageDecodeError(path.name, _decode_problem(path) or REASON_DAMAGED) from error
+        raise ImageDecodeError(path.name, _decode_problem(path, max_pixels) or REASON_DAMAGED) from error
 
 
 def _flatten(image: Image.Image) -> Image.Image:

@@ -297,3 +297,52 @@ def test_check_layers_accepts_bootstrap_and_rejects_other_modules(tmp_path: Path
 def test_main_module_does_not_import_infrastructure() -> None:
     source = (REPO_ROOT / "src" / "folio_app" / "__main__.py").read_text(encoding="utf-8")
     assert not re.search(r"^\s*(from|import)\s+infrastructure", source, re.MULTILINE)
+
+
+# --- Candado de instancia y límites de seguridad ---------------------------------------------------
+
+
+def test_container_wires_the_instance_lock_and_the_pixel_caps(env: dict[str, Path]) -> None:
+    from infrastructure.system.instance_lock import FileInstanceLock
+
+    env["config"].write_text(json.dumps({"max_render_pixels": 20_000_000, "max_image_pixels": 30_000_000}), encoding="utf-8")
+    container = build(env)
+    assert isinstance(container.instance_lock, FileInstanceLock)
+    assert container.cleanup_orphans._instances is container.instance_lock  # type: ignore[attr-defined]
+    assert container.pdf_engine._max_render_pixels == 20_000_000  # type: ignore[attr-defined]
+    assert container.image_converter._max_pixels == 30_000_000  # type: ignore[attr-defined]
+
+
+def test_foreign_tesseract_in_config_falls_back_to_the_bundled_one(env: dict[str, Path]) -> None:
+    env["config"].write_text(
+        json.dumps({"tesseract_path": r"C:\Windows\System32\cmd.exe", "max_pages": 9}), encoding="utf-8"
+    )
+    container = build(env)
+    assert container.config.max_pages == 9  # el resto del archivo se respeta
+    assert container.config.tesseract_path == ""  # no hay Tesseract empaquetado en el entorno de prueba
+    assert [issue.field for issue in container.config_issues] == ["tesseract_path"]
+
+
+def test_running_the_app_registers_and_releases_the_instance(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types
+
+    import folio_app.__main__ as entry
+    from infrastructure.system.instance_lock import FileInstanceLock
+
+    seen: dict[str, bool] = {}
+
+    def fake_run(container: AppContainer, paths: list[Path]) -> int:
+        other = FileInstanceLock(env["data"])  # otra copia de la aplicación, mientras esta corre
+        seen["alone_while_running"] = other.is_only_instance()
+        other.release()
+        return 0
+
+    monkeypatch.setattr(entry, "_missing", lambda module: False)
+    monkeypatch.setattr(entry.importlib, "import_module", lambda name: types.SimpleNamespace(run=fake_run))
+    code, _ = run([], env)
+    assert code == 0 and seen["alone_while_running"] is False
+    after = FileInstanceLock(env["data"])
+    assert after.is_only_instance()  # al salir se liberó el registro
+    after.release()

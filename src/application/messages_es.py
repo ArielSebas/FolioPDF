@@ -236,6 +236,16 @@ def _image_decode(params: ErrorParams) -> str:
     return f"No se pudo abrir {which}. Comprueba que no esté dañada y que sea un formato admitido."
 
 
+def _page_too_large(params: ErrorParams) -> str:
+    page = _int(params, "page")
+    which = f"La página {page}" if page is not None else "Una página"
+    return (
+        f"{which} es demasiado grande para mostrarla o procesarla de forma segura. "
+        "Si la estás viendo, reduce el zoom. En PDF a Word, déjala como imagen "
+        "sin reconocer su texto."
+    )
+
+
 def _constant(text: str) -> _Builder:
     return lambda _params: text
 
@@ -298,6 +308,7 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
         "Puedes cancelar o continuar."
     ),
     ErrorCode.IMAGE_DECODE: _image_decode,
+    ErrorCode.PAGE_TOO_LARGE: _page_too_large,
     ErrorCode.IMAGE_TOO_LARGE_DPI: _constant(
         "Con esa resolución las imágenes serían demasiado grandes. "
         "Elige una resolución menor (DPI) e inténtalo de nuevo."

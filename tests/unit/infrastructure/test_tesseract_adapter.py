@@ -413,3 +413,59 @@ def test_parse_tsv_same_line_number_in_different_blocks_is_not_merged() -> None:
 def test_recognize_page_returns_lines_next_to_words(base: Path) -> None:
     result = Env(base).recognize()
     assert [line.text for line in result.lines] == ["Hola mundo"]  # type: ignore[attr-defined]
+
+
+# --- Procesos hijos ante fallos inesperados ----------------------------------------------------------
+
+
+def test_unexpected_failure_while_waiting_stops_the_child_process(base: Path) -> None:
+    env = Env(base, [ProcessScript(duration_s=500.0, terminate_delay_s=1.0)])
+    runner = env.runner
+    original_start = runner.start
+
+    def start(argv, *, cwd):  # type: ignore[no-untyped-def]
+        handle = original_start(argv, cwd=cwd)
+
+        def broken(input: bytes | None, timeout_s: float) -> tuple[bytes, bytes]:
+            if not handle.terminated:
+                raise RuntimeError("fallo inesperado de las tuberías")
+            return b"", b""
+
+        handle.communicate = broken  # type: ignore[method-assign]
+        return handle
+
+    runner.start = start  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        env.recognize()
+    handle = runner.handles[0]
+    assert handle.terminated  # Tesseract no queda ejecutándose
+    assert not Path(runner.calls[0][1]).exists()  # y el PNG temporal se borró
+
+
+def test_failure_after_the_process_already_finished_does_not_try_to_stop_it(base: Path) -> None:
+    env = Env(base, [ProcessScript(duration_s=0.0)])
+    original_start = env.runner.start
+
+    def start(argv, *, cwd):  # type: ignore[no-untyped-def]
+        handle = original_start(argv, cwd=cwd)
+
+        def broken(input: bytes | None, timeout_s: float) -> tuple[bytes, bytes]:
+            raise OSError("tubería rota")
+
+        handle.communicate = broken  # type: ignore[method-assign]
+        return handle
+
+    env.runner.start = start  # type: ignore[method-assign]
+    with pytest.raises(OcrPageError):
+        env.recognize()
+    assert not env.runner.handles[0].terminated
+
+
+def test_tesseract_receives_only_the_generated_temp_png_and_fixed_options(base: Path) -> None:
+    env = Env(base)
+    env.recognize()
+    argv = env.runner.calls[0]
+    assert argv[0] == str(env.exe)
+    assert Path(argv[1]).name.startswith("ocr-") and Path(argv[1]).suffix == ".png"
+    assert not Path(argv[1]).name.startswith("-")
+    assert argv[2:] == ["stdout", "-l", "spa+eng", "--dpi", "300", "--tessdata-dir", str(env.tessdata), "tsv"]

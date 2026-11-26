@@ -362,3 +362,48 @@ def test_cleanup_never_raises() -> None:
     env = UseCaseEnv()
     report = CleanupOrphans(store, env.clock, env.config).execute()
     assert report.failed == 1
+
+class _Instances:
+    """Candado de instancia falso: ``alone`` dice si esta es la única copia de la aplicación."""
+
+    def __init__(self, alone: bool | Exception) -> None:
+        self.alone = alone
+        self.checks = 0
+
+    def register(self) -> bool:
+        return True
+
+    def is_only_instance(self) -> bool:
+        self.checks += 1
+        if isinstance(self.alone, Exception):
+            raise self.alone
+        return self.alone
+
+    def release(self) -> None:
+        return None
+
+
+def test_cleanup_runs_when_this_is_the_only_instance() -> None:
+    env = UseCaseEnv()
+    pending = env.files.begin_write(Path("C:/docs/x.pdf"), 1)
+    instances = _Instances(alone=True)
+    report = CleanupOrphans(env.files, env.clock, env.config, instances).execute()
+    assert instances.checks == 1 and report.removed == 1
+    assert pending.temp_path not in env.files.files
+
+
+def test_cleanup_is_skipped_without_error_when_another_instance_is_alive() -> None:
+    env = UseCaseEnv()
+    pending = env.files.begin_write(Path("C:/docs/x.pdf"), 1)
+    env.files.cleanup_orphans = lambda budget_s: (_ for _ in ()).throw(AssertionError("no debe limpiar"))  # type: ignore[method-assign]
+    report = CleanupOrphans(env.files, env.clock, env.config, _Instances(alone=False)).execute()
+    assert (report.removed, report.failed, report.budget_exhausted) == (0, 0, False)
+    assert pending.temp_path in env.files.files and env.files.journal != []
+
+
+def test_cleanup_is_skipped_when_the_instance_check_itself_fails() -> None:
+    env = UseCaseEnv()
+    env.files.begin_write(Path("C:/docs/x.pdf"), 1)
+    report = CleanupOrphans(env.files, env.clock, env.config, _Instances(alone=OSError("candado"))).execute()
+    assert (report.removed, report.failed) == (0, 0)
+    assert env.files.journal != []

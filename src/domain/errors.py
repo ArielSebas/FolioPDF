@@ -47,6 +47,7 @@ class ErrorCode(StrEnum):
     NO_SCANNED_PAGES = "NO_SCANNED_PAGES"
     IMAGE_DECODE = "IMAGE_DECODE"
     IMAGE_TOO_LARGE_DPI = "IMAGE_TOO_LARGE_DPI"
+    PAGE_TOO_LARGE = "PAGE_TOO_LARGE"
     CLIPBOARD_FAILED = "CLIPBOARD_FAILED"
     OPERATION_CANCELLED = "OPERATION_CANCELLED"
     UNEXPECTED = "UNEXPECTED"
@@ -261,6 +262,13 @@ class ImageDecodeError(DomainError):
 class ImageTooLargeDpiError(DomainError):
     def __init__(self) -> None:
         super().__init__(ErrorCode.IMAGE_TOO_LARGE_DPI)
+
+
+class PageTooLargeError(DomainError):
+    def __init__(self, page: int) -> None:
+        """``page`` es el número de página base 1 que superaría el límite de píxeles."""
+        self.page = page
+        super().__init__(ErrorCode.PAGE_TOO_LARGE, {"page": page})
 
 
 class InvalidJpgQualityError(DomainError):

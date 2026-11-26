@@ -1,4 +1,4 @@
-"""Puertos del sistema: reloj, espera, portapapeles, shell y navegador/correo."""
+"""Puertos del sistema: reloj, espera, instancias, portapapeles, shell y navegador/correo."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,6 +11,26 @@ class ClockPort(Protocol):
 
 class SleeperPort(Protocol):
     def sleep(self, seconds: float) -> None: ...
+
+
+class InstanceLockPort(Protocol):
+    """Presencia de esta instancia de la aplicación frente a otras que corran a la vez.
+
+    Cada instancia se registra mientras vive; el sistema operativo libera el registro al salir
+    o caer el proceso. Sirve para que solo la instancia que corre sola limpie los temporales.
+    """
+
+    def register(self) -> bool:
+        """Marca esta instancia como viva. ``False`` si no se pudo (nunca lanza ni bloquea)."""
+        ...
+
+    def is_only_instance(self) -> bool:
+        """``True`` solo si ninguna otra instancia está viva. Ante la duda, ``False``."""
+        ...
+
+    def release(self) -> None:
+        """Quita el registro; es idempotente."""
+        ...
 
 
 class ClipboardPort(Protocol):

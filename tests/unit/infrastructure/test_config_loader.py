@@ -233,3 +233,57 @@ def test_issues_are_logged_by_field_name_without_values(
     assert "max_pages" in caplog.text and "developer_email" in caplog.text
     for secret in ("Ana Secreta", "persona-privada", "texto privado"):
         assert secret not in caplog.text
+
+
+# --- Cotas y rutas de Tesseract ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field", ["max_pages", "max_file_size_bytes", "max_image_side_px", "max_image_bytes", "max_render_pixels"]
+)
+def test_absurd_limits_fall_back_to_defaults_with_an_issue(folder: Path, field: str) -> None:
+    result = load_config(write(folder / "config.json", {field: 10**15}))
+    assert getattr(result.config, field) == getattr(AppConfig(), field)
+    assert fields_with_issues(result) == {field}
+
+
+def test_valid_limits_inside_the_ceiling_are_kept(folder: Path) -> None:
+    result = load_config(write(folder / "config.json", {"max_pages": 5000, "max_image_pixels": 50_000_000}))
+    assert (result.config.max_pages, result.config.max_image_pixels) == (5000, 50_000_000)
+    assert result.issues == ()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("tesseract_path", r"C:\Windows\System32\cmd.exe"),
+        ("tesseract_path", r"\\servidor\recurso\tesseract.exe"),
+        ("tessdata_dir", r"\\servidor\recurso\tessdata"),
+    ],
+)
+def test_foreign_executables_and_network_paths_fall_back_with_a_clear_reason(
+    folder: Path, field: str, value: str
+) -> None:
+    result = load_config(write(folder / "config.json", {field: value, "max_pages": 123}))
+    assert getattr(result.config, field) == ""  # cae al OCR incluido con la aplicación
+    assert result.config.max_pages == 123  # el resto del archivo se conserva
+    [issue] = result.issues
+    assert issue.field == field and "de este equipo" in issue.reason
+    assert value not in issue.reason  # nunca se anota el valor (podría ser una ruta personal)
+
+
+def test_a_local_tesseract_in_the_config_is_still_honoured(folder: Path) -> None:
+    exe = folder / "mi tesseract" / "tesseract.exe"
+    result = load_config(write(folder / "config.json", {"tesseract_path": str(exe)}))
+    assert result.config.tesseract_path == str(exe) and result.issues == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"{ no es json", b"[1, 2]", bytes(range(256)) * 8, b"", b" " * (MAX_CONFIG_BYTES + 1)],
+)
+def test_malformed_files_still_load_the_defaults(folder: Path, raw: bytes) -> None:
+    path = folder / "config.json"
+    path.write_bytes(raw)
+    result = load_config(path)
+    assert result.config == AppConfig() and len(result.issues) == 1

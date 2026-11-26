@@ -87,7 +87,11 @@ $Built = Join-Path $OutDir 'folio_launcher.dist'
 $AppDir = Join-Path $OutDir 'FolioPDF'
 if (Test-Path $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force }
 Rename-Item -LiteralPath $Built -NewName 'FolioPDF'
-
+# La copia de Tesseract que quedó dentro del paquete debe ser idéntica a la del manifiesto.
+$verifyArgs = @((Join-Path $Root 'packaging\bundle_files.py'), 'verify-dist', $AppDir)
+if ($RequireTesseract) { $verifyArgs += '--require-tesseract' }
+& $Python @verifyArgs
+if ($LASTEXITCODE -ne 0) { throw 'La copia de Tesseract del paquete no coincide con third_party\tesseract.sha256.json.' }
 $Exe = Join-Path $AppDir 'FolioPDF.exe'
 & $Exe --version
 if ($LASTEXITCODE -ne 0) { throw 'El ejecutable compilado no arranca (--version).' }

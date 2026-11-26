@@ -25,6 +25,7 @@ from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.ports.pdf_engine import PdfDocumentHandle, PdfInfo, RenderedPage, TextLayerStyle
 from application.progress import ProgressCallback
+from domain.config import DEFAULT_MAX_RENDER_PIXELS
 from domain.errors import (
     FolioError,
     InputUnreadableError,
@@ -33,6 +34,7 @@ from domain.errors import (
     UnexpectedError,
 )
 from domain.file_policy import InputProblem
+from domain.images import check_render_limit
 from domain.ocr_geometry import BoundingBox, px_to_pt
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
@@ -115,7 +117,14 @@ def _check_page(document: pymupdf.Document, page_index: int) -> pymupdf.Page:
 
 
 class PyMuPdfAdapter:
-    """Implementa ``PdfEnginePort``."""
+    """Implementa ``PdfEnginePort``.
+
+    ``render_page`` y ``render_page_png`` rechazan, antes de reservar memoria, una página cuya
+    imagen superaría ``max_render_pixels`` (``PageTooLargeError``).
+    """
+
+    def __init__(self, max_render_pixels: int = DEFAULT_MAX_RENDER_PIXELS) -> None:
+        self._max_render_pixels = max_render_pixels
 
     # --- Apertura e inspección ---------------------------------------------------------
 
@@ -187,6 +196,7 @@ class PyMuPdfAdapter:
         handle = _handle_of(doc)
         with _translated(handle.name), handle.use() as document:
             page = _check_page(document, page_index)
+            self._check_size(page, scale, page_index)
             pixmap = page.get_pixmap(
                 matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False
             )
@@ -205,10 +215,17 @@ class PyMuPdfAdapter:
         handle = _handle_of(doc)
         with _translated(handle.name), handle.use() as document:
             page = _check_page(document, page_index)
+            self._check_size(page, scale, page_index)
             pixmap = page.get_pixmap(
                 matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False
             )
             return bytes(pixmap.tobytes("png"))
+
+    def _check_size(self, page: pymupdf.Page, scale: float, page_index: int) -> None:
+        rect = page.rect
+        check_render_limit(
+            float(rect.width), float(rect.height), scale, self._max_render_pixels, page_index + 1
+        )
 
     # --- Escritura ---------------------------------------------------------------------
 

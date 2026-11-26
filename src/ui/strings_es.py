@@ -124,7 +124,7 @@ class Viewer:
     ZOOM_LABEL: Final = "Zoom"
     THUMBNAILS: Final = "Miniaturas"
     PAGE_PLACEHOLDER: Final = "Cargando página…"
-    PAGE_ERROR: Final = "No se pudo mostrar la página {page}"
+    PAGE_ERROR: Final = "No se pudo mostrar la página {page}.\nSi es muy grande, reduce el zoom."
     PAGE_INPUT_TOOLTIP: Final = "Escribe un número de página y pulsa Enter"
     PAGE_TOTAL: Final = "/ {total}"
     OPEN_DIALOG_TITLE: Final = "Abrir PDF"

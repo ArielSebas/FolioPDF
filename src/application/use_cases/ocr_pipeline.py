@@ -12,6 +12,7 @@ from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort, TextL
 from application.progress import ProgressCallback
 from domain.config import AppConfig
 from domain.errors import OcrPageError, OcrUnavailableError
+from domain.images import POINTS_PER_INCH, check_render_limit
 from domain.progress import MonotonicProgress, ProgressUpdate
 from domain.scan_policy import PageClass, ScanDetectionPolicy
 
@@ -137,6 +138,11 @@ class OcrPipeline:
         progress.set_ocr_units(len(pages))
         if not pages:
             return {}
+        # Antes de gastar tiempo en las primeras páginas: una página enorme se rechaza de inmediato.
+        scale = self._config.ocr_dpi / POINTS_PER_INCH
+        for index in pages:
+            width_pt, height_pt = self._engine.page_size_pt(doc, index)
+            check_render_limit(width_pt, height_pt, scale, self._config.max_render_pixels, index + 1)
         progress.ocr_done(0)  # la etapa se ve desde el inicio, antes de terminar la primera página
         availability = self._ocr.check_availability(self._config.ocr_check_timeout_s)
         if not availability.available:

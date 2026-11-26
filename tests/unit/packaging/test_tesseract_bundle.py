@@ -49,12 +49,17 @@ def sha(path: Path) -> str:
 
 def test_complete_tree_passes_structure_and_release_checks(tmp_path: Path) -> None:
     make_tesseract(tmp_path)
-    assert bundle_files.tesseract_problems(tmp_path) == []
+    assert bundle_files.tesseract_problems(tmp_path) == []  # para desarrollo basta
+    problems = bundle_files.release_problems(tmp_path)  # en publicación faltan los hashes
+    assert len(problems) == len(bundle_files.manifest_keys(tmp_path)) == 5
+    assert all("no tiene SHA-256" in problem for problem in problems)
+    bundle_files.write_manifest(tmp_path)
     assert bundle_files.release_problems(tmp_path) == []
 
 
 def test_release_requires_a_non_empty_licenses_folder(tmp_path: Path) -> None:
     base = make_tesseract(tmp_path, licenses=False)
+    bundle_files.write_manifest(tmp_path)
     assert bundle_files.tesseract_problems(tmp_path) == []  # para desarrollo basta
     [problem] = bundle_files.release_problems(tmp_path)
     assert "licenses" in problem
@@ -94,11 +99,13 @@ def test_licenses_and_only_spa_eng_are_bundled(tmp_path: Path) -> None:
 # --- Manifiesto de SHA-256 --------------------------------------------------------------------
 
 
-def test_empty_manifest_means_unverified_not_an_error(tmp_path: Path) -> None:
+def test_empty_manifest_means_unverified_not_an_error_in_development(tmp_path: Path) -> None:
     make_tesseract(tmp_path)
-    write_manifest(tmp_path, {key: "" for key in bundle_files.MANIFEST_KEYS})
+    keys = bundle_files.manifest_keys(tmp_path)
+    write_manifest(tmp_path, {key: "" for key in keys})
     assert bundle_files.tesseract_problems(tmp_path) == []
-    assert bundle_files.unverified_files(tmp_path) == list(bundle_files.MANIFEST_KEYS)
+    assert bundle_files.unverified_files(tmp_path) == keys
+    assert bundle_files.release_problems(tmp_path)  # pero una publicación sí falla
 
 
 def test_matching_hashes_pass_and_mismatch_fails(tmp_path: Path) -> None:
@@ -152,12 +159,15 @@ def test_sha256_matches_get_filehash_format(tmp_path: Path) -> None:
     assert value == hashlib.sha256(b"FolioPDF").hexdigest().upper() and re.fullmatch(r"[0-9A-F]{64}", value)
 
 
-def test_repository_manifest_has_no_invented_hashes() -> None:
-    """El manifiesto versionado empieza vacío: se rellena con los archivos reales del equipo."""
+def test_repository_manifest_covers_every_file_and_matches_the_local_copy() -> None:
     hashes = bundle_files.load_manifest(ROOT)
-    assert set(hashes) == set(bundle_files.MANIFEST_KEYS)
-    if not (ROOT / "third_party" / "tesseract" / "tesseract.exe").is_file():
-        assert all(value == "" for value in hashes.values())
+    assert set(bundle_files.MANIFEST_KEYS) <= set(hashes)
+    assert all(re.fullmatch(r"[0-9A-Fa-f]{64}", value) for value in hashes.values())
+    if (ROOT / "third_party" / "tesseract" / "tesseract.exe").is_file():
+        # Con Tesseract montado: cada archivo (exe, spa, eng y todas las DLL) tiene su hash y coincide.
+        assert bundle_files.unverified_files(ROOT) == []
+        assert bundle_files.manifest_problems(ROOT) == []
+        assert any(key.endswith(".dll") for key in hashes)
 
 
 # --- Línea de órdenes ------------------------------------------------------------------------
@@ -168,14 +178,17 @@ def test_check_and_hashes_commands(tmp_path: Path, capsys: pytest.CaptureFixture
     root = ["--root", str(tmp_path)]
     assert bundle_files.main([*root, "check"]) == 0
     out = capsys.readouterr().out
-    assert "completo" in out and "licenses" in out  # en desarrollo solo avisa
+    assert "completo" in out and "licenses" in out and "sin SHA-256" in out  # en desarrollo solo avisa
     assert bundle_files.main([*root, "check", "--require-tesseract"]) == 1
-    assert "ERROR" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "ERROR" in out and "SHA-256" in out
     (base / "licenses").mkdir()
     (base / "licenses" / "LICENSE").write_text("texto", encoding="utf-8")
-    assert bundle_files.main([*root, "check", "--require-tesseract"]) == 0
-    assert bundle_files.main([*root, "hashes"]) == 0
+    assert bundle_files.main([*root, "check", "--require-tesseract"]) == 1  # aún sin hashes
+    capsys.readouterr()
+    assert bundle_files.main([*root, "hashes", "--write"]) == 0
     assert sha(base / "tesseract.exe").upper() in capsys.readouterr().out
+    assert bundle_files.main([*root, "check", "--require-tesseract"]) == 0
     shutil.rmtree(tmp_path / "third_party")
     assert bundle_files.main([*root, "hashes"]) == 1
 
@@ -261,3 +274,148 @@ def test_readme_documents_origin_structure_and_no_invented_hashes() -> None:
     ):
         assert expected in readme, expected
     assert not re.search(r"\b[0-9A-Fa-f]{64}\b", readme)  # ningún hash escrito a mano
+
+# --- Hashes obligatorios en publicación y paquete compilado ---------------------------------------
+
+
+def test_manifest_covers_the_binary_every_dll_and_both_languages(tmp_path: Path) -> None:
+    make_tesseract(tmp_path)
+    assert bundle_files.manifest_keys(tmp_path) == [
+        "tesseract.exe",
+        "libleptonica-6.dll",
+        "libtesseract-5.dll",
+        "tessdata/spa.traineddata",
+        "tessdata/eng.traineddata",
+    ]
+    hashes = bundle_files.write_manifest(tmp_path)
+    assert set(hashes) == set(bundle_files.manifest_keys(tmp_path))
+    assert "tessdata/osd.traineddata" not in hashes  # solo se distribuyen spa y eng
+
+
+def test_release_fails_when_one_hash_is_empty_or_one_file_is_altered(tmp_path: Path) -> None:
+    base = make_tesseract(tmp_path)
+    hashes = bundle_files.write_manifest(tmp_path)
+    assert bundle_files.release_problems(tmp_path) == []
+    write_manifest(tmp_path, {**hashes, "libtesseract-5.dll": ""})
+    [problem] = bundle_files.release_problems(tmp_path)
+    assert "libtesseract-5.dll" in problem and "no tiene SHA-256" in problem
+    write_manifest(tmp_path, hashes)
+    (base / "libleptonica-6.dll").write_bytes(b"dll alterada")
+    [problem] = bundle_files.release_problems(tmp_path)
+    assert "no coincide" in problem and "libleptonica-6.dll" in problem
+
+
+def test_release_fails_for_a_dll_added_after_the_manifest_was_written(tmp_path: Path) -> None:
+    base = make_tesseract(tmp_path)
+    bundle_files.write_manifest(tmp_path)
+    (base / "libnueva-1.dll").write_bytes(b"dll nueva")
+    [problem] = bundle_files.release_problems(tmp_path)
+    assert "libnueva-1.dll" in problem
+
+
+def test_write_manifest_drops_hashes_of_files_that_no_longer_exist(tmp_path: Path) -> None:
+    base = make_tesseract(tmp_path)
+    bundle_files.write_manifest(tmp_path)
+    (base / "libleptonica-6.dll").unlink()
+    assert "libleptonica-6.dll" not in bundle_files.write_manifest(tmp_path)
+
+
+def make_dist(tmp_path: Path, layout: str = "pyinstaller") -> Path:
+    """Paquete compilado de prueba con la copia de Tesseract donde la deja cada empaquetador."""
+    make_tesseract(tmp_path / "repo")
+    bundle_files.write_manifest(tmp_path / "repo")
+    dist = tmp_path / "dist" / "FolioPDF"
+    inside = dist / "_internal" / "third_party" / "tesseract" if layout == "pyinstaller" else dist / "third_party" / "tesseract"
+    for path, relative in bundle_files.tesseract_files(tmp_path / "repo"):
+        target = inside / relative.relative_to(Path("third_party") / "tesseract")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+    return dist
+
+
+@pytest.mark.parametrize("layout", ["pyinstaller", "nuitka"])
+def test_dist_copy_matching_the_manifest_passes(tmp_path: Path, layout: str) -> None:
+    dist = make_dist(tmp_path, layout)
+    assert bundle_files.dist_problems(dist, tmp_path / "repo") == []
+
+
+def test_dist_with_an_altered_or_extra_binary_is_reported(tmp_path: Path) -> None:
+    dist = make_dist(tmp_path)
+    inside = dist / "_internal" / "third_party" / "tesseract"
+    (inside / "libtesseract-5.dll").write_bytes(b"alterada en el paquete")
+    (inside / "intruso.exe").write_bytes(b"MZ")
+    problems = bundle_files.dist_problems(dist, tmp_path / "repo")
+    assert any("libtesseract-5.dll" in p and "no coincide" in p for p in problems)
+    assert any("intruso.exe" in p and "no figura" in p for p in problems)
+
+
+def test_dist_missing_a_file_or_with_an_empty_manifest_hash_is_reported(tmp_path: Path) -> None:
+    dist = make_dist(tmp_path)
+    inside = dist / "_internal" / "third_party" / "tesseract"
+    (inside / "libleptonica-6.dll").unlink()
+    assert any("libleptonica-6.dll" in p for p in bundle_files.dist_problems(dist, tmp_path / "repo"))
+    (inside / "libleptonica-6.dll").write_bytes(b"dll")
+    manifest = bundle_files.load_manifest(tmp_path / "repo")
+    write_manifest(tmp_path / "repo", {**manifest, "tessdata/eng.traineddata": ""})
+    assert any("eng.traineddata" in p and "no tiene SHA-256" in p for p in bundle_files.dist_problems(dist, tmp_path / "repo"))
+    # Sin exigir, un hash vacío en el manifiesto no es un error del paquete.
+    assert not any("eng.traineddata" in p for p in bundle_files.dist_problems(dist, tmp_path / "repo", require=False))
+
+
+def test_dist_without_tesseract_is_only_an_error_when_required(tmp_path: Path) -> None:
+    dist = tmp_path / "dist" / "FolioPDF"
+    dist.mkdir(parents=True)
+    assert bundle_files.dist_problems(dist, tmp_path, require=False) == []
+    [problem] = bundle_files.dist_problems(dist, tmp_path, require=True)
+    assert "no incluye" in problem
+
+
+def test_verify_dist_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    dist = make_dist(tmp_path)
+    root = ["--root", str(tmp_path / "repo")]
+    assert bundle_files.main([*root, "verify-dist", str(dist), "--require-tesseract"]) == 0
+    assert "coincide" in capsys.readouterr().out
+    (dist / "_internal" / "third_party" / "tesseract" / "tesseract.exe").write_bytes(b"MZ distinto")
+    assert bundle_files.main([*root, "verify-dist", str(dist)]) == 1
+    assert "ERROR: paquete" in capsys.readouterr().out
+    assert bundle_files.main([*root, "verify-dist", str(tmp_path / "no existe")]) == 1
+
+
+def test_build_scripts_verify_the_packaged_copy() -> None:
+    for name in ("build_pyinstaller.ps1", "build_nuitka.ps1", "build_installer.ps1"):
+        content = (ROOT / "scripts" / name).read_text(encoding="utf-8-sig")
+        assert "verify-dist" in content, name
+    assert "$RequireTesseract" in (ROOT / "scripts" / "build_installer.ps1").read_text(encoding="utf-8-sig")
+
+
+def test_installer_removes_local_data_but_keeps_the_user_configuration() -> None:
+    content = ISS.read_text(encoding="utf-8-sig")
+    section = content.split("[UninstallDelete]")[1].split("[Run]")[0]
+    for expected in ("\\tmp", "\\logs", "temp_journal.json*", "instance-*.lock", "dirifempty"):
+        assert expected in section, expected
+    assert "{userappdata}" not in content and "%APPDATA%\\FolioPDF" not in section  # config intacta
+
+
+@pytest.mark.parametrize(
+    ("path", "ignored"),
+    [
+        ("documento personal.pdf", True),
+        ("informe.docx", True),
+        ("foliopdf.log", True),
+        (".env", True),
+        ("certificado.pfx", True),
+        ("config.json", True),
+        (".kiro/steering/product.md", True),
+        (".vscode/settings.json", True),
+        ("src/ui/app.py", False),
+        ("third_party/tesseract.sha256.json", False),
+        ("packaging/THIRD_PARTY_NOTICES.txt", False),
+    ],
+)
+def test_gitignore_keeps_personal_files_and_tools_out(path: str, ignored: bool) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git no está disponible")
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT, capture_output=True, check=False
+    )
+    assert (result.returncode == 0) is ignored

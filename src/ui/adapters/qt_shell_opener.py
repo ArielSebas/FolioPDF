@@ -4,10 +4,18 @@
 (``QProcess.setNativeArguments``): si se pasa ``/select,<ruta>`` como un argumento normal, Qt lo
 entrecomilla entero cuando la ruta tiene espacios (``"/select,C:\\a b\\x.pdf"``), el Explorador
 no reconoce el modificador y abre la carpeta Documentos.
+
+Seguridad:
+- ``explorer.exe`` se lanza con su ruta completa de Windows. Con el nombre suelto, Windows lo busca
+  primero en el directorio actual, donde un archivo descargado podría haber dejado uno falso.
+- ``open_path`` solo abre con la aplicación predeterminada los tipos que FolioPDF genera (PDF,
+  Word e imágenes) y las carpetas. Nunca ejecuta ``.bat``, ``.cmd``, ``.exe``, ``.lnk`` ni nada
+  parecido, aunque la persona haya escrito ese nombre al guardar.
 """
 from __future__ import annotations
 
 import ntpath
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -15,7 +23,18 @@ from typing import Final
 from PySide6.QtCore import QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
 
-EXPLORER: Final = "explorer.exe"
+
+
+def explorer_path() -> str:
+    """Ruta completa de ``explorer.exe`` en la carpeta de Windows de este equipo."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or "C:\\Windows"
+    return ntpath.join(root, "explorer.exe")
+
+
+EXPLORER: Final = explorer_path()
+OPENABLE_SUFFIXES: Final = frozenset({".pdf", ".docx", ".png", ".jpg", ".jpeg"})
+"""Tipos de archivo que FolioPDF genera y que ``open_path`` puede abrir."""
+
 
 Launcher = Callable[[str, str], bool]
 """``launch(programa, línea_de_argumentos_nativa)``: lanza desacoplado; ``True`` si arrancó."""
@@ -42,8 +61,13 @@ def reveal_command_line(path: Path) -> str:
     return f'/select,"{windows_path(path)}"'
 
 
+class BlockedFileTypeError(OSError):
+    """El archivo no es de un tipo que FolioPDF genere: no se abre con ninguna aplicación."""
+
+
 class QtShellOpener:
-    """Lanza ``OSError`` si el elemento no existe o Windows no puede abrirlo."""
+    """Lanza ``OSError`` si el elemento no existe, no es de un tipo permitido o Windows no
+    puede abrirlo."""
 
     def __init__(
         self, launcher: Launcher | None = None, url_opener: UrlOpener | None = None
@@ -54,6 +78,8 @@ class QtShellOpener:
     def open_path(self, path: Path) -> None:
         """Abre un archivo con su aplicación predeterminada, o una carpeta en el Explorador."""
         self._require_exists(path)
+        if not path.is_dir() and path.suffix.lower() not in OPENABLE_SUFFIXES:
+            raise BlockedFileTypeError(f"tipo de archivo no permitido: {path.suffix or path.name}")
         if not self._open_url(QUrl.fromLocalFile(windows_path(path))):
             raise OSError(f"no se pudo abrir {path.name}")
 

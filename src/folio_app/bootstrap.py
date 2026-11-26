@@ -27,7 +27,7 @@ from application.ports.ocr_engine import OcrEnginePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.process import SubprocessRunnerPort
-from application.ports.system import ClockPort, SleeperPort, UrlOpenerPort
+from application.ports.system import ClockPort, InstanceLockPort, SleeperPort, UrlOpenerPort
 from application.use_cases.analyze_scanned_pages import AnalyzeScannedPages
 from application.use_cases.cleanup_orphans import CleanupOrphans
 from application.use_cases.convert_to_word import ConvertToWord
@@ -59,6 +59,7 @@ from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
 from infrastructure.pdf.pymupdf_adapter import PyMuPdfAdapter
 from infrastructure.process.subprocess_runner import SubprocessRunner
 from infrastructure.system.clock import SystemClock, SystemSleeper
+from infrastructure.system.instance_lock import FileInstanceLock
 from infrastructure.system.url_opener import WindowsUrlOpener
 
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
@@ -93,6 +94,7 @@ class AppContainer:
     sleeper: SleeperPort
     subprocess_runner: SubprocessRunnerPort
     url_opener: UrlOpenerPort
+    instance_lock: InstanceLockPort
 
     # Casos de uso
     validate_input: ValidateInputFile
@@ -170,13 +172,14 @@ def build_container(
     sleeper = SystemSleeper()
     runner = SubprocessRunner()
     url_opener = WindowsUrlOpener()
+    instance_lock = FileInstanceLock(data)
     files = AtomicFileStore(
         config, clock, sleeper, journal_path=data / JOURNAL_FILE, tmp_dir=data / "tmp"
     )
-    engine = PyMuPdfAdapter()
+    engine = PyMuPdfAdapter(max_render_pixels=config.max_render_pixels)
     ocr = TesseractOcrAdapter(config, runner, clock, sleeper, files)
     docx = Pdf2DocxAdapter()
-    images = PillowAdapter(engine)
+    images = PillowAdapter(engine, config.max_image_pixels)
     feedback = MailtoFeedbackAdapter(config, url_opener)
 
     validator = ValidateInputFile(files, engine, config)
@@ -200,6 +203,7 @@ def build_container(
         sleeper=sleeper,
         subprocess_runner=runner,
         url_opener=url_opener,
+        instance_lock=instance_lock,
         validate_input=validator,
         open_document=OpenDocument(validator, engine),
         merge=MergePdfs(validator, engine, files, config),
@@ -213,7 +217,7 @@ def build_container(
         pdf_to_images=PdfToImages(validator, engine, images, files, config),
         images_to_pdf=ImagesToPdf(images, files, config),
         send_feedback=SendFeedback(feedback),
-        cleanup_orphans=CleanupOrphans(files, clock, config),
+        cleanup_orphans=CleanupOrphans(files, clock, config, instance_lock),
     )
 
 

@@ -516,3 +516,46 @@ def test_continue_without_ocr_retry_still_works_with_keep_as_image() -> None:
     )
     assert env.log.names("ocr.") == []
     assert result.notices == (ResultNotice.COMPLETED_WITHOUT_OCR,)  # type: ignore[attr-defined]
+
+
+# --- Páginas demasiado grandes (se rechazan antes de reconocer nada) -------------------------------
+
+
+def test_a_huge_page_is_rejected_before_any_ocr_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    from domain.errors import PageTooLargeError
+
+    env = Env([S, S, S])
+    original = env.engine.page_size_pt
+
+    def sizes(doc: object, index: int) -> tuple[float, float]:
+        return (14_400.0, 14_400.0) if index == 2 else original(doc, index)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(env.engine, "page_size_pt", sizes)
+    with pytest.raises(PageTooLargeError) as info:
+        env.run_word()
+    assert info.value.page == 3
+    assert env.log.names("ocr.") == []  # ni siquiera se comprobó si Tesseract está instalado
+    assert env.log.names("pdf.render_page_png") == []  # y no se gastó tiempo en las páginas 1 y 2
+    env.no_output()
+
+
+def test_a_huge_page_kept_as_image_does_not_block_the_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
+    env = Env([S, S, S])
+    original = env.engine.page_size_pt
+
+    def sizes(doc: object, index: int) -> tuple[float, float]:
+        return (14_400.0, 14_400.0) if index == 2 else original(doc, index)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(env.engine, "page_size_pt", sizes)
+    env.run_word(keep_as_image=frozenset({2}))  # la decisión del selector de páginas escaneadas
+    assert env.ocr_pages_calls() == [0, 1]
+    assert OUT in env.files.files
+
+
+def test_the_cap_comes_from_the_configuration() -> None:
+    from domain.errors import PageTooLargeError
+
+    env = Env([S], config=AppConfig(max_render_pixels=1_000_000))  # una carta a 300 DPI: 8,4 millones
+    with pytest.raises(PageTooLargeError):
+        env.run_word()
+    assert env.log.names("ocr.") == []

@@ -14,6 +14,7 @@ from domain.errors import (
     InvalidJpgQualityError,
     InvalidTotalPages,
     PageOutOfBounds,
+    PageTooLargeError,
 )
 
 DEFAULT_JPG_QUALITY = 85
@@ -104,3 +105,17 @@ def check_pixel_limit(width_pt: float, height_pt: float, dpi: int, max_side_px: 
     width_px, height_px = image_pixel_size(width_pt, height_pt, dpi)
     if width_px > max_side_px or height_px > max_side_px:
         raise ImageTooLargeDpiError()
+
+def check_render_limit(
+    width_pt: float, height_pt: float, scale: float, max_pixels: int, page_number: int
+) -> None:
+    """Lanza ``PageTooLargeError`` si renderizar la página a ``scale`` (píxeles por punto)
+    superaría ``max_pixels``. Debe llamarse antes de reservar memoria para la imagen.
+
+    ``page_number`` es base 1. Dimensiones no finitas también se rechazan.
+    """
+    if not (math.isfinite(width_pt) and math.isfinite(height_pt) and math.isfinite(scale)):
+        raise PageTooLargeError(page_number)
+    pixels = math.ceil(width_pt * scale) * math.ceil(height_pt * scale)
+    if pixels > max_pixels:
+        raise PageTooLargeError(page_number)

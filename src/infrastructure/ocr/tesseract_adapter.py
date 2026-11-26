@@ -179,20 +179,26 @@ class TesseractOcrAdapter:
     ) -> _Outcome:
         handle = self._runner.start(argv, cwd=None)
         started = self._clock.monotonic()
-        while True:
-            if token is not None and token.is_cancelled():
+        try:
+            while True:
+                if token is not None and token.is_cancelled():
+                    self._stop(handle)
+                    return _Outcome(None, b"", b"", cancelled=True)
+                remaining = timeout_s - (self._clock.monotonic() - started)
+                if remaining <= 0:
+                    self._stop(handle)
+                    return _Outcome(None, b"", b"", timed_out=True)
+                try:
+                    # communicate vacía las tuberías mientras espera: un TSV grande no bloquea.
+                    stdout, stderr = handle.communicate(None, min(self._poll, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                return _Outcome(handle.poll(), stdout, stderr)
+        except BaseException:
+            # Un fallo inesperado (ni plazo ni cancelación) no debe dejar Tesseract en marcha.
+            if handle.poll() is None:
                 self._stop(handle)
-                return _Outcome(None, b"", b"", cancelled=True)
-            remaining = timeout_s - (self._clock.monotonic() - started)
-            if remaining <= 0:
-                self._stop(handle)
-                return _Outcome(None, b"", b"", timed_out=True)
-            try:
-                # communicate vacía las tuberías mientras espera: un TSV grande no bloquea.
-                stdout, stderr = handle.communicate(None, min(self._poll, remaining))
-            except subprocess.TimeoutExpired:
-                continue
-            return _Outcome(handle.poll(), stdout, stderr)
+            raise
 
     def _stop(self, handle: ProcessHandle) -> None:
         """``terminate()``, espera hasta ``terminate_grace_s`` y, si sigue vivo, ``kill()``."""

@@ -95,3 +95,14 @@ def alternative_name(name: str, existing: AbstractSet[str]) -> str:
         if ntpath.normcase(candidate) not in taken:
             return candidate
         number += 1
+
+def ensure_extension(path: str, extension: str) -> str:
+    """``path`` con ``extension`` (con punto, p. ej. ``.pdf``) al final.
+
+    Si ya termina en ella (sin distinguir mayúsculas) no cambia; en cualquier otro caso se
+    añade al final, así que ``informe`` pasa a ``informe.pdf`` y ``x.bat`` a ``x.bat.pdf``: lo
+    que FolioPDF guarda nunca lleva una extensión ejecutable.
+    """
+    if ntpath.splitext(path)[1].lower() == extension.lower():
+        return path
+    return path + extension

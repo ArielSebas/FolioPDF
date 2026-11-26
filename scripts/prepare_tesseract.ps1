@@ -195,7 +195,7 @@ foreach ($name in @('tesseract.exe', 'tessdata\spa.traineddata', 'tessdata\eng.t
 }
 if (Test-Path -LiteralPath $Python -PathType Leaf) {
     & $Python (Join-Path $Root 'packaging\bundle_files.py') --root $CheckRoot check --require-tesseract
-    if ($LASTEXITCODE -ne 0) { throw 'Tesseract portable incompleto: revisa los mensajes anteriores.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Tesseract portable incompleto o distinto al manifiesto de SHA-256: revisa los mensajes anteriores. Si cambiaste de versión a propósito, ejecuta packaging\bundle_files.py hashes --write y repite la comprobación.' }
 } else {
     Write-Warning "No se encontró ${Python}: ejecuta después packaging\bundle_files.py check --require-tesseract."
 }
