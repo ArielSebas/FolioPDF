@@ -6,6 +6,7 @@
 - Estilos QSS: ``src/ui/styles/*.qss`` -> ``ui/styles``.
 - Valores por defecto empaquetados: ``config/folio.defaults.json`` -> ``config``.
 - Avisos de terceros: ``packaging/THIRD_PARTY_NOTICES.txt`` -> raíz de la aplicación.
+- Licencia de FolioPDF (GNU AGPL-3.0): ``LICENSE`` -> raíz de la aplicación.
 
 Comprobaciones de Tesseract:
 - Estructura (siempre): ``tesseract.exe`` y al menos una DLL no vacíos, ``spa``/``eng`` no
@@ -47,6 +48,7 @@ DIST_TESSERACT_DIRS = (Path("_internal") / TESSERACT_DIR, TESSERACT_DIR)
 STYLES_DIR = Path("src") / "ui" / "styles"
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 NOTICES_FILE = Path("packaging") / "THIRD_PARTY_NOTICES.txt"
+LICENSE_FILE = Path("LICENSE")
 
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 _CHUNK = 1024 * 1024
@@ -81,6 +83,9 @@ def resource_files(root: Path = ROOT) -> list[BundleFile]:
     notices = root / NOTICES_FILE
     if notices.is_file():
         files.append((notices, Path(NOTICES_FILE.name)))
+    license_file = root / LICENSE_FILE
+    if license_file.is_file():
+        files.append((license_file, Path(LICENSE_FILE.name)))
     return files
 
 

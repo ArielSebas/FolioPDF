@@ -148,3 +148,13 @@ def test_page_too_large_names_the_page_and_says_what_to_do() -> None:
     text = CATALOG.message_for(PageTooLargeError(12))
     assert "página 12" in text and "zoom" in text and "Word" in text and "imagen" in text
     assert "página" in CATALOG.message(ErrorCode.PAGE_TOO_LARGE, {})  # sin parámetros también sirve
+
+
+def test_page_too_large_text_does_not_tie_the_image_option_to_searchable_pdf() -> None:
+    text = CATALOG.message_for(PageTooLargeError(3))
+    assert text == (
+        "La página 3 es demasiado grande para procesarla de forma segura. "
+        "En el visor, reduce el zoom. Si estás usando PDF a Word, puedes dejar esa "
+        "página como imagen sin reconocer su texto."
+    )
+    assert "buscable" not in text

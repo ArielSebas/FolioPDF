@@ -176,6 +176,7 @@ class QtDialogs:
             services.copy,
             services.app_version,
             mail_configured=services.mail_configured,
+            github_issues=services.github_issues,
             catalog=self._catalog,
             parent=self._parent,
         )

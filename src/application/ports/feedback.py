@@ -13,6 +13,7 @@ class DeliveryStatus(StrEnum):
     URL_TOO_LONG = "url_too_long"
     NO_MAIL_CLIENT = "no_mail_client"
     NOT_CONFIGURED = "not_configured"
+    NO_BROWSER = "no_browser"
 
 
 @dataclass(frozen=True)

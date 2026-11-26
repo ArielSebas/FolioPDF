@@ -1,8 +1,14 @@
 ﻿FolioPDF: avisos de componentes de terceros
 ============================================
 
+Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
+FolioPDF es software libre bajo la licencia GNU AGPL-3.0. El texto completo está en el archivo
+LICENSE, dentro de la carpeta de la aplicación. Código fuente y sugerencias:
+    https://github.com/ArielSebas/FolioPDF
+
 FolioPDF funciona 100 % sin conexión. Incluye o usa los siguientes componentes de terceros,
-cada uno bajo su propia licencia.
+cada uno bajo su propia licencia. Sus licencias son compatibles con la distribución de
+FolioPDF bajo AGPL-3.0 (PyMuPDF, el componente de licencia más restrictiva, también es AGPL-3.0).
 
 Reconocimiento de texto (OCR), solo si se incluye en la compilación
 --------------------------------------------------------------------
@@ -14,7 +20,7 @@ bibliotecas que acompañan a tesseract.exe están en la carpeta:
 dentro de la carpeta de la aplicación (en las compilaciones con PyInstaller, bajo _internal\).
 Si esa carpeta no existe, esta compilación se generó sin reconocimiento de texto (OCR).
 
-- Tesseract OCR, compilación para Windows de UB Mannheim.
+- Tesseract OCR (Apache-2.0), compilación para Windows de UB Mannheim.
   https://github.com/tesseract-ocr/tesseract
   https://github.com/UB-Mannheim/tesseract/wiki
 - Datos de idioma tessdata_fast 4.1.0 (spa, eng).
@@ -27,7 +33,7 @@ Licencia según los metadatos de cada paquete en la versión empaquetada:
 
 - PySide6 y shiboken6 (Qt for Python) 6.12.0: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 - PyMuPDF 2.1 (MuPDF): GNU AGPL 3.0 o licencia comercial de Artifex
-- pdf2docx 0.5.13: MIT
+- pdf2docx 0.5.13: MIT (según los metadatos del paquete instalado)
 - python-docx 1.2.0: MIT
 - Pillow 13.0.0: MIT-CMU
 - pydantic 2.14.4 y pydantic-core 2.50.5: MIT

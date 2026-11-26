@@ -42,6 +42,7 @@ from application.use_cases.send_feedback import SendFeedback
 from application.use_cases.split_pdf import SplitPdf
 from application.use_cases.validate_input import OpenDocument, ValidateInputFile
 from domain.config import AppConfig
+from domain.feedback import is_valid_email
 from folio_app import __version__
 from infrastructure.cache.lru_page_cache import LruPageCache
 from infrastructure.config.config_loader import (
@@ -51,6 +52,7 @@ from infrastructure.config.config_loader import (
     load_config,
 )
 from infrastructure.docx.pdf2docx_adapter import Pdf2DocxAdapter
+from infrastructure.feedback.github_issues_adapter import GithubIssuesFeedbackAdapter
 from infrastructure.feedback.mailto_adapter import MailtoFeedbackAdapter
 from infrastructure.files.atomic_file_store import AtomicFileStore
 from infrastructure.images.pillow_adapter import PillowAdapter
@@ -180,7 +182,12 @@ def build_container(
     ocr = TesseractOcrAdapter(config, runner, clock, sleeper, files)
     docx = Pdf2DocxAdapter()
     images = PillowAdapter(engine, config.max_image_pixels)
-    feedback = MailtoFeedbackAdapter(config, url_opener)
+    # Con un correo válido en config.json se usa `mailto:`; si no, la página de GitHub Issues.
+    feedback: FeedbackPort = (
+        MailtoFeedbackAdapter(config, url_opener)
+        if is_valid_email(config.developer_email)
+        else GithubIssuesFeedbackAdapter(url_opener)
+    )
 
     validator = ValidateInputFile(files, engine, config)
     return AppContainer(

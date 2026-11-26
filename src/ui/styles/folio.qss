@@ -130,6 +130,7 @@ QToolButton#ribbonSymbolButton:disabled {
 }
 
 QToolButton#feedbackButton,
+QToolButton#aboutButton,
 QToolButton#changePdfButton {
     padding: 4px 14px;
     border: 1px solid #cbd5e1;
@@ -139,6 +140,7 @@ QToolButton#changePdfButton {
 }
 
 QToolButton#feedbackButton:hover,
+QToolButton#aboutButton:hover,
 QToolButton#changePdfButton:hover {
     background-color: #e8effc;
     border-color: #93aef0;
@@ -146,8 +148,13 @@ QToolButton#changePdfButton:hover {
 }
 
 QToolButton#feedbackButton:pressed,
+QToolButton#aboutButton:pressed,
 QToolButton#changePdfButton:pressed {
     background-color: #d3e0fa;
+}
+QToolButton#aboutButton {
+    padding: 4px 0;
+    font-weight: bold;
 }
 QToolButton#changePdfButton:disabled {
     background-color: #f1f5f9;

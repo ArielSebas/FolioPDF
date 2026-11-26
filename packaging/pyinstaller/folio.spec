@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+# Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
+# FolioPDF se distribuye bajo GNU AGPL-3.0 (ver LICENSE).
 """Receta de PyInstaller para FolioPDF: carpeta (``--onedir``), nunca un único autoextraíble.
 
 Genera ``dist/pyinstaller/FolioPDF/`` con dos ejecutables que comparten las mismas bibliotecas:
@@ -23,6 +25,9 @@ sys.path.insert(0, str(PACKAGING))
 from bundle_files import bundle_files  # noqa: E402
 
 APP_NAME = "FolioPDF"
+# Recursos de versión de Windows (autoría y copyright en las propiedades de cada .exe).
+VERSION_GUI = str(PACKAGING / "pyinstaller" / "version_info_gui.txt")
+VERSION_CLI = str(PACKAGING / "pyinstaller" / "version_info_cli.txt")
 
 datas = [(str(source), str(relative.parent)) for source, relative in bundle_files(ROOT)]
 datas += collect_data_files("docx")  # plantillas de python-docx que usa pdf2docx
@@ -69,6 +74,7 @@ gui = EXE(  # noqa: F821
     console=False,
     upx=False,
     disable_windowed_traceback=False,
+    version=VERSION_GUI,
 )
 cli = EXE(  # noqa: F821
     pyz,
@@ -78,6 +84,7 @@ cli = EXE(  # noqa: F821
     name=f"{APP_NAME}-cli",
     console=True,
     upx=False,
+    version=VERSION_CLI,
 )
 coll = COLLECT(  # noqa: F821
     gui,

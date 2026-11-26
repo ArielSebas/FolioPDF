@@ -1,4 +1,4 @@
-"""Diálogo de sugerencias: categoría, mensaje con contador, "Enviar por correo" y "Copiar"."""
+"""Diálogo de sugerencias: categoría, mensaje con contador, "Enviar" (correo o GitHub) y "Copiar"."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -45,7 +45,8 @@ class FeedbackDialog(QDialog):
     - Más de 2000 caracteres: el contador muestra los que sobran, el texto no se recorta y
       el envío queda deshabilitado (la copia también, porque el mensaje no sería válido).
     - ``URL_TOO_LONG``: no se abre el correo y se resalta "Copiar mensaje" (no copia sola).
-    - Sin correo del desarrollador válido: "Enviar por correo" deshabilitado con explicación.
+    - Sin correo del desarrollador válido: el botón abre la página de GitHub Issues (sin precargar el
+      mensaje) y el diálogo recuerda usar "Copiar mensaje"; solo se deshabilita si GitHub falla.
     - Copia correcta: confirmación visible 3 s con un temporizador inyectable.
     """
 
@@ -56,6 +57,7 @@ class FeedbackDialog(QDialog):
         app_version: str,
         *,
         mail_configured: bool,
+        github_issues: bool = False,
         catalog: MessageCatalog | None = None,
         schedule: Scheduler | None = None,
         parent: QWidget | None = None,
@@ -66,6 +68,7 @@ class FeedbackDialog(QDialog):
         self._copy = copy
         self._version = app_version
         self._mail_configured = mail_configured
+        self._github_issues = github_issues and not mail_configured
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._schedule = schedule if schedule is not None else _qt_schedule
         self._copied_token = 0
@@ -97,12 +100,13 @@ class FeedbackDialog(QDialog):
         self.copied_label = QLabel(text.COPIED)
         self.copied_label.setObjectName("confirmationTitle")
         self.copied_label.setVisible(False)
-        privacy = QLabel(text.PRIVACY_NOTE)
+        privacy = QLabel(text.PRIVACY_NOTE_GITHUB if self._github_issues else text.PRIVACY_NOTE)
         privacy.setObjectName("hintText")
         privacy.setWordWrap(True)
 
-        self.send_button = QPushButton(text.SEND_BY_MAIL.label)
-        self.send_button.setToolTip(text.SEND_BY_MAIL.tooltip)
+        send_text = text.SEND_BY_GITHUB if self._github_issues else text.SEND_BY_MAIL
+        self.send_button = QPushButton(send_text.label)
+        self.send_button.setToolTip(send_text.tooltip)
         self.send_button.setObjectName("primaryButton")
         self.copy_button = QPushButton(text.COPY.label)
         self.copy_button.setToolTip(text.COPY.tooltip)
@@ -156,11 +160,18 @@ class FeedbackDialog(QDialog):
             else text.COUNTER.format(used=used, max=MAX_FEEDBACK_CHARS)
         )
         valid = not empty and not too_long
-        self.send_button.setEnabled(valid and self._mail_configured)
+        self.send_button.setEnabled(valid and self._can_send)
         self.copy_button.setEnabled(valid)
         self.hint_label.setText(text.EMPTY_HINT if empty else "")
-        if not self._mail_configured and not self.message_label.text():
-            self.message_label.setText(text.NOT_CONFIGURED)
+        if not self.message_label.text():
+            if self._github_issues:
+                self.message_label.setText(text.GITHUB_HINT)
+            elif not self._mail_configured:
+                self.message_label.setText(text.NOT_CONFIGURED)
+
+    @property
+    def _can_send(self) -> bool:
+        return self._mail_configured or self._github_issues
 
     def _on_text_changed(self) -> None:
         self._set_copy_highlight(False)
@@ -201,8 +212,13 @@ class FeedbackDialog(QDialog):
         self.message_label.setText(self._catalog.delivery_message(status))
         if status is DeliveryStatus.NOT_CONFIGURED:
             self._mail_configured = False
+            self._github_issues = False
             self._refresh()
-        if status in (DeliveryStatus.URL_TOO_LONG, DeliveryStatus.NO_MAIL_CLIENT):
+        if status in (
+            DeliveryStatus.URL_TOO_LONG,
+            DeliveryStatus.NO_MAIL_CLIENT,
+            DeliveryStatus.NO_BROWSER,
+        ):
             self._set_copy_highlight(True)
 
     def _on_copy(self) -> None:

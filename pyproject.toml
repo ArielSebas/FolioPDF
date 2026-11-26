@@ -1,11 +1,18 @@
+# Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
+# FolioPDF se distribuye bajo GNU AGPL-3.0 (ver LICENSE).
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # 77+: `license` como expresión SPDX
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "folio-pdf"
 version = "0.1.0"
 description = "FolioPDF: operaciones sobre PDF 100% offline"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{ name = "Ariel Sebastian Cuenca Paillacho" }]
+keywords = ["pdf", "ocr", "offline", "windows", "pyside6"]
 requires-python = ">=3.12"
 dependencies = [
     "PySide6",
@@ -15,6 +22,11 @@ dependencies = [
     "Pillow",
     "pydantic>=2,<3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ArielSebas/FolioPDF"
+Repository = "https://github.com/ArielSebas/FolioPDF"
+Issues = "https://github.com/ArielSebas/FolioPDF/issues"
 
 [project.optional-dependencies]
 dev = [

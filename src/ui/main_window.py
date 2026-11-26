@@ -28,6 +28,7 @@ from domain.errors import FolioError, UnexpectedError
 from domain.page_range import parse_page_ranges
 from domain.rotation import normalize_angle
 from ui import strings_es
+from ui.dialogs.about_dialog import AboutDialog, UrlOpener
 from ui.dialogs.message_box import show_error
 from ui.ribbon.ribbon_widget import RibbonWidget
 from ui.ribbon.tab_convert import ConvertTab
@@ -116,6 +117,8 @@ class MainWindow(QMainWindow):
         render_buffer: int = 2,
         thumb_buffer: int = 5,
         shell_opener: ShellOpenerPort | None = None,
+        app_version: str = "",
+        open_url: UrlOpener | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
@@ -132,6 +135,8 @@ class MainWindow(QMainWindow):
         self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
         self._show_message = show_message if show_message is not None else self._default_message
         self._catalog = catalog if catalog is not None else MessageCatalog()
+        self._app_version = app_version
+        self._open_url: UrlOpener = open_url if open_url is not None else (lambda _url: False)
 
         self._zoom_cfg = zoom if zoom is not None else ZoomConfig()
         self.viewer: ViewerWidget | None = None
@@ -196,10 +201,17 @@ class MainWindow(QMainWindow):
         self.welcome_view.merge_requested.connect(self._on_welcome_merge)
         self.welcome_view.split_requested.connect(self._on_welcome_split)
         self.ribbon.open_requested.connect(self.prompt_open_pdf)
+        self.ribbon.about_requested.connect(self.show_about)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
         self._create_shortcuts()
         self.set_document_open(None)
+
+    def show_about(self) -> None:
+        """Abre "Acerca de" (disponible siempre, también durante una operación)."""
+        dialog = AboutDialog(self._app_version, self._open_url, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     # -- visor y atajos -------------------------------------------------------------------
 

@@ -37,6 +37,7 @@ class Ribbon:
     TABS: Final = (TAB_HOME, TAB_MERGE, TAB_ORGANIZE, TAB_CONVERT)
 
     FEEDBACK: Final = ToolText("Sugerencias", "Cuéntanos una idea o un problema")
+    ABOUT: Final = ToolText("?", "Acerca de FolioPDF y atajos")
     NEEDS_DOCUMENT_TOOLTIP: Final = "Primero abre un PDF para usar esta herramienta"
 
     CHANGE_PDF: Final = ToolText("Cambiar PDF", "Abre otro PDF y reemplaza el actual", "Ctrl+O")
@@ -329,10 +330,46 @@ class Feedback:
     COUNTER_EXCESS: Final = "Sobran {excess} caracteres"
     EMPTY_HINT: Final = "Escribe un mensaje"
     SEND_BY_MAIL: Final = ToolText("Enviar por correo", "Abre tu programa de correo con el mensaje")
+    SEND_BY_GITHUB: Final = ToolText(
+        "Abrir página de sugerencias", "Abre GitHub en tu navegador para publicar tu sugerencia"
+    )
     COPY: Final = ToolText("Copiar mensaje", "Copia el mensaje para que lo pegues donde quieras")
     COPIED: Final = "Mensaje copiado"
     NOT_CONFIGURED: Final = (
         "El envío por correo no está disponible en este equipo. Usa «Copiar mensaje»."
     )
     PRIVACY_NOTE: Final = "Solo se envía lo que escribes y la versión de la aplicación."
+    GITHUB_HINT: Final = (
+        "Se abrirá GitHub en tu navegador. Antes pulsa «Copiar mensaje» y pega el texto allí. "
+        "Necesitas una cuenta de GitHub."
+    )
+    PRIVACY_NOTE_GITHUB: Final = (
+        "La aplicación no envía nada: solo abre la página y tú decides qué publicar."
+    )
     COPIED_VISIBLE_MS: Final = 3000
+
+
+class About:
+    TITLE: Final = "Acerca de FolioPDF"
+    VERSION: Final = "Versión {version}"
+    TAGLINE: Final = "Visor y herramientas de PDF que trabajan 100 % en tu equipo, sin internet."
+    AUTHOR_LABEL: Final = "Autoría"
+    LICENSE_LABEL: Final = "Licencia"
+    LICENSE_TEXT: Final = "GNU AGPL-3.0"
+    REPOSITORY_LABEL: Final = "Código y sugerencias"
+    THIRD_PARTY_TITLE: Final = "Licencias de terceros"
+    THIRD_PARTY_TEXT: Final = (
+        "PySide6 / Qt: LGPL-3.0 · PyMuPDF: AGPL-3.0 · pdf2docx y python-docx: MIT · "
+        "Pillow: MIT-CMU · pydantic: MIT · Tesseract OCR: Apache-2.0. "
+        "El detalle completo está en THIRD_PARTY_NOTICES.txt, dentro de la carpeta de la aplicación."
+    )
+    SHORTCUTS_TITLE: Final = "Atajos de teclado"
+    # Deben coincidir con los atajos registrados en MainWindow y ViewerWidget.wheelEvent
+    # (lo comprueba tests/unit/ui/test_about_dialog.py).
+    SHORTCUTS: Final = (
+        ("Ctrl+O", "Abrir o cambiar de PDF"),
+        ("Ctrl++  (o Ctrl+=)", "Acercar"),
+        ("Ctrl+-", "Alejar"),
+        ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
+    )
+    OPEN_FAILED: Final = "No se pudo abrir el navegador. Copia esta dirección: {url}"

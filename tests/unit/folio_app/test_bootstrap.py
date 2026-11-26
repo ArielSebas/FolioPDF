@@ -14,6 +14,7 @@ from folio_app.__main__ import EXIT_CONFIG_ISSUES, EXIT_NO_UI, EXIT_OK, main
 from folio_app.bootstrap import AppContainer, build_container, resolve_tesseract_paths
 from domain.config import AppConfig
 from infrastructure.docx.pdf2docx_adapter import Pdf2DocxAdapter
+from infrastructure.feedback.github_issues_adapter import GithubIssuesFeedbackAdapter
 from infrastructure.feedback.mailto_adapter import MailtoFeedbackAdapter
 from infrastructure.files.atomic_file_store import AtomicFileStore
 from infrastructure.images.pillow_adapter import PillowAdapter
@@ -56,8 +57,15 @@ def test_each_mandatory_port_has_a_real_adapter(env: dict[str, Path]) -> None:
     assert isinstance(container.ocr_engine, TesseractOcrAdapter)
     assert isinstance(container.docx_converter, Pdf2DocxAdapter)
     assert isinstance(container.image_converter, PillowAdapter)
-    assert isinstance(container.feedback, MailtoFeedbackAdapter)
+    assert isinstance(container.feedback, GithubIssuesFeedbackAdapter)  # sin correo: GitHub Issues
     assert isinstance(container.files, AtomicFileStore)
+
+
+def test_feedback_uses_mailto_only_with_a_valid_developer_email(env: dict[str, Path]) -> None:
+    env["config"].write_text(json.dumps({"developer_email": EMAIL}), encoding="utf-8")
+    assert isinstance(build(env).feedback, MailtoFeedbackAdapter)
+    env["config"].write_text(json.dumps({"developer_email": "no-es-correo"}), encoding="utf-8")
+    assert isinstance(build(env).feedback, GithubIssuesFeedbackAdapter)
 
 
 def test_use_cases_share_the_same_adapters_and_config(env: dict[str, Path]) -> None:

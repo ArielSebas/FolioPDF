@@ -240,9 +240,9 @@ def _page_too_large(params: ErrorParams) -> str:
     page = _int(params, "page")
     which = f"La página {page}" if page is not None else "Una página"
     return (
-        f"{which} es demasiado grande para mostrarla o procesarla de forma segura. "
-        "Si la estás viendo, reduce el zoom. En PDF a Word, déjala como imagen "
-        "sin reconocer su texto."
+        f"{which} es demasiado grande para procesarla de forma segura. "
+        "En el visor, reduce el zoom. Si estás usando PDF a Word, puedes dejar esa "
+        "página como imagen sin reconocer su texto."
     )
 
 
@@ -333,6 +333,10 @@ _DELIVERY: Final[dict[DeliveryStatus, str]] = {
     ),
     DeliveryStatus.NOT_CONFIGURED: (
         "El envío de sugerencias no está configurado. Usa «Copiar mensaje» para guardarlo."
+    ),
+    DeliveryStatus.NO_BROWSER: (
+        "No se pudo abrir el navegador. Usa «Copiar mensaje» y pégalo en "
+        "github.com/ArielSebas/FolioPDF/issues."
     ),
 }
 

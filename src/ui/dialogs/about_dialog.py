@@ -1,0 +1,117 @@
+# Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
+# Este archivo forma parte de FolioPDF y se distribuye bajo GNU AGPL-3.0 (ver LICENSE).
+"""Diálogo «Acerca de FolioPDF»: versión, autoría, licencia, enlace, terceros y atajos."""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from domain.project_links import (
+    APP_NAME,
+    AUTHOR_HANDLE,
+    AUTHOR_NAME,
+    COPYRIGHT_LINE,
+    REPOSITORY_URL,
+    is_allowed_github_url,
+)
+from ui import strings_es
+
+UrlOpener = Callable[[str], bool]
+"""Abre una URL con el programa predeterminado; devuelve ``False`` si no pudo."""
+
+
+class AboutDialog(QDialog):
+    """Solo muestra datos fijos. El único enlace es el del repositorio y se valida (https y
+    host ``github.com``) antes de abrirlo."""
+
+    def __init__(
+        self, app_version: str, open_url: UrlOpener, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        text = strings_es.About
+        self._open_url = open_url
+        self.setWindowTitle(text.TITLE)
+        self.setModal(True)
+        self.setMinimumWidth(460)
+
+        title = QLabel(APP_NAME)
+        title.setObjectName("confirmationTitle")
+        version = QLabel(text.VERSION.format(version=app_version))
+        tagline = QLabel(text.TAGLINE)
+        tagline.setWordWrap(True)
+        self.author_label = QLabel(f"{text.AUTHOR_LABEL}: {AUTHOR_NAME} ({AUTHOR_HANDLE})")
+        self.author_label.setWordWrap(True)
+        self.copyright_label = QLabel(COPYRIGHT_LINE)
+        self.license_label = QLabel(f"{text.LICENSE_LABEL}: {text.LICENSE_TEXT}")
+        self.repository_label = QLabel(
+            f'{text.REPOSITORY_LABEL}: <a href="{REPOSITORY_URL}">{REPOSITORY_URL}</a>'
+        )
+        self.repository_label.setTextFormat(Qt.TextFormat.RichText)
+        self.repository_label.setOpenExternalLinks(False)
+        self.repository_label.linkActivated.connect(self._on_link)
+        self.status_label = QLabel()
+        self.status_label.setObjectName("errorText")
+        self.status_label.setWordWrap(True)
+        self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        third_title = QLabel(f"<b>{text.THIRD_PARTY_TITLE}</b>")
+        self.third_party_label = QLabel(text.THIRD_PARTY_TEXT)
+        self.third_party_label.setWordWrap(True)
+        self.third_party_label.setObjectName("hintText")
+
+        shortcuts_title = QLabel(f"<b>{text.SHORTCUTS_TITLE}</b>")
+        self.shortcuts_grid = QGridLayout()
+        self.shortcuts_grid.setColumnStretch(1, 1)
+        for row, (keys, action) in enumerate(text.SHORTCUTS):
+            keys_label = QLabel(f"<b>{keys}</b>")
+            keys_label.setTextFormat(Qt.TextFormat.RichText)
+            self.shortcuts_grid.addWidget(keys_label, row, 0)
+            self.shortcuts_grid.addWidget(QLabel(action), row, 1)
+
+        self.close_button = QPushButton(strings_es.Dialogs.CLOSE)
+        self.close_button.setObjectName("primaryButton")
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.accept)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.close_button)
+
+        layout = QVBoxLayout(self)
+        for widget in (title, version, tagline):
+            layout.addWidget(widget)
+        layout.addSpacing(6)
+        for widget in (
+            self.author_label,
+            self.copyright_label,
+            self.license_label,
+            self.repository_label,
+            self.status_label,
+        ):
+            layout.addWidget(widget)
+        layout.addSpacing(6)
+        layout.addWidget(third_title)
+        layout.addWidget(self.third_party_label)
+        layout.addSpacing(6)
+        layout.addWidget(shortcuts_title)
+        layout.addLayout(self.shortcuts_grid)
+        layout.addSpacing(6)
+        layout.addLayout(buttons)
+
+    def _on_link(self, url: str) -> None:
+        if not is_allowed_github_url(url):
+            return
+        try:
+            opened = self._open_url(url)
+        except OSError:
+            opened = False
+        self.status_label.setText("" if opened else strings_es.About.OPEN_FAILED.format(url=url))

@@ -85,6 +85,7 @@ class FeedbackServices:
     copy: CopyFeedback
     app_version: str
     mail_configured: bool
+    github_issues: bool = False
 
 
 class Dialogs(Protocol):

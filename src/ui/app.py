@@ -14,6 +14,7 @@ from application.ports.feedback import FeedbackPort
 from application.ports.file_store import FileStorePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
+from application.ports.system import UrlOpenerPort
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
@@ -49,6 +50,8 @@ class UiContainer(UseCases, Protocol):
     @property
     def feedback(self) -> FeedbackPort: ...
     @property
+    def url_opener(self) -> UrlOpenerPort: ...
+    @property
     def validate_input(self) -> ValidateInputFile: ...
 
 
@@ -68,6 +71,8 @@ def build_main_window(
         render_buffer=config.render_buffer_pages,
         thumb_buffer=config.thumb_buffer,
         shell_opener=QtShellOpener(),
+        app_version=container.app_version,
+        open_url=container.url_opener.open_url,
     )
     runner = QtOperationRunner(
         OperationRegistry(), catalog, shutdown_wait_s=config.shutdown_wait_s, parent=window
@@ -77,6 +82,7 @@ def build_main_window(
         copy=CopyFeedback(QtClipboard()),
         app_version=container.app_version,
         mail_configured=is_valid_email(config.developer_email),
+        github_issues=not is_valid_email(config.developer_email),
     )
     chosen_dialogs = (
         dialogs

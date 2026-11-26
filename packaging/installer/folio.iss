@@ -1,4 +1,6 @@
-﻿; Instalador de FolioPDF con Inno Setup 6.
+﻿; Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
+; FolioPDF se distribuye bajo GNU AGPL-3.0 (ver LICENSE).
+; Instalador de FolioPDF con Inno Setup 6.
 ;
 ; Empaqueta la carpeta de salida de PyInstaller (--onedir) o de Nuitka (--standalone).
 ; Normalmente se compila con scripts\build_installer.ps1, que pasa la versión y la carpeta:
@@ -10,6 +12,7 @@
 ; - La desinstalación conserva la configuración (%APPDATA%\FolioPDF) y borra los datos locales
 ;   que genera la aplicación en %LOCALAPPDATA%\FolioPDF: temporales (tmp), registro (logs), el
 ;   diario de temporales y los candados de instancia. Quita la carpeta si queda vacía.
+; - Licencia y avisos: LICENSE (GNU AGPL-3.0) y THIRD_PARTY_NOTICES.txt quedan en {app}.
 ; - Avisos de terceros: se muestran al terminar la instalación y quedan en
 ;   {app}\THIRD_PARTY_NOTICES.txt. Salen de la copia versionada en packaging\, así que el
 ;   instalador se genera aunque third_party\tesseract\licenses no esté montado (sin OCR).
@@ -25,13 +28,25 @@
 #define AppExe "FolioPDF.exe"
 #define ProgId "FolioPDF.Document"
 #define NoticesFile "..\THIRD_PARTY_NOTICES.txt"
+#define LicenseFile "..\..\LICENSE"
+#define Publisher "Ariel Sebastian Cuenca Paillacho"
+#define RepoUrl "https://github.com/ArielSebas/FolioPDF"
 
 [Setup]
 AppId={{6F2C3A9E-4B1D-4E8A-9C57-2D8E1F0B7A43}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher={#AppName}
+AppPublisher={#Publisher}
+AppPublisherURL={#RepoUrl}
+AppSupportURL={#RepoUrl}/issues
+AppUpdatesURL={#RepoUrl}/releases
+AppCopyright=Copyright (C) 2026 {#Publisher}
+VersionInfoCompany={#Publisher}
+VersionInfoCopyright=Copyright (C) 2026 {#Publisher}
+VersionInfoDescription={#AppName}
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -61,11 +76,13 @@ Name: "pdfassoc"; Description: "Ofrecer FolioPDF para abrir archivos PDF"; Group
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#LicenseFile}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 Name: "{autoprograms}\{#AppName} - Avisos de terceros"; Filename: "{app}\THIRD_PARTY_NOTICES.txt"
+Name: "{autoprograms}\{#AppName} - Licencia"; Filename: "{app}\LICENSE"
 
 [Registry]
 ; Tipo de documento propio de FolioPDF.

@@ -1,4 +1,4 @@
-"""Contenedor del Ribbon: cuatro pestañas y, a la derecha, "Cambiar PDF" y "Sugerencias"."""
+"""Contenedor del Ribbon: cuatro pestañas y, a la derecha, "Cambiar PDF", "Sugerencias" y "?" (Acerca de)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -8,6 +8,7 @@ from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
 
 _CHANGE_PDF_ICON_PX = 18
+_ABOUT_BUTTON_PX = 28  # botón compacto "?" (ancho fijo mínimo para no ensanchar la ventana)
 
 
 class RibbonWidget(QTabWidget):
@@ -20,6 +21,7 @@ class RibbonWidget(QTabWidget):
 
     feedback_requested = Signal()
     open_requested = Signal()
+    about_requested = Signal()
 
     def __init__(
         self,
@@ -55,6 +57,14 @@ class RibbonWidget(QTabWidget):
         self.feedback_button.setMinimumWidth(0)
         self.feedback_button.clicked.connect(self.feedback_requested)
         corner_layout.addWidget(self.feedback_button)
+        self.about_button = RibbonToolButton(strings_es.Ribbon.ABOUT)
+        self.about_button.setObjectName("aboutButton")
+        self.about_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.about_button.setAccessibleName(strings_es.About.TITLE)
+        self.about_button.setFixedSize(_ABOUT_BUTTON_PX, _ABOUT_BUTTON_PX)
+        self.about_button.clicked.connect(self.about_requested)
+        corner_layout.addWidget(self.about_button)
+
         self.setCornerWidget(self.corner, Qt.Corner.TopRightCorner)
         self.corner.show()
 
@@ -67,7 +77,7 @@ class RibbonWidget(QTabWidget):
 
     def set_tools_enabled(self, enabled: bool) -> None:
         """Habilita o bloquea el contenido de las pestañas y "Cambiar PDF" (con el motivo como
-        ayuda); "Sugerencias" siempre queda activo."""
+        ayuda); "Sugerencias" y "?" (Acerca de) siempre quedan activos."""
         for index in range(self.count()):
             page = self.widget(index)
             if page is not None:
