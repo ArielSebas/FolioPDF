@@ -127,3 +127,30 @@ def test_fit_in_box_keeps_proportion_in_a_fixed_box(qtbot: QtBot, width: int, he
     assert abs(drawn_w / drawn_h - width / height) < 0.08  # sin deformar
     assert max(ys) >= THUMB_HEIGHT - 3  # apoyada abajo: el número queda justo debajo
     assert abs((min(xs) + max(xs)) / 2 - THUMB_WIDTH / 2) <= 1.5  # centrada en horizontal
+
+
+def _ink_rows(pixmap_image: QImage) -> tuple[int, int]:
+    rows = [
+        y
+        for y in range(pixmap_image.height())
+        for x in range(pixmap_image.width())
+        if pixmap_image.pixelColor(x, y).red() > 200 and pixmap_image.pixelColor(x, y).green() < 60
+    ]
+    return min(rows), max(rows)
+
+
+@pytest.mark.parametrize(("width", "height"), [(136, 96), (300, 100), (96, 136)])
+def test_fit_in_box_can_center_vertically(qtbot: QtBot, width: int, height: int) -> None:
+    del qtbot
+    pixmap = fit_in_box(_solid(width, height), THUMB_WIDTH, THUMB_HEIGHT, Qt.AlignmentFlag.AlignVCenter)
+    assert (pixmap.width(), pixmap.height()) == (THUMB_WIDTH, THUMB_HEIGHT)
+    top, bottom = _ink_rows(pixmap.toImage())
+    assert abs((top + bottom) / 2 - THUMB_HEIGHT / 2) <= 1.5
+
+
+def test_fit_in_box_can_align_top_and_keeps_bottom_as_default(qtbot: QtBot) -> None:
+    del qtbot
+    top_aligned = fit_in_box(_solid(300, 100), THUMB_WIDTH, THUMB_HEIGHT, Qt.AlignmentFlag.AlignTop)
+    assert _ink_rows(top_aligned.toImage())[0] <= 3
+    default = fit_in_box(_solid(300, 100), THUMB_WIDTH, THUMB_HEIGHT)
+    assert _ink_rows(default.toImage())[1] >= THUMB_HEIGHT - 3  # ThumbnailPanel no cambia

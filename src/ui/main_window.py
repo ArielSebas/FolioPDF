@@ -195,7 +195,7 @@ class MainWindow(QMainWindow):
         self.welcome_view.to_word_requested.connect(self._on_welcome_to_word)
         self.welcome_view.merge_requested.connect(self._on_welcome_merge)
         self.welcome_view.split_requested.connect(self._on_welcome_split)
-        self.home_tab.open_requested.connect(self.prompt_open_pdf)
+        self.ribbon.open_requested.connect(self.prompt_open_pdf)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
         self._create_shortcuts()
@@ -240,13 +240,18 @@ class MainWindow(QMainWindow):
     def _create_shortcuts(self) -> None:
         """Atajos de la ventana (un botón de una pestaña oculta no los recibiría)."""
         self.shortcut_open = QShortcut(QKeySequence("Ctrl+O"), self)
-        self.shortcut_open.activated.connect(self.prompt_open_pdf)
+        self.shortcut_open.activated.connect(self._open_by_shortcut)
         self.shortcut_zoom_in = QShortcut(QKeySequence("Ctrl++"), self)
         self.shortcut_zoom_in.activated.connect(self._zoom_in_by_shortcut)
         self.shortcut_zoom_in_alt = QShortcut(QKeySequence("Ctrl+="), self)
         self.shortcut_zoom_in_alt.activated.connect(self._zoom_in_by_shortcut)
         self.shortcut_zoom_out = QShortcut(QKeySequence("Ctrl+-"), self)
         self.shortcut_zoom_out.activated.connect(self._zoom_out_by_shortcut)
+
+    def _open_by_shortcut(self) -> None:
+        """Ctrl+O respeta el bloqueo de operaciones, igual que el botón "Cambiar PDF"."""
+        if not self._operation_running:
+            self.prompt_open_pdf()
 
     def _zoom_in_by_shortcut(self) -> None:
         if self.viewer is not None and self.viewer.has_document() and not self._operation_running:
@@ -490,6 +495,7 @@ class MainWindow(QMainWindow):
         self._total_pages = total_pages if path is not None else 0
         is_open = path is not None
         self.stack.setCurrentIndex(_VIEWER_PAGE if is_open else _WELCOME_PAGE)
+        self.ribbon.set_document_open(is_open)
         self.home_tab.set_document_open(is_open)
         self.organize_tab.set_document_open(is_open, total_pages)
         self.convert_tab.set_document_open(is_open)

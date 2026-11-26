@@ -1,13 +1,15 @@
-"""Pestaña "Inicio / Ver": compone "Abrir", la barra de navegación y la barra de zoom."""
+"""Pestaña "Inicio / Ver": compone la barra de navegación y la barra de zoom.
+
+Abrir o cambiar de PDF no está aquí: "Cambiar PDF" vive en la esquina del Ribbon y se ve en todas
+las pestañas.
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QWidget
 
 from application.messages_es import MessageCatalog
 from domain.config import ZoomConfig
-from ui import strings_es
-from ui.ribbon.tool_button import RibbonToolButton
 from ui.viewer.nav_bar import NavBar
 from ui.viewer.zoom_bar import ZoomBar
 
@@ -26,8 +28,6 @@ def make_divider() -> QFrame:
 class HomeTab(QWidget):
     """No duplica controles: la navegación vive en ``NavBar`` y el zoom en ``ZoomBar``."""
 
-    open_requested = Signal()
-
     def __init__(
         self,
         zoom: ZoomConfig | None = None,
@@ -35,7 +35,6 @@ class HomeTab(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.open_button = RibbonToolButton(strings_es.Ribbon.OPEN, "open")
         self.nav_bar = NavBar(catalog)
         self.zoom_bar = ZoomBar(zoom)
 
@@ -43,14 +42,10 @@ class HomeTab(QWidget):
         layout.setContentsMargins(10, 4, 10, 4)
         layout.setSpacing(12)
         center = Qt.AlignmentFlag.AlignVCenter
-        layout.addWidget(self.open_button, 0, center)
-        layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.nav_bar, 0, center)
         layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.zoom_bar, 0, center)
         layout.addStretch(1)
-
-        self.open_button.clicked.connect(self.open_requested)
 
     def set_document_open(self, document_open: bool) -> None:
         self.nav_bar.set_document_open(document_open)

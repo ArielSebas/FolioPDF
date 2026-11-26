@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QRadioButton, QWidget
 from pytestqt.qtbot import QtBot
 
@@ -15,6 +15,7 @@ from domain.ocr_selection import OcrMode
 from ui import strings_es
 from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.word_options_dialog import WordOptionsDialog
+from ui.viewer.thumbnail_panel import THUMB_HEIGHT, THUMB_WIDTH
 from ui.widgets.scanned_pages_picker import ScannedPagesPicker
 
 TOTAL = 12
@@ -344,3 +345,29 @@ def test_changing_the_range_renders_only_what_is_missing(qtbot: QtBot) -> None:
 def test_dialog_builds_for_any_number_of_scanned_pages(qtbot: QtBot, scanned: list[int]) -> None:
     dialog = make(qtbot, scanned=scanned)
     assert (dialog.picker is not None) == bool(scanned)
+
+
+def _red_page(page: int, width: int, height: int) -> RenderedPage:
+    return RenderedPage(page, 1, width, height, b"\xff\x00\x00" * (width * height))
+
+
+def test_vertical_and_horizontal_thumbnails_are_centered_in_the_same_box(qtbot: QtBot) -> None:
+    dialog = make(qtbot)  # sin motor: las miniaturas se entregan a mano
+    picker = picker_of(dialog)
+    picker._show(1, _red_page(1, 96, 136), picker._cancel)  # vertical
+    picker._show(2, _red_page(2, 136, 96), picker._cancel)  # horizontal (captura de pantalla)
+    picker._show(5, _red_page(5, 300, 100), picker._cancel)  # muy apaisada
+    centers = {}
+    for page in (1, 2, 5):
+        icon = picker._items[page].icon()
+        assert icon.actualSize(picker.list.iconSize()) == QSize(THUMB_WIDTH, THUMB_HEIGHT)
+        image = icon.pixmap(picker.list.iconSize()).toImage()
+        rows = [
+            y
+            for y in range(image.height())
+            for x in range(image.width())
+            if image.pixelColor(x, y).red() > 200 and image.pixelColor(x, y).green() < 60
+        ]
+        centers[page] = (min(rows) + max(rows)) / 2
+    assert all(abs(center - THUMB_HEIGHT / 2) <= 1.5 for center in centers.values())
+    assert max(centers.values()) - min(centers.values()) <= 1.5  # todas en la misma línea central

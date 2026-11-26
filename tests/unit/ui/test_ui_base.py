@@ -48,7 +48,7 @@ def test_word_dialog_options_have_exact_labels_and_short_tooltips() -> None:
 
 
 def test_tooltip_shows_shortcut_only_when_it_exists() -> None:
-    assert strings_es.Ribbon.OPEN.tooltip_with_shortcut().endswith("(Ctrl+O)")
+    assert strings_es.Ribbon.CHANGE_PDF.tooltip_with_shortcut().endswith("(Ctrl+O)")
     assert strings_es.Ribbon.NEXT_PAGE.tooltip_with_shortcut() == strings_es.Ribbon.NEXT_PAGE.tooltip
 
 

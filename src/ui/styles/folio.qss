@@ -129,7 +129,8 @@ QToolButton#ribbonSymbolButton:disabled {
     color: #a8b3c2;
 }
 
-QToolButton#feedbackButton {
+QToolButton#feedbackButton,
+QToolButton#changePdfButton {
     padding: 4px 14px;
     border: 1px solid #cbd5e1;
     border-radius: 12px;
@@ -137,14 +138,20 @@ QToolButton#feedbackButton {
     color: #334155;
 }
 
-QToolButton#feedbackButton:hover {
+QToolButton#feedbackButton:hover,
+QToolButton#changePdfButton:hover {
     background-color: #e8effc;
     border-color: #93aef0;
     color: #1d4ed8;
 }
 
-QToolButton#feedbackButton:pressed {
+QToolButton#feedbackButton:pressed,
+QToolButton#changePdfButton:pressed {
     background-color: #d3e0fa;
+}
+QToolButton#changePdfButton:disabled {
+    background-color: #f1f5f9;
+    color: #a8b3c2;
 }
 
 QFrame#ribbonDivider {

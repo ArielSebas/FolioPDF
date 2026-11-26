@@ -39,7 +39,8 @@ class Ribbon:
     FEEDBACK: Final = ToolText("Sugerencias", "Cuéntanos una idea o un problema")
     NEEDS_DOCUMENT_TOOLTIP: Final = "Primero abre un PDF para usar esta herramienta"
 
-    OPEN: Final = ToolText("Abrir", "Abre un archivo PDF", "Ctrl+O")
+    CHANGE_PDF: Final = ToolText("Cambiar PDF", "Abre otro PDF y reemplaza el actual", "Ctrl+O")
+    OPERATION_RUNNING_TOOLTIP: Final = "Espera a que termine la operación en curso"
     PREVIOUS_PAGE: Final = ToolText("Anterior", "Va a la página anterior")
     NEXT_PAGE: Final = ToolText("Siguiente", "Va a la página siguiente")
     ZOOM_IN: Final = ToolText("Acercar", "Aumenta el tamaño de la página", "Ctrl++")
@@ -92,7 +93,7 @@ class Ribbon:
     )
 
     TOOLS: Final = (
-        OPEN, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH,
+        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH,
         MERGE, ADD_FILES, REMOVE_FILE,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,

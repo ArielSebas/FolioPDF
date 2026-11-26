@@ -41,10 +41,16 @@ def _same_in_all_states(pixmap: QPixmap) -> QIcon:
     return icon
 
 
-def fit_in_box(image: QImage, width: int, height: int) -> QPixmap:
+def fit_in_box(
+    image: QImage,
+    width: int,
+    height: int,
+    valign: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignBottom,
+) -> QPixmap:
     """``image`` escalada sin deformar en un lienzo transparente de tamaño fijo.
 
-    Centrada en horizontal y apoyada abajo: el número queda justo debajo de cualquier página.
+    Centrada en horizontal. En vertical, ``valign`` elige ``AlignBottom`` (por defecto: apoyada
+    abajo, así el número queda justo debajo de cualquier página), ``AlignVCenter`` o ``AlignTop``.
     """
     canvas = QPixmap(width, height)
     canvas.fill(Qt.GlobalColor.transparent)
@@ -55,7 +61,12 @@ def fit_in_box(image: QImage, width: int, height: int) -> QPixmap:
         inner_w, inner_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
     )
     x = (width - scaled.width()) // 2
-    y = height - scaled.height() - 1
+    if valign == Qt.AlignmentFlag.AlignVCenter:
+        y = (height - scaled.height()) // 2
+    elif valign == Qt.AlignmentFlag.AlignTop:
+        y = 1
+    else:
+        y = height - scaled.height() - 1
     painter = QPainter(canvas)
     painter.drawImage(x, y, scaled)
     painter.setPen(_PAGE_EDGE)

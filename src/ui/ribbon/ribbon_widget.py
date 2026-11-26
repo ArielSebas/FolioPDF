@@ -1,22 +1,25 @@
-"""Contenedor del Ribbon: cuatro pestañas y el botón "Sugerencias" a la derecha."""
+"""Contenedor del Ribbon: cuatro pestañas y, a la derecha, "Cambiar PDF" y "Sugerencias"."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QTabWidget, QWidget
 
 from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
 
+_CHANGE_PDF_ICON_PX = 18
+
 
 class RibbonWidget(QTabWidget):
     """Las pestañas van en el orden exacto de ``strings_es.Ribbon.TABS``.
 
-    "Sugerencias" es el widget de esquina derecha del ``QTabWidget``, así que se ve en las
-    cuatro pestañas (req. 14.2). Va dentro de un contenedor transparente con márgenes para
-    que se integre sobre la barra clara.
+    La esquina derecha del ``QTabWidget`` se ve en las cuatro pestañas (req. 14.2) y reúne
+    "Cambiar PDF" (solo con un documento abierto) y "Sugerencias". Va dentro de un contenedor
+    transparente con márgenes para que se integre sobre la barra clara.
     """
 
     feedback_requested = Signal()
+    open_requested = Signal()
 
     def __init__(
         self,
@@ -38,6 +41,14 @@ class RibbonWidget(QTabWidget):
         self.corner.setObjectName("ribbonCorner")
         corner_layout = QHBoxLayout(self.corner)
         corner_layout.setContentsMargins(8, 3, 10, 3)
+        self.change_pdf_button = RibbonToolButton(strings_es.Ribbon.CHANGE_PDF, "open")
+        self.change_pdf_button.setObjectName("changePdfButton")
+        self.change_pdf_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.change_pdf_button.setIconSize(QSize(_CHANGE_PDF_ICON_PX, _CHANGE_PDF_ICON_PX))
+        self.change_pdf_button.setMinimumWidth(0)
+        self.change_pdf_button.setVisible(False)  # sin documento, la bienvenida ya ofrece "Abrir PDF"
+        self.change_pdf_button.clicked.connect(self.open_requested)
+        corner_layout.addWidget(self.change_pdf_button)
         self.feedback_button = RibbonToolButton(strings_es.Ribbon.FEEDBACK)
         self.feedback_button.setObjectName("feedbackButton")
         self.feedback_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -50,9 +61,17 @@ class RibbonWidget(QTabWidget):
     def tab_titles(self) -> list[str]:
         return [self.tabText(index) for index in range(self.count())]
 
+    def set_document_open(self, document_open: bool) -> None:
+        """"Cambiar PDF" solo se ve cuando hay un documento abierto."""
+        self.change_pdf_button.setVisible(document_open)
+
     def set_tools_enabled(self, enabled: bool) -> None:
-        """Habilita o bloquea el contenido de las pestañas; "Sugerencias" siempre queda activo."""
+        """Habilita o bloquea el contenido de las pestañas y "Cambiar PDF" (con el motivo como
+        ayuda); "Sugerencias" siempre queda activo."""
         for index in range(self.count()):
             page = self.widget(index)
             if page is not None:
                 page.setEnabled(enabled)
+        self.change_pdf_button.set_blocked(
+            None if enabled else strings_es.Ribbon.OPERATION_RUNNING_TOOLTIP
+        )

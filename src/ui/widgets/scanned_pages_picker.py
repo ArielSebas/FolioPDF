@@ -280,7 +280,9 @@ class ScannedPagesPicker(QWidget):
         item = self._items.get(page)
         if item is None:
             return
-        item.setIcon(QIcon(fit_in_box(image, THUMB_WIDTH, THUMB_HEIGHT)))
+        # Centrada en vertical: las páginas horizontales no quedan pegadas abajo.
+        canvas = fit_in_box(image, THUMB_WIDTH, THUMB_HEIGHT, Qt.AlignmentFlag.AlignVCenter)
+        item.setIcon(QIcon(canvas))
         self._rendered.add(page)
 
     def loaded_thumbnails(self) -> int:
