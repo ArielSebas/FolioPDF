@@ -23,10 +23,21 @@ class OcrWord:
 
 
 @dataclass(frozen=True)
+class OcrLine:
+    """Línea real de texto según el motor: palabras unidas con un espacio y caja envolvente."""
+
+    text: str
+    box_px: BoundingBox
+
+
+@dataclass(frozen=True)
 class OcrPageResult:
+    """`lines` puede ir vacío (motores que no informan líneas): quien lo use debe caer a `words`."""
+
     page_index: int
     dpi: int
     words: tuple[OcrWord, ...]
+    lines: tuple[OcrLine, ...] = ()
 
 
 @dataclass(frozen=True)

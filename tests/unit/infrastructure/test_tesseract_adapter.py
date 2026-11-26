@@ -318,19 +318,21 @@ def test_grace_period_comes_from_config(base: Path) -> None:
 
 
 def test_parse_tsv_keeps_only_non_empty_words() -> None:
-    words = parse_tsv(SAMPLE_TSV)
+    words = parse_tsv(SAMPLE_TSV).words
     assert [w.text for w in words] == ["Hola", "mundo"]
     assert (words[1].box_px.left, words[1].box_px.right) == (760, 1200)
 
 
 def test_parse_tsv_header_only_returns_no_words() -> None:
-    assert parse_tsv(HEADER + "\n") == ()
+    parsed = parse_tsv(HEADER + "\n")
+    assert parsed.words == () and parsed.lines == ()
 
 
 def test_parse_tsv_accepts_windows_line_endings() -> None:
     text = "\r\n".join([HEADER, tsv_row(5, 10, 20, 30, 40, "áéñ")]) + "\r\n"
-    words = parse_tsv(text)
-    assert [w.text for w in words] == ["áéñ"]
+    parsed = parse_tsv(text)
+    assert [w.text for w in parsed.words] == ["áéñ"]
+    assert [line.text for line in parsed.lines] == ["áéñ"]
 
 
 @pytest.mark.parametrize(
@@ -348,3 +350,66 @@ def test_parse_tsv_accepts_windows_line_endings() -> None:
 def test_parse_tsv_rejects_malformed_output(text: str) -> None:
     with pytest.raises(ValueError):
         parse_tsv(text)
+
+
+def full_row(
+    block: int, par: int, line: int, word: int, left: int, top: int, width: int, height: int, text: str
+) -> str:
+    return "\t".join(
+        ["5", "1", str(block), str(par), str(line), str(word)]
+        + [str(left), str(top), str(width), str(height), "96", text]
+    )
+
+
+def test_parse_tsv_groups_words_into_lines_with_spaces_and_union_box() -> None:
+    parsed = parse_tsv(SAMPLE_TSV)
+    assert [line.text for line in parsed.lines] == ["Hola mundo"]
+    box = parsed.lines[0].box_px
+    assert (box.left, box.top, box.right, box.bottom) == (300, 400, 1200, 520)
+
+
+def test_parse_tsv_separates_blocks_paragraphs_and_lines() -> None:
+    text = "\n".join(
+        [
+            HEADER,
+            full_row(1, 1, 1, 1, 100, 100, 200, 50, "Ministerio"),
+            full_row(1, 1, 1, 2, 320, 110, 60, 60, "de"),
+            full_row(1, 1, 2, 1, 100, 200, 300, 50, "Educación"),
+            full_row(1, 2, 1, 1, 100, 400, 80, 40, "Párrafo"),
+            full_row(2, 1, 1, 1, 900, 120, 90, 45, "Bloque"),
+            full_row(2, 1, 1, 2, 1000, 120, 40, 45, "dos"),
+            full_row(2, 1, 1, 3, 1050, 120, 10, 45, "   "),
+            "",
+        ]
+    )
+    parsed = parse_tsv(text)
+    assert [line.text for line in parsed.lines] == [
+        "Ministerio de",
+        "Educación",
+        "Párrafo",
+        "Bloque dos",
+    ]
+    assert [w.text for w in parsed.words] == [
+        "Ministerio", "de", "Educación", "Párrafo", "Bloque", "dos"
+    ]
+    first = parsed.lines[0].box_px
+    assert (first.left, first.top, first.right, first.bottom) == (100, 100, 380, 170)
+    last = parsed.lines[3].box_px
+    assert (last.left, last.top, last.right, last.bottom) == (900, 120, 1040, 165)
+
+
+def test_parse_tsv_same_line_number_in_different_blocks_is_not_merged() -> None:
+    text = "\n".join(
+        [
+            HEADER,
+            full_row(1, 1, 1, 1, 100, 100, 50, 40, "uno"),
+            full_row(2, 1, 1, 1, 900, 100, 50, 40, "dos"),
+            "",
+        ]
+    )
+    assert [line.text for line in parse_tsv(text).lines] == ["uno", "dos"]
+
+
+def test_recognize_page_returns_lines_next_to_words(base: Path) -> None:
+    result = Env(base).recognize()
+    assert [line.text for line in result.lines] == ["Hola mundo"]  # type: ignore[attr-defined]

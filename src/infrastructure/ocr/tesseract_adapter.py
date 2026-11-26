@@ -13,12 +13,14 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass
+from typing import NamedTuple
 from pathlib import Path
 
 from application.cancellation import CancellationToken
 from application.ports.file_store import FileStorePort
 from application.ports.ocr_engine import (
     OcrAvailability,
+    OcrLine,
     OcrPageResult,
     OcrUnavailableReason,
     OcrWord,
@@ -158,10 +160,12 @@ class TesseractOcrAdapter:
         if outcome.exit_code != 0:
             raise self._page_error(page, f"código de salida {outcome.exit_code}")
         try:
-            words = parse_tsv(outcome.stdout.decode("utf-8", errors="replace"))
+            parsed = parse_tsv(outcome.stdout.decode("utf-8", errors="replace"))
         except ValueError as error:
             raise self._page_error(page, "salida de OCR no válida") from error
-        return OcrPageResult(page_index=page_index, dpi=dpi, words=words)
+        return OcrPageResult(
+            page_index=page_index, dpi=dpi, words=parsed.words, lines=parsed.lines
+        )
 
     def _page_error(self, page: int, cause: str) -> OcrPageError:
         # Solo número de página y causa técnica: nunca contenido del documento.
@@ -221,16 +225,26 @@ def _is_readable_non_empty(path: Path) -> bool:
         return False
 
 
-def parse_tsv(text: str) -> tuple[OcrWord, ...]:
-    """Convierte la salida ``tsv`` de Tesseract (12 columnas) en palabras con caja en píxeles.
+class ParsedTsv(NamedTuple):
+    """Palabras y líneas de una página, ambas en orden de lectura y con cajas en píxeles."""
 
-    Solo cuentan las filas de nivel 5 (palabra) con texto no vacío. Lanza ``ValueError`` si la
-    cabecera no es la esperada o una fila está mal formada.
+    words: tuple[OcrWord, ...]
+    lines: tuple[OcrLine, ...]
+
+
+def parse_tsv(text: str) -> ParsedTsv:
+    """Convierte la salida ``tsv`` de Tesseract (12 columnas) en palabras y líneas.
+
+    Solo cuentan las filas de nivel 5 (palabra) con texto no vacío. Las líneas agrupan esas
+    palabras por ``(block_num, par_num, line_num)`` conservando su orden: el texto une las
+    palabras con un espacio y la caja es el rectángulo que envuelve a todas. Lanza
+    ``ValueError`` si la cabecera no es la esperada o una fila está mal formada.
     """
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines or tuple(lines[0].rstrip("\r").split("\t")) != TSV_COLUMNS:
         raise ValueError("cabecera TSV inesperada")
     words: list[OcrWord] = []
+    grouped: dict[tuple[int, int, int], list[OcrWord]] = {}
     for line in lines[1:]:
         columns = line.split("\t")
         if len(columns) != len(TSV_COLUMNS):
@@ -244,10 +258,23 @@ def parse_tsv(text: str) -> tuple[OcrWord, ...]:
         width, height = int(columns[8]), int(columns[9])
         if left < 0 or top < 0 or width <= 0 or height <= 0:
             raise ValueError("caja TSV no válida")
-        words.append(
-            OcrWord(
-                text=word_text,
-                box_px=BoundingBox(left=left, top=top, right=left + width, bottom=top + height),
-            )
+        word = OcrWord(
+            text=word_text,
+            box_px=BoundingBox(left=left, top=top, right=left + width, bottom=top + height),
         )
-    return tuple(words)
+        words.append(word)
+        key = (int(columns[2]), int(columns[3]), int(columns[4]))
+        grouped.setdefault(key, []).append(word)
+    return ParsedTsv(tuple(words), tuple(_merge_line(members) for members in grouped.values()))
+
+
+def _merge_line(words: list[OcrWord]) -> OcrLine:
+    return OcrLine(
+        text=" ".join(word.text for word in words),
+        box_px=BoundingBox(
+            left=min(word.box_px.left for word in words),
+            top=min(word.box_px.top for word in words),
+            right=max(word.box_px.right for word in words),
+            bottom=max(word.box_px.bottom for word in words),
+        ),
+    )

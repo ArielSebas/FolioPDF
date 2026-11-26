@@ -7,7 +7,7 @@ import pymupdf
 import pytest
 
 from application.cancellation import ThreadingCancellationToken
-from application.ports.ocr_engine import OcrPageResult, OcrWord
+from application.ports.ocr_engine import OcrLine, OcrPageResult, OcrWord
 from application.ports.pdf_engine import TextLayerStyle
 from domain.errors import OperationCancelledError
 from domain.ocr_geometry import BoundingBox
@@ -253,3 +253,100 @@ def test_overlay_cancelled_writes_nothing(engine: PyMuPdfAdapter, folder: Path) 
                 handle, {0: layer(0, *HOLA), 1: layer(1, *HOLA)}, dest, ignore, CountdownToken(1)
             )
     assert not dest.exists()
+
+
+# --- Capa por líneas y páginas giradas -------------------------------------------------------
+
+LINE_TEXT = "Ministerio de Educacion Nacional"
+LINE_BOX = BoundingBox(left=300, top=400, right=1700, bottom=520)  # 72-408 pt de ancho, 96-124,8 pt de alto
+LINE_EXPECTED_PT = (300 * 72 / DPI, 400 * 72 / DPI, 1700 * 72 / DPI, 520 * 72 / DPI)
+
+
+def line_layer(lines: bool = True) -> OcrPageResult:
+    words = tuple(
+        OcrWord(text=part, box_px=LINE_BOX) for part in ("Ministerio", "de", "Educacion", "Nacional")
+    )
+    return OcrPageResult(
+        page_index=0,
+        dpi=DPI,
+        words=words,
+        lines=(OcrLine(text=LINE_TEXT, box_px=LINE_BOX),) if lines else (),
+    )
+
+
+def rotated_scan(path: Path, rotation: int) -> Path:
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_image(page.rect, stream=factory.scan_image_bytes())
+    page.set_rotation(rotation)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def ink_box(page: pymupdf.Page) -> tuple[int, int, int, int]:
+    """Caja de los píxeles oscuros (x0, y0, x1, y1) de la página tal como se ve."""
+    pixmap = page.get_pixmap(dpi=72)
+    width, channels, samples = pixmap.width, pixmap.n, pixmap.samples
+    xs: list[int] = []
+    ys: list[int] = []
+    for y in range(pixmap.height):
+        for x in range(width):
+            if samples[(y * width + x) * channels] < 128:
+                xs.append(x)
+                ys.append(y)
+    assert xs, "la página no tiene tinta"
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_visible_line_text_is_inside_its_box_and_not_clipped(
+    engine: PyMuPdfAdapter, folder: Path, rotation: int
+) -> None:
+    source = rotated_scan(folder / "girado.pdf", rotation)
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: line_layer()})
+    with pymupdf.open(str(dest)) as result:
+        page = result[0]
+        assert page.rotation == rotation and page.get_image_info() == []
+        assert LINE_TEXT in " ".join(page.get_text("text").split())  # línea completa, con espacios
+        left, top, right, bottom = LINE_EXPECTED_PT
+        x0, y0, x1, y1 = ink_box(page)
+        assert x0 >= left - 4 and x1 <= right + 4  # la tinta cabe en la caja (en horizontal)
+        assert y0 >= top - 4 and y1 <= bottom + 4  # y en vertical
+        assert (x1 - x0) >= 0.7 * (right - left)  # y ocupa la caja, no queda encogida
+        assert x1 <= page.rect.width and y1 <= page.rect.height
+
+
+def test_visible_style_writes_one_fragment_per_line_not_per_word(
+    engine: PyMuPdfAdapter, folder: Path
+) -> None:
+    source = factory.make_scanned_pdf(folder / "escaneado.pdf", pages=1)
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: line_layer()})
+    with pymupdf.open(str(dest)) as result:
+        assert [span["text"] for span in _spans(result[0])] == [LINE_TEXT]
+
+
+def test_visible_style_without_lines_falls_back_to_words(engine: PyMuPdfAdapter, folder: Path) -> None:
+    source = factory.make_scanned_pdf(folder / "escaneado.pdf", pages=1)
+    dest = folder / "visible.pdf"
+    apply_visible(engine, source, dest, {0: line_layer(lines=False)})
+    with pymupdf.open(str(dest)) as result:
+        assert len(_spans(result[0])) == 4
+        assert result[0].get_image_info() == []
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_invisible_style_stays_per_word_and_searchable(
+    engine: PyMuPdfAdapter, folder: Path, rotation: int
+) -> None:
+    source = rotated_scan(folder / "girado.pdf", rotation)
+    dest = folder / "buscable.pdf"
+    apply(engine, source, dest, {0: line_layer()})
+    with pymupdf.open(str(dest)) as result:
+        page = result[0]
+        assert len(page.get_images()) == 1  # la imagen se conserva
+        assert b" 3 Tr" in page.read_contents()  # texto invisible
+        assert page.search_for("Educacion")
+        assert len(_spans(page)) == 4  # una escritura por palabra, no por línea

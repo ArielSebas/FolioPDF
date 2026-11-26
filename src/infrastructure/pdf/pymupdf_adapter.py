@@ -33,7 +33,7 @@ from domain.errors import (
     UnexpectedError,
 )
 from domain.file_policy import InputProblem
-from domain.ocr_geometry import px_to_pt
+from domain.ocr_geometry import BoundingBox, px_to_pt
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
 
@@ -335,24 +335,34 @@ def _remove_images(page: pymupdf.Page) -> None:
 
 
 def _write_text(page: pymupdf.Page, layer: OcrPageResult, style: TextLayerStyle) -> None:
+    """Escribe la capa de texto. Visible: una línea por ``insert_text`` (con espacios normales,
+    para que ``pdf2docx`` no una las palabras); invisible o sin líneas: palabra por palabra."""
     visible = style is TextLayerStyle.VISIBLE_REPLACING_IMAGE
+    if visible and layer.lines:
+        fragments: list[tuple[str, BoundingBox]] = [(line.text, line.box_px) for line in layer.lines]
+    else:
+        fragments = [(word.text, word.box_px) for word in layer.words]
     rotation = int(page.rotation)
     derotate = page.derotation_matrix
-    for word in layer.words:
-        text = word.text.strip().encode("latin-1", errors="replace").decode("latin-1")
+    for raw, box_px in fragments:
+        text = raw.strip().encode("latin-1", errors="replace").decode("latin-1")
         if not text:
             continue
-        box = px_to_pt(word.box_px, layer.dpi)  # coordenadas de la página tal como se ve
+        box = px_to_pt(box_px, layer.dpi)  # coordenadas de la página tal como se ve
         height = max(box.bottom - box.top, 1.0)
         fontsize = max(height * 0.85, 1.0)
         origin = pymupdf.Point(box.left, box.bottom - height * 0.2) * derotate
         morph = None
-        if rotation == 0:
-            natural = pymupdf.get_text_length(text, fontname="helv", fontsize=fontsize)
-            width = box.right - box.left
-            if natural > 0 and width > 0:
+        natural = pymupdf.get_text_length(text, fontname="helv", fontsize=fontsize)
+        width = box.right - box.left
+        if natural > 0 and width > 0:
+            if rotation == 0:
                 factor = min(max(width / natural, 0.1), 10.0)
                 morph = (origin, pymupdf.Matrix(factor, 1))
+            elif natural > width:
+                # Con la página girada ``morph`` no estira a lo largo del texto: se reduce la
+                # letra para que una línea larga no se salga de la página.
+                fontsize = max(fontsize * width / natural, 1.0)
         page.insert_text(
             origin,
             text,
@@ -360,10 +370,9 @@ def _write_text(page: pymupdf.Page, layer: OcrPageResult, style: TextLayerStyle)
             fontsize=fontsize,
             render_mode=0 if visible else 3,
             color=(0, 0, 0),
-            rotate=(360 - rotation) % 360,
+            rotate=rotation,  # el texto gira como la página para verse derecho
             morph=morph,
         )
-
 
 def _save(document: pymupdf.Document, dest: Path) -> None:
     document.save(str(dest), garbage=1, deflate=True)
