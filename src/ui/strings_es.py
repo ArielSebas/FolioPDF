@@ -132,23 +132,6 @@ class Viewer:
     PAGE_RANGE_HINT: Final = "El documento tiene {total} páginas"
 
 
-class OcrOptions:
-    TITLE: Final = "Opciones de conversión a Word"
-    AUTO: Final = ToolText(
-        "Automático (recomendado)",
-        "Reconoce el texto solo en las páginas escaneadas. Es lo más rápido.",
-    )
-    FORCE: Final = ToolText(
-        "Forzar OCR",
-        "Reconoce el texto en todas las páginas con contenido. Es más lento.",
-    )
-    DISABLED: Final = ToolText(
-        "Sin OCR",
-        "No reconoce texto. Las páginas escaneadas quedarán como imágenes.",
-    )
-    OPTIONS: Final = (AUTO, FORCE, DISABLED)
-
-
 class Dialogs:
     ACCEPT: Final = "Aceptar"
     CANCEL: Final = "Cancelar"
@@ -216,12 +199,35 @@ class OcrUnavailableDialog:
 
 
 class WordDialog:
+    TITLE: Final = "Opciones de conversión a Word"
+    ANALYZING: Final = "Buscando páginas escaneadas…"
     RANGE_LABEL: Final = "Páginas (vacío = todas):"
-    SCANNED_WARNING: Final = (
-        "Hay {count} páginas escaneadas. Sin OCR quedarán como imágenes en el documento de Word."
+    SCANNED_INTRO_ONE: Final = "Este PDF tiene 1 página escaneada (es una imagen)."
+    SCANNED_INTRO: Final = "Este PDF tiene {count} páginas escaneadas (son imágenes)."
+    OPTION_OCR: Final = ToolText(
+        "Convertir a texto editable (OCR)",
+        "Reconoce el texto de las páginas escaneadas para poder editarlo en Word.",
     )
-    CONFIRM_TITLE: Final = "Páginas escaneadas"
-    CONFIRM_TEXT: Final = "Las páginas escaneadas no tendrán texto editable. ¿Quieres continuar?"
+    OPTION_KEEP: Final = ToolText(
+        "Mantener todas las páginas escaneadas como imagen",
+        "Las páginas escaneadas llegan a Word como imagen, sin reconocer texto. Es lo más rápido.",
+    )
+    PICKER_HINT: Final = (
+        "Quita la marca de las páginas que quieras dejar como imagen, "
+        "por ejemplo cédulas, fotos o capturas."
+    )
+    PICKER_COUNT: Final = "{selected} de {total} se convertirán a texto"
+    PICKER_EMPTY: Final = "No hay páginas escaneadas en ese rango."
+    MARK_ALL: Final = ToolText("Marcar todas", "Convierte a texto todas las páginas escaneadas")
+    UNMARK_ALL: Final = ToolText("Desmarcar todas", "Deja todas las páginas escaneadas como imagen")
+    PICKER_CAPTION: Final = "Página {page}"
+    PICKER_ITEM_TOOLTIP: Final = "Marcada: se convierte a texto. Sin marca: queda como imagen."
+    ADVANCED: Final = "Opciones avanzadas"
+    FORCE_OCR: Final = ToolText(
+        "Forzar OCR en todas las páginas",
+        "Para PDF con texto defectuoso: reconoce el texto de todas las páginas. Es más lento.",
+    )
+    FORCE_OCR_NOTE: Final = "Se reconocerá el texto de todas las páginas del rango."
     CONTINUE: Final = "Continuar"
     CONVERT: Final = "Convertir"
 

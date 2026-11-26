@@ -1,72 +1,66 @@
-"""Opciones de conversión a Word: modo de OCR y rango opcional."""
+"""Opciones de conversión a Word: qué hacer con las páginas escaneadas y rango opcional.
+
+Sin páginas escaneadas solo se pide el rango. Con páginas escaneadas se ofrecen dos caminos
+claros (convertir a texto con OCR o dejarlas como imagen) y, si se elige OCR, una cuadrícula de
+miniaturas para destildar las páginas que deben quedar como imagen (cédulas, fotos, capturas).
+"Forzar OCR en todas las páginas" vive en "Opciones avanzadas", colapsado por defecto.
+"""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Sequence
+from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QRadioButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from application.messages_es import MessageCatalog
+from application.ports.pdf_engine import PdfEnginePort
 from domain.errors import FolioError
 from domain.ocr_selection import OcrMode
 from domain.page_range import parse_page_ranges
 from ui import strings_es
-
-_MODE_ORDER = (OcrMode.AUTO, OcrMode.FORCE_OCR, OcrMode.DISABLED)
+from ui.dialogs.word_choice import WordChoice
+from ui.widgets.scanned_pages_picker import ScannedPagesPicker
 
 
 class WordOptionsDialog(QDialog):
-    """"Automático (recomendado)" viene seleccionado (req. 6.4).
-
-    ``scanned_page_count`` es el número de páginas escaneadas detectadas (``None`` si se
-    desconoce). Con "Sin OCR" y páginas escaneadas se avisa antes de convertir; ``confirm``
-    se puede inyectar para probar sin cuadros modales.
-    """
+    """``scanned_pages`` son los índices base 0 de las páginas escaneadas de todo el documento
+    (vacío = ninguna: no se muestra el selector). ``engine`` y ``source`` sirven para las
+    miniaturas; sin ellos el selector funciona igual, con marcadores grises."""
 
     def __init__(
         self,
         total_pages: int,
-        scanned_page_count: int | None = None,
+        scanned_pages: Sequence[int] = (),
         *,
+        engine: PdfEnginePort | None = None,
+        source: Path | None = None,
         catalog: MessageCatalog | None = None,
-        confirm: Callable[[], bool] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        text = strings_es.WordDialog
         self._total = total_pages
-        self._scanned = scanned_page_count or 0
+        self._scanned = sorted(set(scanned_pages))
         self._catalog = catalog if catalog is not None else MessageCatalog()
-        self._confirm = confirm if confirm is not None else self._ask_confirmation
-        self.setWindowTitle(strings_es.OcrOptions.TITLE)
+        self.setWindowTitle(text.TITLE)
         self.setModal(True)
+        self.setMinimumWidth(560 if self._scanned else 420)
 
         layout = QVBoxLayout(self)
-        self.radios: dict[OcrMode, QRadioButton] = {}
-        self._group = QButtonGroup(self)
-        for mode, option in zip(_MODE_ORDER, strings_es.OcrOptions.OPTIONS, strict=True):
-            radio = QRadioButton(option.label)
-            radio.setToolTip(option.tooltip)
-            radio.setChecked(mode is OcrMode.AUTO)
-            self._group.addButton(radio)
-            self.radios[mode] = radio
-            layout.addWidget(radio)
 
-        self.warning_label = QLabel(strings_es.WordDialog.SCANNED_WARNING.format(count=self._scanned))
-        self.warning_label.setObjectName("errorText")
-        self.warning_label.setWordWrap(True)
-        self.warning_label.setVisible(False)
-        layout.addWidget(self.warning_label)
-
-        layout.addWidget(QLabel(strings_es.WordDialog.RANGE_LABEL))
+        layout.addWidget(QLabel(text.RANGE_LABEL))
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText(strings_es.Ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
@@ -79,30 +73,96 @@ class WordOptionsDialog(QDialog):
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
 
+        self.ocr_radio: QRadioButton | None = None
+        self.keep_radio: QRadioButton | None = None
+        self.picker: ScannedPagesPicker | None = None
+        if self._scanned:
+            count = len(self._scanned)
+            intro = QLabel(text.SCANNED_INTRO_ONE if count == 1 else text.SCANNED_INTRO.format(count=count))
+            intro.setWordWrap(True)
+            layout.addWidget(intro)
+            self.ocr_radio = QRadioButton(text.OPTION_OCR.label)
+            self.ocr_radio.setToolTip(text.OPTION_OCR.tooltip)
+            self.ocr_radio.setChecked(True)
+            self.keep_radio = QRadioButton(text.OPTION_KEEP.label)
+            self.keep_radio.setToolTip(text.OPTION_KEEP.tooltip)
+            self._group = QButtonGroup(self)
+            self._group.addButton(self.ocr_radio)
+            self._group.addButton(self.keep_radio)
+            layout.addWidget(self.ocr_radio)
+            layout.addWidget(self.keep_radio)
+            self.picker = ScannedPagesPicker(engine, source, self._scanned)
+            layout.addWidget(self.picker, 1)
+            self._group.buttonToggled.connect(lambda *_: self._refresh_state())
+            self.range_edit.textChanged.connect(lambda _text: self._on_range_changed())
+
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText(text.ADVANCED)
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setChecked(False)
+        self.advanced_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.advanced_toggle.setAutoRaise(True)
+        layout.addWidget(self.advanced_toggle)
+        self.advanced_box = QWidget()
+        advanced_layout = QVBoxLayout(self.advanced_box)
+        advanced_layout.setContentsMargins(18, 0, 0, 0)
+        self.force_check = QCheckBox(text.FORCE_OCR.label)
+        self.force_check.setToolTip(text.FORCE_OCR.tooltip)
+        advanced_layout.addWidget(self.force_check)
+        self.force_note = QLabel(text.FORCE_OCR_NOTE)
+        self.force_note.setObjectName("hintText")
+        self.force_note.setWordWrap(True)
+        advanced_layout.addWidget(self.force_note)
+        self.advanced_box.setVisible(False)
+        layout.addWidget(self.advanced_box)
+
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         cancel = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
         if ok is not None:
-            ok.setText(strings_es.WordDialog.CONVERT)
+            ok.setText(text.CONVERT)
         if cancel is not None:
             cancel.setText(strings_es.Dialogs.CANCEL)
         layout.addWidget(self.buttons)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        self._group.buttonToggled.connect(lambda *_: self._refresh_warning())
+        self.advanced_toggle.toggled.connect(self._toggle_advanced)
+        self.force_check.toggled.connect(lambda _checked: self._refresh_state())
+        self._refresh_state()
+
+    # -- resultado ----------------------------------------------------------------------------
+
+    @property
+    def force_ocr(self) -> bool:
+        return self.force_check.isChecked()
 
     @property
     def ocr_mode(self) -> OcrMode:
-        for mode, radio in self.radios.items():
-            if radio.isChecked():
-                return mode
-        return OcrMode.AUTO
+        return OcrMode.FORCE_OCR if self.force_ocr else OcrMode.AUTO
 
     def range_text(self) -> str:
         """Rango escrito; vacío significa todas las páginas."""
         return self.range_edit.text().strip()
+
+    def scanned_in_range(self) -> list[int]:
+        """Páginas escaneadas del rango actual (base 0)."""
+        return self.picker.visible_pages() if self.picker is not None else []
+
+    def keep_as_image(self) -> frozenset[int]:
+        """Páginas escaneadas del rango que quedan como imagen sin OCR."""
+        if self.force_ocr or self.picker is None or self.keep_radio is None:
+            return frozenset()
+        if self.keep_radio.isChecked():
+            return frozenset(self.picker.visible_pages())
+        return self.picker.keep_as_image()
+
+    def choice(self) -> WordChoice:
+        return WordChoice(self.ocr_mode, self.range_text() or None, self.keep_as_image())
+
+    # -- comportamiento ------------------------------------------------------------------------
 
     def accept(self) -> None:
         text = self.range_text()
@@ -113,20 +173,44 @@ class WordOptionsDialog(QDialog):
                 self.error_label.setText(self._catalog.message_for(error))
                 return
         self.error_label.clear()
-        if self.ocr_mode is OcrMode.DISABLED and self._scanned > 0 and not self._confirm():
-            return
+        self._stop_thumbnails()
         super().accept()
 
-    def _refresh_warning(self) -> None:
-        self.warning_label.setVisible(self.ocr_mode is OcrMode.DISABLED and self._scanned > 0)
+    def done(self, result: int) -> None:
+        self._stop_thumbnails()
+        super().done(result)
 
-    def _ask_confirmation(self) -> bool:
-        text = strings_es.WordDialog
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle(text.CONFIRM_TITLE)
-        box.setText(text.CONFIRM_TEXT)
-        proceed = box.addButton(text.CONTINUE, QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(strings_es.Dialogs.CANCEL, QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        return box.clickedButton() is proceed
+    def _stop_thumbnails(self) -> None:
+        if self.picker is not None:
+            self.picker.shutdown()
+
+    def _toggle_advanced(self, expanded: bool) -> None:
+        self.advanced_box.setVisible(expanded)
+        self.advanced_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
+    def _on_range_changed(self) -> None:
+        """Muestra solo las escaneadas del rango. Mientras el texto no sea un rango válido
+        se mantiene la lista anterior (por ejemplo, a medio escribir "1-")."""
+        if self.picker is None:
+            return
+        text = self.range_text()
+        if not text:
+            self.picker.set_visible_pages(None)
+            return
+        try:
+            indices = parse_page_ranges(text, self._total)
+        except FolioError:
+            return
+        self.picker.set_visible_pages(indices)
+
+    def _refresh_state(self) -> None:
+        forced = self.force_ocr
+        self.force_note.setVisible(forced)
+        if self.ocr_radio is None or self.keep_radio is None or self.picker is None:
+            return
+        self.ocr_radio.setEnabled(not forced)
+        self.keep_radio.setEnabled(not forced)
+        self.picker.setEnabled(not forced)
+        self.picker.setVisible(self.ocr_radio.isChecked())

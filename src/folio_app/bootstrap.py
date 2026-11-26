@@ -28,6 +28,7 @@ from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.process import SubprocessRunnerPort
 from application.ports.system import ClockPort, SleeperPort, UrlOpenerPort
+from application.use_cases.analyze_scanned_pages import AnalyzeScannedPages
 from application.use_cases.cleanup_orphans import CleanupOrphans
 from application.use_cases.convert_to_word import ConvertToWord
 from application.use_cases.delete_pages import DeletePages
@@ -102,6 +103,7 @@ class AppContainer:
     split: SplitPdf
     rotate: RotatePages
     convert_to_word: ConvertToWord
+    analyze_scanned_pages: AnalyzeScannedPages
     make_searchable: MakeSearchablePdf
     pdf_to_images: PdfToImages
     images_to_pdf: ImagesToPdf
@@ -206,6 +208,7 @@ def build_container(
         split=SplitPdf(validator, engine, files, config),
         rotate=RotatePages(validator, engine, files, config),
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),
+        analyze_scanned_pages=AnalyzeScannedPages(validator, engine, config),
         make_searchable=MakeSearchablePdf(validator, engine, ocr, files, config),
         pdf_to_images=PdfToImages(validator, engine, images, files, config),
         images_to_pdf=ImagesToPdf(images, files, config),

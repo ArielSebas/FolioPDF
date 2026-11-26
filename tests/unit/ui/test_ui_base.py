@@ -33,13 +33,18 @@ def test_needs_document_tooltip_fits_the_limit() -> None:
     assert len(strings_es.Ribbon.NEEDS_DOCUMENT_TOOLTIP) <= strings_es.RIBBON_TOOLTIP_MAX_CHARS
 
 
-def test_ocr_options_have_exact_labels_and_short_tooltips() -> None:
-    labels = [option.label for option in strings_es.OcrOptions.OPTIONS]
-    assert labels == ["Automático (recomendado)", "Forzar OCR", "Sin OCR"]
-    assert all(
-        0 < len(option.tooltip) <= strings_es.OCR_TOOLTIP_MAX_CHARS
-        for option in strings_es.OcrOptions.OPTIONS
-    )
+def test_word_dialog_options_have_exact_labels_and_short_tooltips() -> None:
+    text = strings_es.WordDialog
+    options = (text.OPTION_OCR, text.OPTION_KEEP, text.FORCE_OCR, text.MARK_ALL, text.UNMARK_ALL)
+    assert [option.label for option in options] == [
+        "Convertir a texto editable (OCR)",
+        "Mantener todas las páginas escaneadas como imagen",
+        "Forzar OCR en todas las páginas",
+        "Marcar todas",
+        "Desmarcar todas",
+    ]
+    assert text.ADVANCED == "Opciones avanzadas"
+    assert all(0 < len(option.tooltip) <= strings_es.OCR_TOOLTIP_MAX_CHARS for option in options)
 
 
 def test_tooltip_shows_shortcut_only_when_it_exists() -> None:

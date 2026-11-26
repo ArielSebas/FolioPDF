@@ -452,3 +452,67 @@ def test_every_notice_has_a_clean_spanish_message() -> None:
     for notice in ResultNotice:
         text = catalog.notice_message(notice)
         assert text and notice.value not in text
+
+
+# --- keep_as_image (selector de páginas escaneadas) ---------------------------------------------
+
+
+def test_request_keeps_no_pages_as_image_by_default() -> None:
+    assert WordRequest(SRC, OUT).keep_as_image == frozenset()
+
+
+def test_keep_as_image_pages_never_reach_the_ocr_engine_and_keep_their_image() -> None:
+    env = Env([T, S, S, S, T])
+    result = env.run_word(keep_as_image=frozenset({2}))
+    assert env.ocr_pages_calls() == [1, 3]  # recognize_page no se llama para la página 2
+    assert env.log.names("pdf.render_page_png") == ["pdf.render_page_png:1", "pdf.render_page_png:3"]
+    assert env.docx.ocr_pages_calls == [frozenset({1, 3})]
+    assert env.docx.calls[0][2] == (0, 1, 2, 3, 4)  # el Word incluye todas las páginas
+    assert result.notices == ()  # type: ignore[attr-defined]
+
+
+def test_keep_as_image_pages_get_no_text_layer_in_the_temporary_pdf() -> None:
+    env = Env([S, S, S])
+    seen: dict[str, list[bool]] = {}
+    original = env.docx.convert
+
+    def spy(source: Path, *args: object, **kwargs: object) -> None:
+        seen["layers"] = [page.has_text_layer for page in env.pages(source)]
+        original(source, *args, **kwargs)  # type: ignore[arg-type]
+
+    env.docx.convert = spy  # type: ignore[method-assign]
+    env.run_word(keep_as_image=frozenset({1}))
+    assert seen["layers"] == [True, False, True]
+
+
+def test_keeping_every_scanned_page_as_image_skips_ocr_entirely_without_notice() -> None:
+    env = Env([T, S, S], availability=OcrAvailability(False, OcrUnavailableReason.NOT_INSTALLED))
+    result = env.run_word(keep_as_image=frozenset({1, 2}))
+    assert env.log.names("ocr.") == []  # ni siquiera se comprueba si Tesseract está instalado
+    assert env.docx.calls[0][0] == SRC  # se convierte el PDF original, sin temporal de OCR
+    assert result.notices == ()  # type: ignore[attr-defined]  # decisión explícita: sin aviso
+    assert OUT in env.files.files
+
+
+def test_keep_as_image_also_applies_in_force_ocr_mode() -> None:
+    env = Env([T, S, T])
+    env.run_word(mode=OcrMode.FORCE_OCR, keep_as_image=frozenset({0}))
+    assert env.ocr_pages_calls() == [1, 2]
+
+
+def test_keep_as_image_outside_the_range_is_ignored() -> None:
+    env = Env([S, S, S])
+    env.run_word(range_text="1-2", keep_as_image=frozenset({2}))
+    assert env.ocr_pages_calls() == [0, 1]
+
+
+def test_continue_without_ocr_retry_still_works_with_keep_as_image() -> None:
+    env = Env([T, S, S], availability=OcrAvailability(False, OcrUnavailableReason.NOT_INSTALLED))
+    with pytest.raises(OcrUnavailableError):
+        env.run_word(keep_as_image=frozenset({1}))  # la página 2 sí necesita OCR
+    env.log.entries.clear()
+    result = env.run_word(
+        mode=OcrMode.DISABLED, completed_without_ocr=True, keep_as_image=frozenset({1})
+    )
+    assert env.log.names("ocr.") == []
+    assert result.notices == (ResultNotice.COMPLETED_WITHOUT_OCR,)  # type: ignore[attr-defined]

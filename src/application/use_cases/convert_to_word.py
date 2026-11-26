@@ -33,6 +33,9 @@ class WordRequest:
 
     ``completed_without_ocr=True`` es el reintento tras "Continuar sin OCR": fuerza ``DISABLED``
     y añade el aviso final de que no hubo reconocimiento de texto.
+    ``keep_as_image`` son índices base 0 de páginas que no reciben OCR y llegan al Word como
+    imagen original (por ejemplo, una cédula o una foto). Es una decisión explícita: no genera
+    el aviso de "páginas escaneadas sin texto".
     """
 
     source: Path
@@ -41,6 +44,7 @@ class WordRequest:
     mode: OcrMode = OcrMode.AUTO
     completed_without_ocr: bool = False
     overwrite: bool = False
+    keep_as_image: frozenset[int] = frozenset()
 
 
 class ConvertToWord:
@@ -90,7 +94,7 @@ class ConvertToWord:
                     notices.append(ResultNotice.COMPLETED_WITHOUT_OCR)
                 elif mode is OcrMode.DISABLED and PageClass.SCANNED in classes.values():
                     notices.append(ResultNotice.SCANNED_PAGES_MAY_BE_IMAGES)
-                ocr_pages = select_pages_for_ocr(mode, classes)
+                ocr_pages = select_pages_for_ocr(mode, classes, request.keep_as_image)
                 layers = self._pipeline.recognize(doc, ocr_pages, tracker, token)
                 tracker.set_overlay_units(len(layers))
                 if layers:

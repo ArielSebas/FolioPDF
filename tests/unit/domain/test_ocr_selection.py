@@ -5,6 +5,7 @@ from domain.ocr_selection import (
     OcrMode,
     OperationKind,
     offered_ocr_fallbacks,
+    scanned_pages_in,
     select_pages_for_ocr,
 )
 from domain.scan_policy import PageClass
@@ -39,3 +40,25 @@ def test_word_and_other_operations_offer_continue_without_ocr_and_cancel() -> No
 
 def test_make_searchable_only_offers_cancel() -> None:
     assert offered_ocr_fallbacks(OperationKind.MAKE_SEARCHABLE) == frozenset({OcrFallback.CANCEL})
+
+
+def test_keep_as_image_pages_never_receive_ocr_in_auto_mode() -> None:
+    assert select_pages_for_ocr(OcrMode.AUTO, CLASSES, frozenset({1})) == [4]
+    assert select_pages_for_ocr(OcrMode.AUTO, CLASSES, frozenset({1, 4})) == []
+
+
+def test_keep_as_image_also_excludes_pages_in_force_ocr_mode() -> None:
+    assert select_pages_for_ocr(OcrMode.FORCE_OCR, CLASSES, frozenset({0, 4})) == [1, 3]
+
+
+def test_keep_as_image_ignores_pages_that_are_not_candidates() -> None:
+    assert select_pages_for_ocr(OcrMode.AUTO, CLASSES, frozenset({0, 2, 99})) == [1, 4]
+    assert select_pages_for_ocr(OcrMode.DISABLED, CLASSES, frozenset({1})) == []
+
+
+def test_scanned_pages_in_filters_by_class_and_range() -> None:
+    assert scanned_pages_in(CLASSES) == [1, 4]
+    assert scanned_pages_in(CLASSES, [0, 1, 2]) == [1]
+    assert scanned_pages_in(CLASSES, range(2, 5)) == [4]
+    assert scanned_pages_in(CLASSES, []) == []
+    assert scanned_pages_in({}, [1, 2]) == []

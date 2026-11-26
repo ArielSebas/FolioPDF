@@ -8,7 +8,7 @@ from __future__ import annotations
 from hypothesis import given
 from hypothesis import strategies as st
 
-from domain.ocr_selection import OcrMode, select_pages_for_ocr
+from domain.ocr_selection import OcrMode, scanned_pages_in, select_pages_for_ocr
 from domain.scan_policy import PageClass
 
 CLASS_MAPS = st.dictionaries(
@@ -47,3 +47,27 @@ def test_property_24_result_is_sorted_unique_in_range_and_never_empty_pages(
     assert result == sorted(set(result))
     assert set(result) <= set(classes)
     assert all(classes[page] is not PageClass.EMPTY for page in result)
+
+
+@given(
+    classes=CLASS_MAPS,
+    mode=st.sampled_from(list(OcrMode)),
+    keep=st.frozensets(st.integers(0, 100_000), max_size=100),
+)
+def test_property_24_keep_as_image_only_removes_pages_from_the_selection(
+    classes: dict[int, PageClass], mode: OcrMode, keep: frozenset[int]
+) -> None:
+    base = select_pages_for_ocr(mode, classes)
+    result = select_pages_for_ocr(mode, classes, keep)
+    assert result == [page for page in base if page not in keep]
+    assert not set(result) & keep
+
+
+@given(classes=CLASS_MAPS, pages=st.sets(st.integers(0, 100_000), max_size=100))
+def test_property_24_scanned_pages_in_is_the_scanned_subset_of_the_range(
+    classes: dict[int, PageClass], pages: set[int]
+) -> None:
+    result = scanned_pages_in(classes, pages)
+    assert result == sorted(set(result))
+    assert set(result) == {p for p, c in classes.items() if c is PageClass.SCANNED and p in pages}
+    assert scanned_pages_in(classes) == select_pages_for_ocr(OcrMode.AUTO, classes)

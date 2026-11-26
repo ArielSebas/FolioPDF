@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfEnginePort
 from domain.images import ImageExportOptions
-from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
+from domain.ocr_selection import OcrFallback, OperationKind
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog, LockedChoice, LockedDialog
 from ui.dialogs.feedback_dialog import FeedbackDialog
@@ -18,6 +18,7 @@ from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
 from ui.dialogs.range_preview_dialog import PreviewMode, RangePreviewDialog
+from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
@@ -97,12 +98,19 @@ class QtDialogs:
         finally:
             _dispose(dialog)
 
-    def word_options(self, total_pages: int) -> tuple[OcrMode, str | None] | None:
-        dialog = WordOptionsDialog(total_pages, catalog=self._catalog, parent=self._parent)
+    def word_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> WordChoice | None:
+        dialog = WordOptionsDialog(
+            total_pages,
+            scanned_pages,
+            engine=self._engine,
+            source=source,
+            catalog=self._catalog,
+            parent=self._parent,
+        )
         try:
-            if not dialog.exec():
-                return None
-            return dialog.ocr_mode, dialog.range_text() or None
+            return dialog.choice() if dialog.exec() else None
         finally:
             _dispose(dialog)
 

@@ -17,6 +17,11 @@ from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
 from application.ports.file_store import FileStorePort
 from application.progress import ProgressCallback
+from application.use_cases.analyze_scanned_pages import (
+    AnalyzeScannedPages,
+    ScanAnalysis,
+    ScanAnalysisRequest,
+)
 from application.use_cases.common import OperationResult, range_errors_with_total
 from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
@@ -37,6 +42,7 @@ from domain.paths import alternative_name
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.range_preview_dialog import PreviewMode
+from ui.dialogs.word_choice import WordChoice
 from ui.main_window import MainWindow
 from ui.workers.operation_signals import ErrorInfo
 from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, QtOperationRunner
@@ -64,6 +70,8 @@ class UseCases(Protocol):
     @property
     def convert_to_word(self) -> ConvertToWord: ...
     @property
+    def analyze_scanned_pages(self) -> AnalyzeScannedPages: ...
+    @property
     def make_searchable(self) -> MakeSearchablePdf: ...
     @property
     def pdf_to_images(self) -> PdfToImages: ...
@@ -86,7 +94,9 @@ class Dialogs(Protocol):
     def choose_folder(self, title: str, start: Path) -> Path | None: ...
     def pick_pdfs(self) -> list[Path]: ...
     def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None: ...
-    def word_options(self, total_pages: int) -> tuple[OcrMode, str | None] | None: ...
+    def word_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> WordChoice | None: ...
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
     def locked(self, message: str) -> LockedChoice: ...
@@ -286,13 +296,56 @@ class OperationController(QObject):
         )
 
     def to_word(self) -> None:
+        """Primero averigua (en segundo plano, cancelable) qué páginas son escaneadas; con ese
+        dato abre el diálogo de opciones y, si la persona acepta, lanza la conversión."""
         source = self._window.document_path
         if source is None:
             return
-        options = self._dialogs.word_options(self._window.total_pages)
-        if options is None:
+        if self._current is not None:
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
             return
-        mode, range_text = options
+        use_case = self._cases.analyze_scanned_pages
+        self._window.begin_progress(strings_es.WordDialog.ANALYZING)
+        self._window.set_operation_running(True)
+
+        def job(progress: ProgressCallback, token: CancellationToken) -> object:
+            return use_case.execute(ScanAnalysisRequest(source), progress, token)
+
+        try:
+            handle = self._runner.start(job, [source])
+        except OperationBusyError:
+            self._release_ui()
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        self._current = handle
+        self._window.progress_panel.bind(handle)
+        signals = handle.signals
+        signals.succeeded.connect(lambda result: self._on_scan_analyzed(handle, source, result))
+        signals.failed.connect(lambda info: self._on_scan_analysis_failed(handle, info))
+        signals.cancelled.connect(lambda: self._on_scan_analysis_cancelled(handle))
+        signals.finished.connect(lambda: self._on_finished(handle))
+
+    def _on_scan_analyzed(self, handle: OperationHandle, source: Path, result: object) -> None:
+        if handle is not self._current:
+            return
+        self._release_ui()
+        if isinstance(result, ScanAnalysis):
+            self._ask_word_options(source, result)
+
+    def _on_scan_analysis_failed(self, handle: OperationHandle, info: ErrorInfo) -> None:
+        if handle is not self._current:
+            return
+        self._release_ui()
+        self._dialogs.message(info.message)
+
+    def _on_scan_analysis_cancelled(self, handle: OperationHandle) -> None:
+        if handle is self._current:
+            self._release_ui()  # la persona cambió de idea antes de ver el diálogo
+
+    def _ask_word_options(self, source: Path, analysis: ScanAnalysis) -> None:
+        choice = self._dialogs.word_options(source, analysis.page_count, analysis.scanned_pages)
+        if choice is None:
+            return
         destination = self._dialogs.save_file(
             strings_es.FileDialogs.SAVE_WORD_TITLE,
             source.with_suffix(_DOCX),
@@ -305,7 +358,11 @@ class OperationController(QObject):
             _Pending(
                 OperationKind.TO_WORD,
                 WordRequest(
-                    source=source, destination=destination, range_text=range_text or None, mode=mode
+                    source=source,
+                    destination=destination,
+                    range_text=choice.range_text,
+                    mode=choice.mode,
+                    keep_as_image=choice.keep_as_image,
                 ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )

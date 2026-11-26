@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 
 from domain.scan_policy import PageClass
@@ -31,17 +31,39 @@ class OcrFallback(StrEnum):
     CANCEL = "CANCEL"
 
 
-def select_pages_for_ocr(mode: OcrMode, classes: Mapping[int, PageClass]) -> list[int]:
+def select_pages_for_ocr(
+    mode: OcrMode,
+    classes: Mapping[int, PageClass],
+    keep_as_image: frozenset[int] = frozenset(),
+) -> list[int]:
     """Devuelve los índices que reciben OCR, ordenados y sin duplicados.
 
     ``classes`` contiene solo las páginas del rango a procesar. AUTO elige las SCANNED,
-    FORCE_OCR todas salvo las EMPTY y DISABLED ninguna.
+    FORCE_OCR todas salvo las EMPTY y DISABLED ninguna. Las páginas de ``keep_as_image``
+    nunca reciben OCR, sea cual sea el modo: conservan su imagen original.
     """
     if mode is OcrMode.DISABLED:
         return []
     if mode is OcrMode.AUTO:
-        return sorted(page for page, kind in classes.items() if kind is PageClass.SCANNED)
-    return sorted(page for page, kind in classes.items() if kind is not PageClass.EMPTY)
+        chosen = (page for page, kind in classes.items() if kind is PageClass.SCANNED)
+    else:
+        chosen = (page for page, kind in classes.items() if kind is not PageClass.EMPTY)
+    return sorted(page for page in chosen if page not in keep_as_image)
+
+
+def scanned_pages_in(
+    classes: Mapping[int, PageClass], pages: Iterable[int] | None = None
+) -> list[int]:
+    """Índices SCANNED de ``classes`` que están en ``pages`` (``None`` = todas), ordenados.
+
+    Sirve para ofrecer solo las páginas escaneadas del rango elegido.
+    """
+    allowed = None if pages is None else frozenset(pages)
+    return sorted(
+        page
+        for page, kind in classes.items()
+        if kind is PageClass.SCANNED and (allowed is None or page in allowed)
+    )
 
 
 def offered_ocr_fallbacks(operation: OperationKind) -> frozenset[OcrFallback]:
