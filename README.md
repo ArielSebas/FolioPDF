@@ -40,14 +40,9 @@ Los atajos se desactivan mientras hay una operación en curso.
 
 ## Capturas de pantalla
 
-<!--
-Cuando tengas las capturas finales, guárdalas en docs/screenshots/ y descomenta estas líneas:
-
-![Visor y miniaturas](docs/screenshots/visor.png)
-![Unir PDFs](docs/screenshots/unir.png)
-![PDF a Word con OCR](docs/screenshots/pdf_a_word.png)
+![Visor principal de FolioPDF](docs/screenshots/visor.png)
+![Selector visual de páginas escaneadas](docs/screenshots/ocr_selector.png)
 ![Acerca de](docs/screenshots/acerca_de.png)
--->
 
 _Próximamente._
 
