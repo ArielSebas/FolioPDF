@@ -44,8 +44,6 @@ Los atajos se desactivan mientras hay una operación en curso.
 ![Selector visual de páginas escaneadas](docs/screenshots/ocr_selector.png)
 ![Acerca de](docs/screenshots/acerca_de.png)
 
-_Próximamente._
-
 ## Arquitectura por capas
 
 Las dependencias apuntan hacia adentro y `tools/check_layers.py` las verifica analizando los imports.
