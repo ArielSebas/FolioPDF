@@ -29,6 +29,7 @@
 #define ProgId "FolioPDF.Document"
 #define NoticesFile "..\THIRD_PARTY_NOTICES.txt"
 #define LicenseFile "..\..\LICENSE"
+#define IconFile "..\..\src\ui\resources\FolioPDF.ico"
 #define Publisher "Ariel Sebastian Cuenca Paillacho"
 #define RepoUrl "https://github.com/ArielSebas/FolioPDF"
 
@@ -38,6 +39,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#Publisher}
+SetupIconFile={#IconFile}
 AppPublisherURL={#RepoUrl}
 AppSupportURL={#RepoUrl}/issues
 AppUpdatesURL={#RepoUrl}/releases
@@ -60,7 +62,7 @@ OutputBaseFilename=FolioPDF-{#AppVersion}-instalador
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayIcon={app}\{#AppExe},0
 UninstallDisplayName={#AppName}
 ChangesAssociations=yes
 CloseApplications=yes
@@ -79,8 +81,8 @@ Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#LicenseFile}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
 Name: "{autoprograms}\{#AppName} - Avisos de terceros"; Filename: "{app}\THIRD_PARTY_NOTICES.txt"
 Name: "{autoprograms}\{#AppName} - Licencia"; Filename: "{app}\LICENSE"
 

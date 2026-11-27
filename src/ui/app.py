@@ -25,6 +25,7 @@ from ui.gc_guard import MainThreadGarbageCollector
 from ui.main_window import MainWindow
 from ui.operation_controller import Dialogs, FeedbackServices, OperationController, UseCases
 from ui.qt_dialogs import QtDialogs
+from ui.app_icon import load_app_icon
 from ui.styles.loader import apply_theme
 from ui.workers.qt_operation_runner import QtOperationRunner
 
@@ -115,6 +116,7 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     if isinstance(app, QApplication):
         apply_theme(app)
+        app.setWindowIcon(load_app_icon())  # ventanas y diálogos heredan el ícono
     # La recolección de ciclos de Python solo se ejecuta en el hilo de la interfaz.
     collector = MainThreadGarbageCollector(parent=app)
     collector.start()

@@ -28,6 +28,7 @@ APP_NAME = "FolioPDF"
 # Recursos de versión de Windows (autoría y copyright en las propiedades de cada .exe).
 VERSION_GUI = str(PACKAGING / "pyinstaller" / "version_info_gui.txt")
 VERSION_CLI = str(PACKAGING / "pyinstaller" / "version_info_cli.txt")
+ICON = str(SRC / "ui" / "resources" / "FolioPDF.ico")  # ícono de ambos .exe (y del acceso directo)
 
 datas = [(str(source), str(relative.parent)) for source, relative in bundle_files(ROOT)]
 datas += collect_data_files("docx")  # plantillas de python-docx que usa pdf2docx
@@ -75,6 +76,7 @@ gui = EXE(  # noqa: F821
     upx=False,
     disable_windowed_traceback=False,
     version=VERSION_GUI,
+    icon=ICON,
 )
 cli = EXE(  # noqa: F821
     pyz,
@@ -85,6 +87,7 @@ cli = EXE(  # noqa: F821
     console=True,
     upx=False,
     version=VERSION_CLI,
+    icon=ICON,
 )
 coll = COLLECT(  # noqa: F821
     gui,

@@ -79,4 +79,4 @@ markers = [
 ]
 
 [tool.setuptools.package-data]
-ui = ["styles/*.qss"]
+ui = ["styles/*.qss", "resources/*.ico", "resources/*.png"]

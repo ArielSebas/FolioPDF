@@ -25,6 +25,9 @@ from domain.project_links import (
     is_allowed_github_url,
 )
 from ui import strings_es
+from ui.app_icon import load_app_icon, load_logo_pixmap
+
+_LOGO_PX = 72
 
 UrlOpener = Callable[[str], bool]
 """Abre una URL con el programa predeterminado; devuelve ``False`` si no pudo."""
@@ -41,6 +44,7 @@ class AboutDialog(QDialog):
         text = strings_es.About
         self._open_url = open_url
         self.setWindowTitle(text.TITLE)
+        self.setWindowIcon(load_app_icon())
         self.setModal(True)
         self.setMinimumWidth(460)
 
@@ -49,6 +53,17 @@ class AboutDialog(QDialog):
         version = QLabel(text.VERSION.format(version=app_version))
         tagline = QLabel(text.TAGLINE)
         tagline.setWordWrap(True)
+        self.logo_label = QLabel()
+        self.logo_label.setFixedSize(_LOGO_PX, _LOGO_PX)
+        self.logo_label.setPixmap(load_logo_pixmap(_LOGO_PX))
+        self.logo_label.setAccessibleName(APP_NAME)
+        heading = QVBoxLayout()
+        for widget in (title, version, tagline):
+            heading.addWidget(widget)
+        header = QHBoxLayout()
+        header.addWidget(self.logo_label, 0, Qt.AlignmentFlag.AlignTop)
+        header.addSpacing(10)
+        header.addLayout(heading, 1)
         self.author_label = QLabel(f"{text.AUTHOR_LABEL}: {AUTHOR_NAME} ({AUTHOR_HANDLE})")
         self.author_label.setWordWrap(True)
         self.copyright_label = QLabel(COPYRIGHT_LINE)
@@ -87,8 +102,7 @@ class AboutDialog(QDialog):
         buttons.addWidget(self.close_button)
 
         layout = QVBoxLayout(self)
-        for widget in (title, version, tagline):
-            layout.addWidget(widget)
+        layout.addLayout(header)
         layout.addSpacing(6)
         for widget in (
             self.author_label,

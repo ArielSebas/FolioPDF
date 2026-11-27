@@ -112,3 +112,28 @@ def test_issue_templates_are_in_spanish_and_warn_about_personal_pdfs() -> None:
         assert text.startswith("---\n") and "name:" in text and "about:" in text
         assert "PDF" in text and "datos personales" in text
         assert "\r" not in text
+
+
+def test_icon_files_are_valid_and_travel_in_the_bundle() -> None:
+    from PIL import Image
+
+    ico = ROOT / "src" / "ui" / "resources" / "FolioPDF.ico"
+    png = ROOT / "src" / "ui" / "resources" / "FolioPDF.png"
+    with Image.open(ico) as icon:
+        assert icon.format == "ICO" and {(16, 16), (32, 32), (256, 256)} <= set(icon.info["sizes"])
+    with Image.open(png) as logo:
+        assert logo.width == logo.height >= 256
+    destinations = {relative.as_posix() for _source, relative in bundle_files.resource_files(ROOT)}
+    assert {"ui/resources/FolioPDF.ico", "ui/resources/FolioPDF.png"} <= destinations
+    assert '"resources/*.ico"' in read("pyproject.toml")
+
+
+def test_spec_and_installer_use_the_official_icon() -> None:
+    spec = read("packaging/pyinstaller/folio.spec")
+    assert 'FolioPDF.ico"' in spec and spec.count("icon=ICON") == 2  # GUI y CLI
+    iss = read("packaging/installer/folio.iss")
+    assert '#define IconFile "..\\..\\src\\ui\\resources\\FolioPDF.ico"' in iss
+    assert "SetupIconFile={#IconFile}" in iss
+    assert "UninstallDisplayIcon={app}\\{#AppExe},0\n" in iss
+    assert iss.count('IconFilename: "{app}\\{#AppExe}"') == 2  # menú Inicio y escritorio
+    assert (ROOT / "packaging" / "installer" / "..\\..\\src\\ui\\resources\\FolioPDF.ico").is_file()

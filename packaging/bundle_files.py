@@ -4,6 +4,7 @@
   ``spa`` y ``eng`` (``tessdata_fast``) más ``configs``/``tessconfigs`` (``configs/tsv`` es
   necesario para la salida ``tsv`` que usa el adaptador) y la carpeta ``licenses``.
 - Estilos QSS: ``src/ui/styles/*.qss`` -> ``ui/styles``.
+- Ícono de la app: ``src/ui/resources/FolioPDF.ico`` y ``FolioPDF.png`` -> ``ui/resources``.
 - Valores por defecto empaquetados: ``config/folio.defaults.json`` -> ``config``.
 - Avisos de terceros: ``packaging/THIRD_PARTY_NOTICES.txt`` -> raíz de la aplicación.
 - Licencia de FolioPDF (GNU AGPL-3.0): ``LICENSE`` -> raíz de la aplicación.
@@ -46,6 +47,8 @@ MANIFEST_KEYS = ("tesseract.exe", "tessdata/spa.traineddata", "tessdata/eng.trai
 DIST_TESSERACT_DIRS = (Path("_internal") / TESSERACT_DIR, TESSERACT_DIR)
 """Dónde queda Tesseract dentro del paquete: PyInstaller (``_internal``) o Nuitka (raíz)."""
 STYLES_DIR = Path("src") / "ui" / "styles"
+RESOURCES_DIR = Path("src") / "ui" / "resources"
+ICON_FILES = ("FolioPDF.ico", "FolioPDF.png")
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 NOTICES_FILE = Path("packaging") / "THIRD_PARTY_NOTICES.txt"
 LICENSE_FILE = Path("LICENSE")
@@ -77,6 +80,10 @@ def resource_files(root: Path = ROOT) -> list[BundleFile]:
     styles = root / STYLES_DIR
     if styles.is_dir():
         files.extend((p, Path("ui") / "styles" / p.name) for p in sorted(styles.glob("*.qss")))
+    for name in ICON_FILES:
+        icon = root / RESOURCES_DIR / name
+        if icon.is_file():
+            files.append((icon, Path("ui") / "resources" / name))
     defaults = root / DEFAULTS_FILE
     if defaults.is_file():
         files.append((defaults, DEFAULTS_FILE))

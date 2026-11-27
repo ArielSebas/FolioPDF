@@ -28,6 +28,7 @@ from domain.errors import FolioError, UnexpectedError
 from domain.page_range import parse_page_ranges
 from domain.rotation import normalize_angle
 from ui import strings_es
+from ui.app_icon import load_app_icon
 from ui.dialogs.about_dialog import AboutDialog, UrlOpener
 from ui.dialogs.message_box import show_error
 from ui.ribbon.ribbon_widget import RibbonWidget
@@ -125,6 +126,7 @@ class MainWindow(QMainWindow):
         Con ``pdf_engine`` y ``page_cache`` se crean el visor y el panel de miniaturas."""
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
+        self.setWindowIcon(load_app_icon())
         self._document_path: Path | None = None
         self._total_pages = 0
         self._actions: OperationActions | None = None
