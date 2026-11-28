@@ -24,6 +24,7 @@ from application.ports.system import ShellOpenerPort
 from application.use_cases.common import ResultNotice
 from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.recent_files import RecentFiles
+from application.use_cases.search_document import ReadDocumentToc, SearchDocument
 from domain.config import ZoomConfig
 from application.use_cases.common import range_errors_with_total
 from domain.errors import FolioError, UnexpectedError
@@ -33,6 +34,7 @@ from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.dialogs.about_dialog import AboutDialog, UrlOpener
 from ui.dialogs.message_box import show_error
+from ui.dialogs.shortcuts_dialog import ShortcutsDialog
 from ui.dialogs.missing_recent_dialog import (
     MissingChoice,
     MissingRecentDialog,
@@ -43,7 +45,12 @@ from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
+from domain.toc import TocEntry
+from ui.viewer.document_text_service import DocumentTextService
+from ui.viewer.search_bar import SearchBar
+from ui.viewer.search_controller import SearchController
 from ui.viewer.side_panels import SidePanels
+from ui.viewer.viewer_drop_area import ViewerDropArea
 from ui.viewer.thumbnail_panel import ThumbnailPanel
 from ui.viewer.viewer_widget import ViewerWidget
 from ui.welcome.recent_thumbnails import RecentThumbnailLoader
@@ -174,6 +181,10 @@ class MainWindow(QMainWindow):
         self._zoom_cfg = zoom if zoom is not None else ZoomConfig()
         self.viewer: ViewerWidget | None = None
         self.thumbnails: ThumbnailPanel | None = None
+        self.viewer_drop_area: ViewerDropArea | None = None
+        self.search_bar: SearchBar | None = None
+        self.search_controller: SearchController | None = None
+        self.text_service: DocumentTextService | None = None
         self.home_tab = HomeTab(self._zoom_cfg, self._catalog)
         self.merge_tab = MergeTab()
         self.organize_tab = SplitOrganizeTab()
@@ -237,7 +248,10 @@ class MainWindow(QMainWindow):
         self.welcome_view.clear_recent_requested.connect(self.clear_recent)
         self.home_tab.recent_open_requested.connect(self.open_recent)
         self.home_tab.clear_recent_requested.connect(self.clear_recent)
+        self.home_tab.search_requested.connect(self.open_search)
+        self.side_panels.toc_panel.page_requested.connect(self._on_page_activated)
         self.ribbon.about_requested.connect(self.show_about)
+        self.ribbon.shortcuts_requested.connect(self.show_shortcuts)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
         self._create_shortcuts()
@@ -247,6 +261,12 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Abre "Acerca de" (disponible siempre, también durante una operación)."""
         dialog = AboutDialog(self._app_version, self._open_url, self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_shortcuts(self) -> None:
+        """Abre «Atajos de teclado» (siempre disponible, también durante una operación)."""
+        dialog = ShortcutsDialog(self)
         dialog.exec()
         dialog.deleteLater()
 
@@ -263,7 +283,22 @@ class MainWindow(QMainWindow):
         thumbnails = ThumbnailPanel(engine, thumb_buffer)
         self.viewer = viewer
         self.thumbnails = thumbnails
-        self.set_viewer_widget(viewer)
+        search_bar = SearchBar()
+        text_service = DocumentTextService(SearchDocument(engine), ReadDocumentToc(engine), self)
+        self.search_bar = search_bar
+        self.text_service = text_service
+        self.search_controller = SearchController(viewer, search_bar, text_service, self)
+        text_service.toc_loaded.connect(self._on_toc_loaded)
+        # Barra de búsqueda (oculta) encima del visor; también recibe los PDF que se sueltan.
+        area = ViewerDropArea()
+        self.viewer_drop_area = area
+        area.pdfs_dropped.connect(self._on_viewer_pdfs_dropped)
+        area_layout = QVBoxLayout(area)
+        area_layout.setContentsMargins(0, 0, 0, 0)
+        area_layout.setSpacing(0)
+        area_layout.addWidget(search_bar)
+        area_layout.addWidget(viewer, 1)
+        self.set_viewer_widget(area)
         self.set_thumbnails_widget(thumbnails)
         viewer.document_loaded.connect(self._on_document_loaded)
         viewer.rotation_preview_changed.connect(self._on_viewer_preview_changed)
@@ -301,6 +336,41 @@ class MainWindow(QMainWindow):
         self.shortcut_zoom_in_alt.activated.connect(self._zoom_in_by_shortcut)
         self.shortcut_zoom_out = QShortcut(QKeySequence("Ctrl+-"), self)
         self.shortcut_zoom_out.activated.connect(self._zoom_out_by_shortcut)
+        self.shortcut_find = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.shortcut_find.activated.connect(self.open_search)
+        self.shortcut_find_next = QShortcut(QKeySequence("F3"), self)
+        self.shortcut_find_next.activated.connect(self._find_next_by_shortcut)
+        self.shortcut_find_previous = QShortcut(QKeySequence("Shift+F3"), self)
+        self.shortcut_find_previous.activated.connect(self._find_previous_by_shortcut)
+        # Esc solo se registra mientras la barra está abierta: si no, no se le quita a nadie.
+        self.shortcut_close_search = QShortcut(QKeySequence("Esc"), self)
+        self.shortcut_close_search.setEnabled(False)
+        if self.search_controller is not None:
+            self.shortcut_close_search.activated.connect(self.search_controller.close_bar)
+            self.search_controller.visibility_changed.connect(self.shortcut_close_search.setEnabled)
+
+    def open_search(self) -> None:
+        """Ctrl+F / «Buscar»: abre la barra de búsqueda si hay un PDF abierto en el visor."""
+        if self.search_controller is not None and self.has_document:
+            self.search_controller.open_bar()
+
+    def _find_next_by_shortcut(self) -> None:
+        controller = self.search_controller
+        if controller is None or not self.has_document:
+            return
+        if controller.is_open:
+            controller.next_match()
+        else:
+            controller.open_bar()
+
+    def _find_previous_by_shortcut(self) -> None:
+        controller = self.search_controller
+        if controller is None or not self.has_document:
+            return
+        if controller.is_open:
+            controller.previous_match()
+        else:
+            controller.open_bar()
 
     def _open_by_shortcut(self) -> None:
         """Ctrl+O respeta el bloqueo de operaciones, igual que el botón "Cambiar PDF"."""
@@ -315,7 +385,14 @@ class MainWindow(QMainWindow):
         if self.viewer is not None and self.viewer.has_document() and not self._operation_running:
             self.viewer.zoom_out()
 
+    def _on_toc_loaded(self, _token: int, entries: object) -> None:
+        if isinstance(entries, tuple):
+            toc = [entry for entry in entries if isinstance(entry, TocEntry)]
+            self.side_panels.toc_panel.set_entries(toc)
+
     def _on_document_loaded(self, total: int, sizes: list[tuple[float, float]]) -> None:
+        if self.text_service is not None and self._document_path is not None:
+            self.text_service.load_toc(self._document_path)
         if self.thumbnails is not None and self._document_path is not None:
             self.thumbnails.set_document(self._document_path, sizes)
             self.thumbnails.set_current_page(1)
@@ -443,6 +520,8 @@ class MainWindow(QMainWindow):
         # temporales los elimina el propio caso de uso al cancelarse.
         if self._actions is not None:
             self._actions.shutdown()
+        if self.text_service is not None:
+            self.text_service.shutdown()
         if self.viewer is not None:
             self.viewer.shutdown()
         if self.thumbnails is not None:
@@ -597,6 +676,12 @@ class MainWindow(QMainWindow):
         if first_error is not None:
             self._show_message(first_error)
 
+    def _on_viewer_pdfs_dropped(self, paths: list[Path]) -> None:
+        """PDF soltado sobre el visor abierto: lo reemplaza, salvo con una operación en curso."""
+        if self._operation_running or not self.has_document:
+            return
+        self._on_pdfs_dropped(paths)
+
     def _on_unsupported_dropped(self, _paths: list[Path]) -> None:
         self._show_message(strings_es.Welcome.UNSUPPORTED_FILES)
 
@@ -662,6 +747,11 @@ class MainWindow(QMainWindow):
         self._document_path = path
         self._total_pages = total_pages if path is not None else 0
         is_open = path is not None
+        # Otro PDF (o ninguno): sin búsqueda ni resaltados y el panel vuelve a «Páginas».
+        if self.search_controller is not None:
+            self.search_controller.set_document(path)
+        self.side_panels.toc_panel.clear()
+        self.side_panels.show_pages_view()
         self.stack.setCurrentIndex(_VIEWER_PAGE if is_open else _WELCOME_PAGE)
         self.ribbon.set_document_open(is_open)
         self.home_tab.set_document_open(is_open)
@@ -676,13 +766,15 @@ class MainWindow(QMainWindow):
         else:
             self.home_tab.set_page_state(current_page, total_pages)
             if path != previous_path:
-                self.splitter.reset()  # cada PDF abierto empieza con ambos paneles visibles
+                self.side_panels.reset()  # cada PDF abierto empieza con ambos paneles visibles
             self.setWindowTitle(strings_es.MainWindow.DOCUMENT_TITLE.format(name=path.name))
 
     def set_operation_running(self, running: bool) -> None:
         """Bloquea las herramientas durante una operación; "Sugerencias" sigue disponible."""
         self._operation_running = running
         self.ribbon.set_tools_enabled(not running)
+        if self.viewer_drop_area is not None:
+            self.viewer_drop_area.set_drops_enabled(not running)
         if self.viewer is not None:
             self.viewer.set_zoom_locked(running)
         if not running and self._saving_rotation:

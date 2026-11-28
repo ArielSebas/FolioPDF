@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Ariel Sebastian Cuenca Paillacho
 # Este archivo forma parte de FolioPDF y se distribuye bajo GNU AGPL-3.0 (ver LICENSE).
-"""Diálogo «Acerca de FolioPDF»: versión, autoría, licencia, enlace, terceros y atajos."""
+"""Diálogo «Acerca de FolioPDF»: versión, autoría, licencia, enlace y terceros."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -8,9 +8,9 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -26,6 +26,7 @@ from domain.project_links import (
 )
 from ui import strings_es
 from ui.app_icon import load_app_icon, load_logo_pixmap
+from ui.dialogs.shortcuts_dialog import ShortcutsDialog
 
 _LOGO_PX = 72
 
@@ -84,20 +85,16 @@ class AboutDialog(QDialog):
         self.third_party_label.setWordWrap(True)
         self.third_party_label.setObjectName("hintText")
 
-        shortcuts_title = QLabel(f"<b>{text.SHORTCUTS_TITLE}</b>")
-        self.shortcuts_grid = QGridLayout()
-        self.shortcuts_grid.setColumnStretch(1, 1)
-        for row, (keys, action) in enumerate(text.SHORTCUTS):
-            keys_label = QLabel(f"<b>{keys}</b>")
-            keys_label.setTextFormat(Qt.TextFormat.RichText)
-            self.shortcuts_grid.addWidget(keys_label, row, 0)
-            self.shortcuts_grid.addWidget(QLabel(action), row, 1)
+        self.shortcuts_button = QPushButton(text.SHORTCUTS_BUTTON)
+        self.shortcuts_button.setToolTip(strings_es.Shortcuts.BUTTON.tooltip)
+        self.shortcuts_button.clicked.connect(self.show_shortcuts)
 
         self.close_button = QPushButton(strings_es.Dialogs.CLOSE)
         self.close_button.setObjectName("primaryButton")
         self.close_button.setDefault(True)
         self.close_button.clicked.connect(self.accept)
         buttons = QHBoxLayout()
+        buttons.addWidget(self.shortcuts_button)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
 
@@ -116,10 +113,14 @@ class AboutDialog(QDialog):
         layout.addWidget(third_title)
         layout.addWidget(self.third_party_label)
         layout.addSpacing(6)
-        layout.addWidget(shortcuts_title)
-        layout.addLayout(self.shortcuts_grid)
-        layout.addSpacing(6)
         layout.addLayout(buttons)
+        # Tamaño fijo, ajustado al contenido: no se puede estirar dejando huecos vacíos.
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+
+    def show_shortcuts(self) -> None:
+        dialog = ShortcutsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _on_link(self, url: str) -> None:
         if not is_allowed_github_url(url):

@@ -100,7 +100,7 @@ def test_header_shows_title_and_two_comfortable_buttons(qtbot: QtBot, tmp_path: 
     _window, _splitter, panels = _setup(qtbot, tmp_path)
     header = panels.header
     assert header.isVisibleTo(panels)
-    assert header.title_label.text() == "Páginas"
+    assert header.pages_tab.text() == "Páginas" and header.toc_tab.text() == "Índice"
     for button in (header.hide_button, header.view_button):
         assert button.size().width() == HEADER_BUTTON_SIZE == button.size().height()
         assert not button.icon().isNull()

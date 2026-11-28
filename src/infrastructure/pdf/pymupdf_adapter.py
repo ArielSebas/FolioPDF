@@ -38,6 +38,8 @@ from domain.images import check_render_limit
 from domain.ocr_geometry import BoundingBox, px_to_pt
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
+from domain.text_search import MAX_SEARCH_MATCHES, SearchMatch, SearchResult
+from domain.toc import TocEntry, normalize_toc
 
 STAGE_EXTRACT = "Extrayendo páginas"
 STAGE_MERGE = "Uniendo archivos"
@@ -333,6 +335,58 @@ class PyMuPdfAdapter:
                     document.xref_set_key(page.xref, OCR_MARK_KEY, "true")
                 progress(ProgressUpdate.of(done, total, STAGE_OVERLAY))
             _save(document, dest)
+
+    # --- Búsqueda e índice -------------------------------------------------------------
+
+    def search_text(
+        self,
+        doc: PdfDocumentHandle,
+        query: str,
+        token: CancellationToken,
+        max_matches: int = MAX_SEARCH_MATCHES,
+    ) -> SearchResult:
+        """Busca ``query`` (sin distinguir mayúsculas) y devuelve los rectángulos por página.
+
+        ``search_for`` da coordenadas sin rotar; se multiplican por ``rotation_matrix`` para
+        que coincidan con la página tal como se muestra (la misma que ``page_size_pt``).
+        """
+        if not query or max_matches < 1:
+            return SearchResult(query=query)
+        handle = _handle_of(doc)
+        matches: list[SearchMatch] = []
+        truncated = False
+        with _translated(handle.name), handle.use() as document:
+            for index in range(document.page_count):
+                token.raise_if_cancelled()
+                page = document[index]
+                rects = page.search_for(query)
+                for rect in rects:
+                    if len(matches) >= max_matches:
+                        truncated = True
+                        break
+                    shown = pymupdf.Rect(rect) * page.rotation_matrix
+                    matches.append(
+                        SearchMatch(
+                            page_index=index,
+                            rect=BoundingBox(
+                                left=float(shown.x0),
+                                top=float(shown.y0),
+                                right=float(shown.x1),
+                                bottom=float(shown.y1),
+                            ),
+                        )
+                    )
+                if truncated:
+                    break
+        return SearchResult(query=query, matches=tuple(matches), truncated=truncated)
+
+    def read_toc(self, doc: PdfDocumentHandle) -> tuple[TocEntry, ...]:
+        """Marcadores del PDF; las entradas sin página válida se descartan."""
+        handle = _handle_of(doc)
+        with _translated(handle.name), handle.use() as document:
+            raw = document.get_toc(simple=True)
+            page_count = int(document.page_count)
+        return normalize_toc(((e[0], e[1], e[2]) for e in raw), page_count)
 
 
 def _is_marked(document: pymupdf.Document, page: pymupdf.Page) -> bool:

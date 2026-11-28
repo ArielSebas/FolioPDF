@@ -734,6 +734,97 @@ QSlider::sub-page:horizontal:disabled {
     background-color: #cbd5e1;
 }
 
+/* ---- Conmutador Páginas / Índice e índice del documento ---- */
+QToolButton#panelViewTab {
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: #475569;
+    font-weight: normal;
+}
+QToolButton#panelViewTab:hover {
+    background-color: #e8effc;
+    border-color: #bfd0f5;
+}
+QToolButton#panelViewTab:checked {
+    background-color: #e8effc;
+    border-color: #bfd0f5;
+    color: #1d4ed8;
+}
+QWidget#tocPanel {
+    background-color: #f8fafc;
+    border-right: 1px solid #cbd5e1;
+}
+QTreeWidget#tocTree {
+    background-color: #f8fafc;
+    border: none;
+    outline: none;
+    color: #334155;
+}
+/* El relleno, la línea inferior (#e8edf5) y el número de página los dibuja toc_panel.py. */
+QTreeWidget#tocTree::item {
+    padding: 0;
+    border-radius: 0;
+}
+QTreeWidget#tocTree::item:hover {
+    background-color: #e2e8f0;
+}
+QTreeWidget#tocTree::item:selected {
+    background-color: #e8effc;
+    color: #1d4ed8;
+}
+QLabel#tocEmptyLabel {
+    color: #64748b;
+    padding: 16px;
+}
+
+/* ---- Soltar un PDF sobre el visor ---- */
+QFrame#viewerDropOverlay {
+    border: 3px dashed #1d4ed8;
+    border-radius: 6px;
+    background-color: rgba(29, 78, 216, 22);
+}
+
+/* ---- Barra de búsqueda (Ctrl+F) ---- */
+QWidget#searchBar {
+    background-color: #f8fafc;
+    border-bottom: 1px solid #cbd5e1;
+}
+QLabel#searchCount {
+    color: #475569;
+    min-width: 84px;
+}
+QLabel#searchCount[state="empty"] {
+    color: #b42318;
+}
+QToolButton#searchBarButton {
+    padding: 2px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #334155;
+}
+QToolButton#searchBarButton:hover {
+    background-color: #e8effc;
+    border-color: #bfd0f5;
+}
+QToolButton#searchBarButton:disabled {
+    color: #94a3b8;
+    background-color: #f1f5f9;
+}
+QToolButton#searchBarClose {
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: #475569;
+    font-size: 16px;
+}
+QToolButton#searchBarClose:hover {
+    background-color: #e8effc;
+    border-color: #bfd0f5;
+}
 /* ---- Mensajes ---- */
 QLabel#errorText {
     color: #b42318;
@@ -748,4 +839,33 @@ QToolTip {
     background-color: #ffffff;
     border: 1px solid #94a3b8;
     padding: 4px;
+}
+
+/* ---- Diálogo de atajos: secciones, filas y teclas ---- */
+QLabel#shortcutGroup {
+    color: #1d4ed8;
+    font-weight: 600;
+    padding: 14px 2px 4px 2px;
+    border-bottom: 2px solid #bfd0f5;
+}
+QFrame#shortcutRow {
+    border: none;
+    border-bottom: 1px solid #edf1f7;
+    border-radius: 0;
+    background: transparent;
+}
+QFrame#shortcutRow:hover {
+    background-color: #eef3fc;
+}
+QLabel#shortcutKey {
+    background-color: #f1f5f9;
+    color: #1e293b;
+    border: 1px solid #cbd5e1;
+    border-bottom: 2px solid #cbd5e1;
+    border-radius: 5px;
+    padding: 1px 8px;
+    font-weight: 600;
+}
+QLabel#shortcutAction {
+    color: #334155;
 }

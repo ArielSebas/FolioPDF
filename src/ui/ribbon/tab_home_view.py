@@ -55,6 +55,7 @@ class HomeTab(QWidget):
 
     recent_open_requested = Signal(object)  # Path
     clear_recent_requested = Signal()
+    search_requested = Signal()
 
     def __init__(
         self,
@@ -66,6 +67,7 @@ class HomeTab(QWidget):
         self.nav_bar = NavBar(catalog)
         self.zoom_bar = ZoomBar(zoom)
         self.recent_button = RibbonToolButton(strings_es.Ribbon.RECENT, "recent")
+        self.search_button = RibbonToolButton(strings_es.Ribbon.SEARCH, "search")
         self._pdf_icon = make_icon("pdf_document")
         self.recent_menu = QMenu(self.recent_button)
         self.recent_menu.setToolTipsVisible(True)  # la ruta completa va en el tooltip
@@ -75,6 +77,7 @@ class HomeTab(QWidget):
         self.clear_recent_action = QAction(strings_es.Recent.CLEAR.label, self)
         self.clear_recent_action.setToolTip(strings_es.Recent.CLEAR.tooltip)
         self.clear_recent_action.triggered.connect(self.clear_recent_requested)
+        self.search_button.clicked.connect(self.search_requested)
         self.set_recent_files(())
 
         layout = QHBoxLayout(self)
@@ -82,6 +85,7 @@ class HomeTab(QWidget):
         layout.setSpacing(12)
         center = Qt.AlignmentFlag.AlignVCenter
         layout.addWidget(self.recent_button, 0, center)
+        layout.addWidget(self.search_button, 0, center)
         layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.nav_bar, 0, center)
         layout.addWidget(make_divider(), 0, center)
@@ -111,6 +115,7 @@ class HomeTab(QWidget):
         self.clear_recent_action.setEnabled(bool(paths))
 
     def set_document_open(self, document_open: bool) -> None:
+        self.search_button.set_document_open(document_open)
         self.nav_bar.set_document_open(document_open)
         self.zoom_bar.set_document_open(document_open)
 

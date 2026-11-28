@@ -217,13 +217,15 @@ class ReorderableFileList(QListWidget):
             self.order_changed.emit()
         return added
 
-    def remove_selected(self) -> None:
-        row = self.currentRow()
-        if row < 0 or not self.selectedItems():
-            return
-        self.takeItem(row)
-        self.viewport().update()
-        self.order_changed.emit()
+    def remove_selected(self) -> int:
+        """Quita todos los elementos seleccionados (1 o varios). Devuelve cuántos quitó."""
+        rows = sorted((self.row(item) for item in self.selectedItems()), reverse=True)
+        for row in rows:
+            self.takeItem(row)
+        if rows:
+            self.viewport().update()
+            self.order_changed.emit()
+        return len(rows)
 
     def clear_items(self) -> None:
         self.clear()

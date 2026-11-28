@@ -18,6 +18,7 @@ from domain.project_links import (
 )
 from ui import strings_es
 from ui.dialogs.about_dialog import AboutDialog
+from ui.dialogs.shortcuts_dialog import ShortcutsDialog
 from ui.main_window import MAX_MIN_WINDOW_WIDTH, MIN_WINDOW_WIDTH, MainWindow
 
 
@@ -44,7 +45,7 @@ def test_about_button_is_compact_with_tooltip_and_stays_enabled(qtbot: QtBot) ->
     window = make(qtbot)
     button = window.ribbon.about_button
     assert button.text() == "?"
-    assert button.toolTip() == "Acerca de FolioPDF y atajos"
+    assert button.toolTip() == "Acerca de FolioPDF"
     assert button.width() <= 32
     window.set_operation_running(True)
     assert button.isEnabled()
@@ -75,7 +76,10 @@ def test_about_button_does_not_widen_the_window_nor_clip_the_ribbon(
     qtbot.wait(10)
     ribbon = window.ribbon
     feedback, about = ribbon.feedback_button, ribbon.about_button
-    assert feedback.isVisible() and about.isVisible()
+    shortcuts = ribbon.shortcuts_button
+    assert feedback.isVisible() and about.isVisible() and shortcuts.isVisible()
+    assert shortcuts.mapTo(window, shortcuts.rect().topRight()).x() < about.mapTo(window, about.rect().topLeft()).x()
+    assert feedback.mapTo(window, feedback.rect().topRight()).x() < shortcuts.mapTo(window, shortcuts.rect().topLeft()).x()
     assert feedback.width() >= feedback.minimumSizeHint().width()
     assert feedback.mapTo(window, feedback.rect().topRight()).x() < about.mapTo(window, about.rect().topLeft()).x()
     assert about.mapTo(window, about.rect().topRight()).x() <= window.width()
@@ -86,7 +90,7 @@ def test_about_button_does_not_widen_the_window_nor_clip_the_ribbon(
         assert tab_bar.tabRect(tab).width() >= tab_bar.tabSizeHint(tab).width()
 
 
-def test_dialog_shows_version_authorship_license_repository_third_parties_and_shortcuts(
+def test_dialog_shows_version_authorship_license_repository_and_third_parties(
     qtbot: QtBot,
 ) -> None:
     dialog = AboutDialog("1.2.3", lambda url: True)
@@ -103,41 +107,48 @@ def test_dialog_shows_version_authorship_license_repository_third_parties_and_sh
     for name in ("PySide6", "PyMuPDF", "pdf2docx", "python-docx", "Tesseract"):
         assert name in text
     assert "pdf2docx y python-docx: MIT" in text  # coincide con los metadatos instalados
-    for keys, action in strings_es.About.SHORTCUTS:
-        assert keys in text and action in text
+    # Los atajos ya no se listan aquí: viven en su propio diálogo.
+    assert "Ctrl+F" not in text and "Ctrl+O" not in text
 
 
 def test_listed_shortcuts_are_exactly_the_ones_registered_in_the_window(qtbot: QtBot) -> None:
     window = make(qtbot)
     registered = {shortcut.key().toString() for shortcut in window.findChildren(QShortcut)}
-    assert registered == {"Ctrl+O", "Ctrl++", "Ctrl+=", "Ctrl+-"}
-    listed = [keys for keys, _action in strings_es.About.SHORTCUTS]
-    # Los tres últimos son gestos del panel de miniaturas, no QShortcut.
+    assert registered == {"Ctrl+O", "Ctrl++", "Ctrl+=", "Ctrl+-", "Ctrl+F", "F3", "Shift+F3", "Esc"}
+    groups = dict(strings_es.Shortcuts.GROUPS)
+    listed = [keys for entries in groups.values() for keys, _action in entries]
+    # «Ctrl + rueda» y los gestos de miniaturas y de «Unir» no son QShortcut (Supr/Backspace
+    # los atiende la lista cuando tiene el foco).
     assert listed == [
         "Ctrl+O",
         "Ctrl++  (o Ctrl+=)",
         "Ctrl+-",
         "Ctrl + rueda del ratón",
-        "Ctrl + clic (miniaturas)",
-        "Shift + clic (miniaturas)",
-        "Arrastrar (miniaturas)",
+        "Ctrl+F",
+        "F3  /  Shift+F3",
+        "Esc",
+        "Ctrl + clic",
+        "Shift + clic",
+        "Arrastrar",
+        "Ctrl + clic",
+        "Shift + clic",
+        "Arrastrar desde el fondo",
+        "Arrastrar una tarjeta",
+        "Supr  /  Backspace",
     ]
 
 
-def test_about_dialog_documents_the_thumbnail_selection_gestures(qtbot: QtBot) -> None:
+def test_about_dialog_is_compact_and_offers_the_shortcuts_dialog(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dialog = AboutDialog("1", lambda url: True)
     qtbot.addWidget(dialog)
-    text = all_label_text(dialog)
-    assert "Atajos de teclado" in text
-    for expected in (
-        "Ctrl + clic (miniaturas)",
-        "Seleccionar o quitar páginas sueltas",
-        "Shift + clic (miniaturas)",
-        "Seleccionar un rango de páginas",
-        "Arrastrar (miniaturas)",
-        "Seleccionar varias páginas con el ratón",
-    ):
-        assert expected in text
+    assert dialog.shortcuts_button.text() == "Atajos de teclado"
+    assert not hasattr(dialog, "shortcuts_grid")
+    shown: list[str] = []
+    monkeypatch.setattr(ShortcutsDialog, "exec", lambda self: shown.append(self.windowTitle()) or 0)
+    dialog.shortcuts_button.click()
+    assert shown == ["Atajos de teclado"]
 
 
 def test_repository_link_opens_only_the_fixed_github_url(qtbot: QtBot) -> None:

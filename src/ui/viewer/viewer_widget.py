@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QImage,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QWidget
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from domain.config import ZoomConfig
+from domain.ocr_geometry import BoundingBox
 from domain.navigation import clamp_page
 from domain.viewport import (
     PageLayout,
@@ -45,6 +46,10 @@ _PREVIEW_BORDER: Final = QColor("#1d4ed8")
 _PREVIEW_TEXT: Final = QColor("#ffffff")
 _PLACEHOLDER_TEXT: Final = QColor("#64748b")
 _ERROR_TEXT: Final = QColor("#b42318")
+MATCH_PADDING_PX: Final = 1.5  # respiro alrededor de cada coincidencia
+MATCH_RADIUS_PX: Final = 2.5
+_MATCH_FILL: Final = QColor(255, 226, 61, 170)  # amarillo suave; con Multiply no lava el texto
+_MATCH_ACTIVE_FILL: Final = QColor(255, 140, 20, 210)  # ámbar vivo para la coincidencia activa
 
 
 MAX_HIDPI_RENDER_CENTI: Final = 30_000
@@ -122,6 +127,8 @@ class ViewerWidget(QAbstractScrollArea):
         self._zoom_locked = False
         self._pan_origin: QPoint | None = None
         self._pan_scroll = (0, 0)
+        self._match_rects: dict[int, list[BoundingBox]] = {}  # página (base 0) -> rectángulos
+        self._active_match: tuple[int, int] | None = None  # (página base 0, posición en ella)
 
         self.setObjectName("viewer")
         self.viewport().setMouseTracking(True)
@@ -206,6 +213,8 @@ class ViewerWidget(QAbstractScrollArea):
         self._images.clear()
         self._pending.clear()
         self._failed.clear()
+        self._match_rects = {}
+        self._active_match = None
         self._current_page = 0
         self._update_scrollbars()
         self.viewport().update()
@@ -538,6 +547,92 @@ class ViewerWidget(QAbstractScrollArea):
             self._failed.add(page)  # se muestra el indicador de error; no se guarda
         self.viewport().update()
 
+    # -- resaltado de búsqueda ----------------------------------------------------------------
+
+    def set_search_highlights(
+        self,
+        matches: Iterable[tuple[int, BoundingBox]],
+        active: tuple[int, int] | None = None,
+    ) -> None:
+        """Marca coincidencias (página base 0 y rectángulo en puntos de la página mostrada).
+
+        ``active`` es (página base 0, posición entre las coincidencias de esa página) de la
+        coincidencia destacada. Los rectángulos se escalan con el zoom al pintar.
+        """
+        grouped: dict[int, list[BoundingBox]] = {}
+        for page, rect in matches:
+            grouped.setdefault(page, []).append(rect)
+        self._match_rects = grouped
+        self._active_match = active
+        self.viewport().update()
+
+    def clear_search_highlights(self) -> None:
+        if self._match_rects or self._active_match is not None:
+            self._match_rects = {}
+            self._active_match = None
+            self.viewport().update()
+
+    @property
+    def has_search_highlights(self) -> bool:
+        return bool(self._match_rects)
+
+    def reveal_rect(self, page_index: int, rect: BoundingBox) -> None:
+        """Desplaza el visor hasta que ``rect`` (puntos de la página mostrada) quede a la vista."""
+        layout = self._layout
+        if layout is None or not 0 <= page_index < self.total_pages:
+            return
+        scale = self._zoom.scale
+        top = layout.tops[page_index] + round(rect.top * scale)
+        bottom = layout.tops[page_index] + round(rect.bottom * scale)
+        vbar = self.verticalScrollBar()
+        view_h = max(1, self.viewport().height())
+        if top < vbar.value() or bottom + 2 * MARGIN_PX > vbar.value() + view_h:
+            self._set_scroll(max(0, top - view_h // 3))
+        hbar = self.horizontalScrollBar()
+        if hbar.maximum() > 0:
+            left_pad = (max(self._widths_px) - self._widths_px[page_index]) // 2 + MARGIN_PX
+            left = left_pad + round(rect.left * scale)
+            right = left_pad + round(rect.right * scale)
+            if left < hbar.value() or right > hbar.value() + self.viewport().width():
+                hbar.setValue(max(0, (left + right - self.viewport().width()) // 2))
+        page = page_index + 1  # la página actual es la de la coincidencia, aunque se vea parte de otra
+        if page != self._current_page:
+            self._current_page = page
+            self.current_page_changed.emit(page)
+        self._refresh()
+        self.viewport().update()
+
+    def _paint_matches(self, painter: QPainter, page: int, target: QRect) -> None:
+        """Resaltado tipo marcador: ``Multiply`` sobre la hoja deja el texto negro intacto.
+
+        Sin bordes: las coincidencias van en amarillo suave y la activa en ámbar más vivo, con
+        esquinas redondeadas y un pequeño margen de respiro alrededor de cada palabra.
+        """
+        rects = self._match_rects.get(page)
+        if not rects or self._preview.get(page, 0):
+            return
+        scale = self._zoom.scale
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+        painter.setPen(Qt.PenStyle.NoPen)
+        active_area: QRectF | None = None
+        for position, box in enumerate(rects):
+            area = QRectF(
+                target.left() + box.left * scale,
+                target.top() + box.top * scale,
+                max(2.0, (box.right - box.left) * scale),
+                max(2.0, (box.bottom - box.top) * scale),
+            ).adjusted(-MATCH_PADDING_PX, -MATCH_PADDING_PX, MATCH_PADDING_PX, MATCH_PADDING_PX)
+            if self._active_match == (page, position):
+                active_area = area
+            else:
+                painter.setBrush(_MATCH_FILL)
+                painter.drawRoundedRect(area, MATCH_RADIUS_PX, MATCH_RADIUS_PX)
+        if active_area is not None:  # la activa se pinta al final, por encima de las demás
+            painter.setBrush(_MATCH_ACTIVE_FILL)
+            painter.drawRoundedRect(active_area, MATCH_RADIUS_PX, MATCH_RADIUS_PX)
+        painter.restore()
     # -- pintado --------------------------------------------------------------------------------
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -580,6 +675,7 @@ class ViewerWidget(QAbstractScrollArea):
                 painter.setPen(_PLACEHOLDER_TEXT)
                 text = strings_es.Viewer.PAGE_PLACEHOLDER
             painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+        self._paint_matches(painter, page, target)
         painter.setPen(_PREVIEW_BORDER if angle else _PAGE_BORDER)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(target.adjusted(0, 0, -1, -1))

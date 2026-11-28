@@ -1,6 +1,7 @@
-"""Miniaturas y documento lado a lado: cabecera «Páginas», divisor libre y pestañas laterales.
+"""Miniaturas e índice junto al documento: cabecera, divisor libre y pestañas laterales.
 
-- La cabecera del panel izquierdo tiene dos botones: ocultar las miniaturas y alternar entre
+- La cabecera del panel izquierdo tiene un conmutador «Páginas» / «Índice» y dos botones:
+  ocultar el panel y alternar entre
   ver todas las páginas (oculta el documento) y volver a mostrar el documento.
 - Si un panel queda colapsado (por botón o arrastrando el divisor hasta el borde), aparece en
   ese borde una pestaña vertical; un clic en cualquier punto de ella recupera el panel. Arriba,
@@ -15,9 +16,10 @@ from typing import Final
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QHBoxLayout,
-    QLabel,
     QSizePolicy,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -25,7 +27,11 @@ from PySide6.QtWidgets import (
 
 from ui import strings_es
 from ui.viewer.panel_splitter import PanelSplitter
+from ui.viewer.toc_panel import TocPanel
 
+VIEW_PAGES: Final = "pages"
+VIEW_TOC: Final = "toc"
+TOC_PANEL_WIDTH: Final = 270  # ancho cómodo de lectura para el índice
 EDGE_TAB_WIDTH: Final = 32
 HEADER_BUTTON_SIZE: Final = 28
 EDGE_BADGE_TOP: Final = 2  # misma altura que los botones de la cabecera «Páginas»
@@ -157,16 +163,34 @@ def _set_tip(button: QToolButton, tooltip: str) -> None:
     button.setAccessibleName(tooltip)
 
 
+def _view_tab(label: str, tooltip: str) -> QToolButton:
+    """Botón de texto marcable del conmutador de vistas (solo uno activo a la vez)."""
+    button = QToolButton()
+    button.setObjectName("panelViewTab")
+    button.setText(label)
+    button.setCheckable(True)
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setFixedHeight(HEADER_BUTTON_SIZE)
+    _set_tip(button, tooltip)
+    return button
+
+
 class PagesHeader(QWidget):
-    """Cabecera compacta del panel de miniaturas: título y dos botones a la derecha."""
+    """Cabecera compacta del panel izquierdo: conmutador «Páginas» / «Índice» y dos botones."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         text = strings_es.Viewer
         self.setObjectName("pagesHeader")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.title_label = QLabel(text.PAGES_PANEL_TITLE)
-        self.title_label.setObjectName("pagesHeaderTitle")
+        self.pages_tab = _view_tab(text.PAGES_PANEL_TITLE, text.PANEL_SWITCH_PAGES)
+        self.toc_tab = _view_tab(text.TOC_PANEL_TITLE, text.PANEL_SWITCH_TOC)
+        self.pages_tab.setChecked(True)
+        self._tab_group = QButtonGroup(self)
+        self._tab_group.setExclusive(True)
+        self._tab_group.addButton(self.pages_tab)
+        self._tab_group.addButton(self.toc_tab)
         self.hide_button = _header_button(text.PANEL_HIDE_PAGES)
         self.hide_button.setIcon(_hide_panel_icon())
         self.view_button = _header_button(text.PANEL_SHOW_ALL_PAGES)
@@ -174,9 +198,10 @@ class PagesHeader(QWidget):
         self._document_icon = document_icon()
         self.view_button.setIcon(self._grid_icon)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 2, 2, 2)
-        layout.setSpacing(2)
-        layout.addWidget(self.title_label)
+        layout.setContentsMargins(4, 2, 2, 2)
+        layout.setSpacing(0)
+        layout.addWidget(self.pages_tab)
+        layout.addWidget(self.toc_tab)
         layout.addStretch(1)
         layout.addWidget(self.view_button)
         layout.addWidget(self.hide_button)
@@ -261,14 +286,22 @@ class SidePanels(QWidget):
         super().__init__(parent)
         text = strings_es.Viewer
         self.header = PagesHeader()
+        self.toc_panel = TocPanel()
+        self.view_stack = QStackedWidget()
+        self.view_stack.setObjectName("panelViewStack")
+        self.pages_view = pages
+        self.view_stack.addWidget(pages)
+        self.view_stack.addWidget(self.toc_panel)
         self.pages_column = QWidget()
         self.pages_column.setObjectName("pagesColumn")
         column = QVBoxLayout(self.pages_column)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self.header)
-        column.addWidget(pages, 1)
+        column.addWidget(self.view_stack, 1)
 
+        self._default_pages_width = default_pages_width
+        self._view_widths = {VIEW_PAGES: default_pages_width, VIEW_TOC: TOC_PANEL_WIDTH}
         self.splitter = PanelSplitter(default_pages_width)
         self.splitter.addWidget(self.pages_column)
         self.splitter.addWidget(document)
@@ -285,13 +318,58 @@ class SidePanels(QWidget):
 
         self.header.hide_button.clicked.connect(self.splitter.hide_pages)
         self.header.view_button.clicked.connect(self._toggle_document)
+        self.header.pages_tab.clicked.connect(self.show_pages_view)
+        self.header.toc_tab.clicked.connect(self.show_toc_view)
         self.left_tab.clicked.connect(self.splitter.restore)
         self.right_tab.clicked.connect(self.splitter.restore)
+        self.splitter.splitterMoved.connect(lambda _pos, _index: self._remember_view_width())
         self.splitter.state_changed.connect(self._apply_state)
         self._apply_state(self.splitter.state())
 
+    def current_view(self) -> str:
+        """``"pages"`` (miniaturas) o ``"toc"`` (índice)."""
+        return VIEW_TOC if self.view_stack.currentWidget() is self.toc_panel else VIEW_PAGES
+
+    def show_pages_view(self) -> None:
+        self._switch_view(VIEW_PAGES)
+
+    def show_toc_view(self) -> None:
+        self._switch_view(VIEW_TOC)
+
+    def view_width(self, view: str) -> int:
+        """Ancho preferido del panel izquierdo en la vista ``view``."""
+        return self._view_widths[view]
+
+    def reset(self) -> None:
+        """Otro PDF: cada vista vuelve a su ancho de origen y el reparto a su proporción normal."""
+        self._view_widths = {VIEW_PAGES: self._default_pages_width, VIEW_TOC: TOC_PANEL_WIDTH}
+        self.splitter.reset()
+        self.splitter.set_pages_width(self._view_widths[self.current_view()])
+
+    def _switch_view(self, view: str) -> None:
+        """Cambia entre «Páginas» e «Índice» recordando el ancho de cada una por separado."""
+        previous = self.current_view()
+        if previous == view:
+            self._sync_tabs(view)
+            return
+        self._remember_view_width()
+        self.view_stack.setCurrentWidget(self.toc_panel if view == VIEW_TOC else self.pages_view)
+        self._sync_tabs(view)
+        self.splitter.set_pages_width(self._view_widths[view])
+
+    def _sync_tabs(self, view: str) -> None:
+        self.header.pages_tab.setChecked(view == VIEW_PAGES)
+        self.header.toc_tab.setChecked(view == VIEW_TOC)
+
+    def _remember_view_width(self) -> None:
+        """Guarda el ancho actual (si ambos paneles se ven) para la vista que se está dejando."""
+        if self.splitter.state() == PanelSplitter.BOTH:
+            width = self.splitter.sizes()[0]
+            if width > 0:
+                self._view_widths[self.current_view()] = width
     def _toggle_document(self) -> None:
         if self.splitter.document_visible():
+            self.show_pages_view()  # la vista de cuadrícula siempre muestra las páginas
             self.splitter.hide_document()
         else:
             self.splitter.restore()

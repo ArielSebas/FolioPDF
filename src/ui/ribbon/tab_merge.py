@@ -23,12 +23,14 @@ class MergeTab(QWidget):
         self.list_widget = MergeListWidget(max_files)
         self.add_button = RibbonToolButton(ribbon.ADD_FILES, "add")
         self.remove_button = RibbonToolButton(ribbon.REMOVE_FILE, "remove")
+        self.remove_all_button = RibbonToolButton(ribbon.REMOVE_ALL, "remove_all")
         self.merge_button = RibbonToolButton(ribbon.MERGE, "merge")
 
         buttons = QVBoxLayout()
         row = QHBoxLayout()
         row.addWidget(self.add_button)
         row.addWidget(self.remove_button)
+        row.addWidget(self.remove_all_button)
         row.addWidget(self.merge_button)
         buttons.addLayout(row)
         layout = QHBoxLayout(self)
@@ -38,6 +40,7 @@ class MergeTab(QWidget):
 
         self.add_button.clicked.connect(self.add_requested)
         self.remove_button.clicked.connect(self.remove_selected)
+        self.remove_all_button.clicked.connect(self.clear)
         self.merge_button.clicked.connect(self._emit_merge)
         self.list_widget.order_changed.connect(self._on_list_changed)
         self.list_widget.itemSelectionChanged.connect(self._refresh_buttons)
@@ -72,3 +75,4 @@ class MergeTab(QWidget):
         reason = None if self.list_widget.has_enough() else strings_es.Ribbon.MERGE_NEEDS_TWO_TOOLTIP
         self.merge_button.set_blocked(reason)
         self.remove_button.setEnabled(bool(self.list_widget.selectedItems()))
+        self.remove_all_button.setEnabled(self.list_widget.count() > 0)

@@ -37,7 +37,7 @@ class Ribbon:
     TABS: Final = (TAB_HOME, TAB_MERGE, TAB_ORGANIZE, TAB_CONVERT)
 
     FEEDBACK: Final = ToolText("Sugerencias", "Cuéntanos una idea o un problema")
-    ABOUT: Final = ToolText("?", "Acerca de FolioPDF y atajos")
+    ABOUT: Final = ToolText("?", "Acerca de FolioPDF")
     NEEDS_DOCUMENT_TOOLTIP: Final = "Primero abre un PDF para usar esta herramienta"
 
     CHANGE_PDF: Final = ToolText("Cambiar PDF", "Abre otro PDF y reemplaza el actual", "Ctrl+O")
@@ -48,12 +48,16 @@ class Ribbon:
     ZOOM_OUT: Final = ToolText("Alejar", "Reduce el tamaño de la página", "Ctrl+-")
     FIT_WIDTH: Final = ToolText("Ajustar al ancho", "Ajusta la página al ancho de la ventana")
     RECENT: Final = ToolText("Recientes", "Abre uno de los últimos PDF que usaste")
+    SEARCH: Final = ToolText("Buscar", "Busca texto dentro del documento", "Ctrl+F")
 
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en un solo archivo")
     ADD_FILES: Final = ToolText("Agregar", "Agrega PDFs a la lista para unirlos")
     MOVE_UP: Final = ToolText("Subir", "Sube el archivo seleccionado en la lista")
     MOVE_DOWN: Final = ToolText("Bajar", "Baja el archivo seleccionado en la lista")
-    REMOVE_FILE: Final = ToolText("Quitar", "Quita el archivo seleccionado de la lista")
+    REMOVE_FILE: Final = ToolText(
+        "Quitar", "Quita de la lista los PDFs seleccionados (Supr)"
+    )
+    REMOVE_ALL: Final = ToolText("Quitar todo", "Vacía la lista de PDFs a unir. No borra archivos")
 
     SPLIT: Final = ToolText(
         "Dividir en PDFs", "Crea un PDF separado por cada rango indicado (1-3, 5 = 2 PDFs)"
@@ -100,12 +104,79 @@ class Ribbon:
     )
 
     TOOLS: Final = (
-        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT,
-        MERGE, ADD_FILES, REMOVE_FILE,
+        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH,
+        MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         FEEDBACK,
     )  # fmt: skip
+
+class Search:
+    """Barra «Buscar en el documento» (Ctrl+F)."""
+
+    PLACEHOLDER: Final = "Buscar en el documento..."
+    COUNT: Final = "{current} de {total}"
+    COUNT_TRUNCATED: Final = "{current} de {total}+"
+    NO_RESULTS: Final = "Sin resultados"
+    SEARCHING: Final = "Buscando…"
+    FAILED: Final = "No se pudo buscar"
+    PREVIOUS: Final = ToolText("Anterior", "Va a la coincidencia anterior", "Shift+Enter / Shift+F3")
+    NEXT: Final = ToolText("Siguiente", "Va a la siguiente coincidencia", "Enter / F3")
+    CLOSE: Final = ToolText("Cerrar", "Cierra la búsqueda", "Esc")
+    SYMBOL_CLOSE: Final = "×"
+    FIELD_TOOLTIP: Final = "Escribe lo que buscas. Enter: siguiente. Shift+Enter: anterior"
+    TOOLS: Final = (PREVIOUS, NEXT, CLOSE)
+
+class Shortcuts:
+    """Diálogo «Atajos de teclado», con los atajos agrupados por tema.
+
+    Deben coincidir con los atajos registrados en MainWindow y con los gestos del visor y de las
+    miniaturas (lo comprueba tests/unit/ui/test_about_dialog.py).
+    """
+
+    TITLE: Final = "Atajos de teclado"
+    BUTTON: Final = ToolText("⌨", "Ver los atajos de teclado y gestos del ratón")
+    GROUP_VIEWER: Final = "Visor y zoom"
+    GROUP_SEARCH: Final = "Búsqueda"
+    GROUP_THUMBNAILS: Final = "Miniaturas y selección"
+    GROUP_MERGE: Final = "Unir PDFs"
+    GROUPS: Final = (
+        (
+            GROUP_VIEWER,
+            (
+                ("Ctrl+O", "Abrir o cambiar de PDF"),
+                ("Ctrl++  (o Ctrl+=)", "Acercar"),
+                ("Ctrl+-", "Alejar"),
+                ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
+            ),
+        ),
+        (
+            GROUP_SEARCH,
+            (
+                ("Ctrl+F", "Buscar texto en el documento"),
+                ("F3  /  Shift+F3", "Coincidencia siguiente / anterior"),
+                ("Esc", "Cerrar la búsqueda"),
+            ),
+        ),
+        (
+            GROUP_THUMBNAILS,
+            (
+                ("Ctrl + clic", "Seleccionar o quitar páginas sueltas"),
+                ("Shift + clic", "Seleccionar un rango de páginas"),
+                ("Arrastrar", "Seleccionar varias páginas con el ratón"),
+            ),
+        ),
+        (
+            GROUP_MERGE,
+            (
+                ("Ctrl + clic", "Seleccionar o quitar PDFs sueltos de la lista"),
+                ("Shift + clic", "Seleccionar un rango de PDFs"),
+                ("Arrastrar desde el fondo", "Seleccionar varios PDFs con un recuadro"),
+                ("Arrastrar una tarjeta", "Cambiar el orden de los PDFs"),
+                ("Supr  /  Backspace", "Quitar de la lista los PDFs seleccionados"),
+            ),
+        ),
+    )
 
 
 class MainWindow:
@@ -166,6 +237,12 @@ class Viewer:
     PAGE_PLACEHOLDER: Final = "Cargando página…"
     PAGE_ERROR: Final = "No se pudo mostrar la página {page}.\nSi es muy grande, reduce el zoom."
     PAGES_PANEL_TITLE: Final = "Páginas"
+    TOC_PANEL_TITLE: Final = "Índice"
+    PANEL_SWITCH_PAGES: Final = "Ver las miniaturas de las páginas"
+    PANEL_SWITCH_TOC: Final = "Ver el índice del documento"
+    TOC_EMPTY: Final = "Este documento no tiene índice"
+    TOC_ITEM_TOOLTIP: Final = "{title} (página {page})"
+    TOC_TOOLTIP: Final = "Haz clic en un título para ir a su página"
     PANEL_HIDE_PAGES: Final = "Ocultar panel de páginas"
     PANEL_SHOW_ALL_PAGES: Final = "Ver todas las páginas (oculta el documento)"
     PANEL_SHOW_PAGES: Final = "Mostrar panel de páginas"
@@ -409,16 +486,5 @@ class About:
         "Pillow: MIT-CMU · pydantic: MIT · Tesseract OCR: Apache-2.0. "
         "El detalle completo está en THIRD_PARTY_NOTICES.txt, dentro de la carpeta de la aplicación."
     )
-    SHORTCUTS_TITLE: Final = "Atajos de teclado"
-    # Deben coincidir con los atajos registrados en MainWindow y ViewerWidget.wheelEvent
-    # (lo comprueba tests/unit/ui/test_about_dialog.py).
-    SHORTCUTS: Final = (
-        ("Ctrl+O", "Abrir o cambiar de PDF"),
-        ("Ctrl++  (o Ctrl+=)", "Acercar"),
-        ("Ctrl+-", "Alejar"),
-        ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
-        ("Ctrl + clic (miniaturas)", "Seleccionar o quitar páginas sueltas"),
-        ("Shift + clic (miniaturas)", "Seleccionar un rango de páginas"),
-        ("Arrastrar (miniaturas)", "Seleccionar varias páginas con el ratón"),
-    )
+    SHORTCUTS_BUTTON: Final = "Atajos de teclado"
     OPEN_FAILED: Final = "No se pudo abrir el navegador. Copia esta dirección: {url}"

@@ -11,6 +11,8 @@ from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.progress import ProgressCallback
 from domain.scan_policy import PageMetrics
+from domain.text_search import MAX_SEARCH_MATCHES, SearchResult
+from domain.toc import TocEntry
 
 
 class TextLayerStyle(Enum):
@@ -103,3 +105,21 @@ class PdfEnginePort(Protocol):
         token: CancellationToken,
         style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None: ...
+    def search_text(
+        self,
+        doc: PdfDocumentHandle,
+        query: str,
+        token: CancellationToken,
+        max_matches: int = MAX_SEARCH_MATCHES,
+    ) -> SearchResult:
+        """Busca `query` sin distinguir mayúsculas de minúsculas, página por página.
+
+        Comprueba `token` en cada página y se detiene al reunir `max_matches`
+        (`truncated=True`). Los rectángulos van en puntos y en coordenadas de la página
+        tal como se muestra, con su rotación ya aplicada.
+        """
+        ...
+
+    def read_toc(self, doc: PdfDocumentHandle) -> tuple[TocEntry, ...]:
+        """Índice / marcadores del documento, sin entradas sin página válida."""
+        ...

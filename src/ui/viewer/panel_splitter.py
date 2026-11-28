@@ -156,6 +156,12 @@ class PanelSplitter(QSplitter):
         """Vuelve a mostrar ambos paneles con el último ancho útil de las miniaturas."""
         self._apply_pages_width(self._pages_width)
 
+    def set_pages_width(self, width: int) -> None:
+        """Fija el ancho del panel izquierdo; con un panel colapsado solo lo recuerda."""
+        self._pages_width = max(1, width)
+        if self.state() == self.BOTH:
+            self._apply_pages_width(self._pages_width)
+
     def reset(self) -> None:
         """Proporción normal (p. ej. al abrir otro PDF)."""
         self._pages_width = self._default_pages_width

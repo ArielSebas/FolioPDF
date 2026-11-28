@@ -63,6 +63,18 @@ def _remove(p: QPainter, ink: QColor, accent: QColor) -> None:
     _line(p, 23, 9, 9, 23)
 
 
+def _remove_all(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Papelera con tapa: vaciar la lista de una vez."""
+    p.setPen(_pen(ink, 1.8))
+    _line(p, 6, 9, 26, 9)
+    _poly(p, (12, 9), (12, 5), (20, 5), (20, 9))
+    _poly(p, (8, 9), (9.5, 27), (22.5, 27), (24, 9))
+    p.setPen(_pen(accent, 1.8))
+    _line(p, 13, 14, 13, 22)
+    _line(p, 16, 14, 16, 22)
+    _line(p, 19, 14, 19, 22)
+
+
 def _merge(p: QPainter, ink: QColor, accent: QColor) -> None:
     _page(p, ink, 4, 4, 13, 18)
     _page(p, ink, 15, 10, 13, 18)
@@ -203,12 +215,35 @@ def _recent(p: QPainter, ink: QColor, accent: QColor) -> None:
     _poly(p, (21, 17.5), (21, 21), (24, 23))
 
 
+def _search(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Lupa sobre una hoja con líneas de texto: buscar dentro del documento."""
+    _page(p, ink, 4, 4, 16, 22)
+    p.setPen(_pen(ink))
+    _line(p, 8, 10, 16, 10)
+    _line(p, 8, 14, 13, 14)
+    p.setPen(_pen(accent, 2.2))
+    p.drawEllipse(QRectF(14, 14, 10, 10))
+    _line(p, 22, 22, 28, 28)
+
+
+def _keyboard(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Teclado con tres filas de teclas: atajos de teclado."""
+    p.setPen(_pen(ink, 1.8))
+    p.drawRoundedRect(QRectF(2.5, 7.5, 27, 17), 3, 3)
+    p.setPen(_pen(accent, 2.2))
+    for y, xs in ((12.5, (7, 12, 17, 22)), (17, (7, 12, 17, 22))):
+        for x in xs:
+            _line(p, x, y, x + 0.1, y)
+    _line(p, 10, 21, 22, 21)
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
     "pdf_document": _pdf_document,
     "save_rotation": _save_rotation,
     "open": _open,
     "add": _add,
     "remove": _remove,
+    "remove_all": _remove_all,
     "merge": _merge,
     "split": _split,
     "extract": _extract,
@@ -220,6 +255,8 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "from_images": _from_images,
     "fit_width": _fit_width,
     "recent": _recent,
+    "search": _search,
+    "keyboard": _keyboard,
 }
 
 ICON_NAMES: Final = frozenset(_DRAWERS)

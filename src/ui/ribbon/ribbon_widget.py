@@ -8,6 +8,7 @@ from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
 
 _CHANGE_PDF_ICON_PX = 18
+_SHORTCUTS_ICON_PX = 18
 _ABOUT_BUTTON_PX = 28  # botón compacto "?" (ancho fijo mínimo para no ensanchar la ventana)
 
 
@@ -22,6 +23,7 @@ class RibbonWidget(QTabWidget):
     feedback_requested = Signal()
     open_requested = Signal()
     about_requested = Signal()
+    shortcuts_requested = Signal()
 
     def __init__(
         self,
@@ -63,6 +65,14 @@ class RibbonWidget(QTabWidget):
         self.about_button.setAccessibleName(strings_es.About.TITLE)
         self.about_button.setFixedSize(_ABOUT_BUTTON_PX, _ABOUT_BUTTON_PX)
         self.about_button.clicked.connect(self.about_requested)
+        self.shortcuts_button = RibbonToolButton(strings_es.Shortcuts.BUTTON, "keyboard")
+        self.shortcuts_button.setObjectName("aboutButton")  # mismo estilo compacto que «?»
+        self.shortcuts_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.shortcuts_button.setIconSize(QSize(_SHORTCUTS_ICON_PX, _SHORTCUTS_ICON_PX))
+        self.shortcuts_button.setAccessibleName(strings_es.Shortcuts.TITLE)
+        self.shortcuts_button.setFixedSize(_ABOUT_BUTTON_PX, _ABOUT_BUTTON_PX)
+        self.shortcuts_button.clicked.connect(self.shortcuts_requested)
+        corner_layout.addWidget(self.shortcuts_button)
         corner_layout.addWidget(self.about_button)
 
         self.setCornerWidget(self.corner, Qt.Corner.TopRightCorner)
