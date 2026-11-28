@@ -45,3 +45,18 @@ def test_main_window_and_about_dialog_use_the_icon(qtbot: QtBot) -> None:
     assert not dialog.windowIcon().isNull()
     pixmap = dialog.logo_label.pixmap()
     assert pixmap is not None and not pixmap.isNull()
+
+def test_logo_pixmap_is_sharp_on_hidpi_screens(qtbot: QtBot) -> None:
+    pixmap = app_icon.load_logo_pixmap(72, 2.0)
+    assert pixmap.width() == 144 and pixmap.height() == 144  # píxeles físicos
+    assert pixmap.devicePixelRatio() == 2.0  # sigue ocupando 72 px lógicos
+    assert app_icon.load_logo_pixmap(72, 0.5).width() == 72  # nunca por debajo de 1
+
+
+def test_about_dialog_logo_uses_the_device_pixel_ratio(qtbot: QtBot) -> None:
+    dialog = AboutDialog("1", lambda url: True)
+    qtbot.addWidget(dialog)
+    pixmap = dialog.logo_label.pixmap()
+    assert pixmap is not None
+    assert pixmap.devicePixelRatio() == max(1.0, dialog.devicePixelRatioF())
+    assert pixmap.width() == round(72 * pixmap.devicePixelRatio())

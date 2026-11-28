@@ -55,7 +55,7 @@ class AboutDialog(QDialog):
         tagline.setWordWrap(True)
         self.logo_label = QLabel()
         self.logo_label.setFixedSize(_LOGO_PX, _LOGO_PX)
-        self.logo_label.setPixmap(load_logo_pixmap(_LOGO_PX))
+        self.logo_label.setPixmap(load_logo_pixmap(_LOGO_PX, self.devicePixelRatioF()))
         self.logo_label.setAccessibleName(APP_NAME)
         heading = QVBoxLayout()
         for widget in (title, version, tagline):

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from ui import strings_es
 from ui.ribbon.tool_button import RibbonToolButton
+from ui.validators import page_range_validator
 
 
 DEFAULT_ROTATION = 90  # la parte principal de "Girar páginas" gira 90° a la derecha
@@ -33,6 +34,7 @@ class SplitOrganizeTab(QWidget):
     rotate_preview_requested = Signal(str, int)  # rango (vacío = todas) y ángulo elegido
     save_rotation_requested = Signal()
     discard_preview_requested = Signal()
+    range_typed = Signal(str)  # solo cuando la persona escribe; nunca al llamar a set_range_text
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -40,8 +42,10 @@ class SplitOrganizeTab(QWidget):
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText(ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
+        self.range_edit.setValidator(page_range_validator(self.range_edit))
         self.range_edit.setAccessibleName(ribbon.RANGE_LABEL)
         self.range_edit.setMinimumWidth(120)
+        self.range_edit.setToolTip(ribbon.RANGE_TOOLTIP)
         self.total_hint = QLabel()
         self.total_hint.setObjectName("hintText")
 
@@ -110,6 +114,7 @@ class SplitOrganizeTab(QWidget):
         self.extract_button.clicked.connect(lambda: self.extract_requested.emit(self.range_text()))
         self.delete_button.clicked.connect(lambda: self.delete_requested.emit(self.range_text()))
         self.rotate_button.clicked.connect(lambda: self._emit_rotate(DEFAULT_ROTATION))
+        self.range_edit.textEdited.connect(self.range_typed)
         self.save_rotation_button.clicked.connect(self.save_rotation_requested)
         self.discard_button.clicked.connect(self.discard_preview_requested)
         self._document_open = False
@@ -134,6 +139,14 @@ class SplitOrganizeTab(QWidget):
 
     def range_text(self) -> str:
         return self.range_edit.text().strip()
+
+    def set_range_text(self, text: str) -> None:
+        """Rellena el campo desde el código (p. ej. la selección de miniaturas).
+
+        ``setText`` no emite ``textEdited``, así que ``range_typed`` no se dispara y no hay bucle.
+        """
+        if self.range_edit.text() != text:
+            self.range_edit.setText(text)
 
     def _emit_rotate(self, angle: int) -> None:
         self.rotate_preview_requested.emit(self.range_text(), angle)

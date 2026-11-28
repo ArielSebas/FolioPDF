@@ -14,6 +14,7 @@ from application.messages_es import MessageCatalog
 from domain.errors import ErrorCode, FolioError
 from domain.page_range import parse_page_ranges
 from ui import strings_es
+from ui.validators import page_range_validator
 
 
 class RangeDialog(QDialog):
@@ -43,6 +44,7 @@ class RangeDialog(QDialog):
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText(strings_es.Ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
+        self.range_edit.setValidator(page_range_validator(self.range_edit))
         self.range_edit.setAccessibleName(strings_es.Viewer.PAGE_RANGE_LABEL)
         self.error_label = QLabel()
         self.error_label.setObjectName("errorText")

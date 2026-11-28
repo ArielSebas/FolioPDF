@@ -169,3 +169,10 @@ def format_page_ranges(indices: Sequence[int], total_pages: int) -> str:
         parts.append(str(first) if first == last else f"{first}-{last}")
         run_start = run_end + 1
     return ",".join(parts)
+
+
+def format_page_selection(indices: Sequence[int], total_pages: int) -> str:
+    """Rango legible de una selección de páginas (Indices_Base_0): ``[0, 1, 2, 4, 5]`` da
+    ``"1-3, 5-6"``. Igual que ``format_page_ranges`` pero con ", " entre elementos; el
+    resultado se vuelve a leer con ``parse_page_ranges``."""
+    return format_page_ranges(indices, total_pages).replace(",", ", ")

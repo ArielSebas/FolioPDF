@@ -30,6 +30,7 @@ from domain.errors import FolioError
 from domain.ocr_selection import OcrMode
 from domain.page_range import parse_page_ranges
 from ui import strings_es
+from ui.validators import page_range_validator
 from ui.dialogs.word_choice import WordChoice
 from ui.widgets.scanned_pages_picker import ScannedPagesPicker
 
@@ -53,6 +54,7 @@ class WordOptionsDialog(QDialog):
         text = strings_es.WordDialog
         self._total = total_pages
         self._scanned = sorted(set(scanned_pages))
+        self._ready = False
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
@@ -64,6 +66,7 @@ class WordOptionsDialog(QDialog):
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText(strings_es.Ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
+        self.range_edit.setValidator(page_range_validator(self.range_edit))
         layout.addWidget(self.range_edit)
         hint = QLabel(strings_es.RangeDialog.TOTAL_HINT.format(total=total_pages))
         hint.setObjectName("hintText")
@@ -93,6 +96,9 @@ class WordOptionsDialog(QDialog):
             layout.addWidget(self.keep_radio)
             self.picker = ScannedPagesPicker(engine, source, self._scanned)
             layout.addWidget(self.picker, 1)
+            # Sin selector visible, el hueco sobrante lo absorbe este espaciador (stretch 0 solo
+            # recibe espacio cuando el selector, con stretch 1, está oculto).
+            layout.addStretch(0)
             self._group.buttonToggled.connect(lambda *_: self._refresh_state())
             self.range_edit.textChanged.connect(lambda _text: self._on_range_changed())
 
@@ -132,6 +138,7 @@ class WordOptionsDialog(QDialog):
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
         self.force_check.toggled.connect(lambda _checked: self._refresh_state())
         self._refresh_state()
+        self._ready = True  # a partir de aquí, cambiar de opción reajusta la altura
 
     # -- resultado ----------------------------------------------------------------------------
 
@@ -186,6 +193,7 @@ class WordOptionsDialog(QDialog):
 
     def _toggle_advanced(self, expanded: bool) -> None:
         self.advanced_box.setVisible(expanded)
+        self._fit_height()
         self.advanced_toggle.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
@@ -214,3 +222,13 @@ class WordOptionsDialog(QDialog):
         self.keep_radio.setEnabled(not forced)
         self.picker.setEnabled(not forced)
         self.picker.setVisible(self.ocr_radio.isChecked())
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """Encoge o agranda la ventana a su contenido (sin huecos al ocultar el selector)."""
+        if not self._ready:
+            return
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        self.resize(self.width(), self.sizeHint().height())

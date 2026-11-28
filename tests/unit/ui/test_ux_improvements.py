@@ -64,8 +64,10 @@ class _Cache:
 
 
 def test_split_and_extract_tooltips_are_clear_and_short() -> None:
-    assert strings_es.Ribbon.SPLIT.tooltip == "Divide el documento en varios PDFs separados"
-    assert strings_es.Ribbon.EXTRACT.tooltip == "Guarda las páginas elegidas en un solo PDF"
+    assert strings_es.Ribbon.SPLIT.label == "Dividir en PDFs"
+    assert strings_es.Ribbon.EXTRACT.label == "Extraer a 1 PDF"
+    assert "un PDF separado por cada rango" in strings_es.Ribbon.SPLIT.tooltip
+    assert "único PDF nuevo" in strings_es.Ribbon.EXTRACT.tooltip
     for text in (
         strings_es.Ribbon.SPLIT.tooltip,
         strings_es.Ribbon.EXTRACT.tooltip,
@@ -337,3 +339,22 @@ def test_minimum_width_fits_every_ribbon_label_and_keeps_feedback_visible(
         feedback = window.ribbon.feedback_button
         assert feedback.isVisible()
         assert feedback.mapTo(window, feedback.rect().topRight()).x() <= window.width()
+
+def test_split_organize_buttons_use_the_new_labels_and_tooltips(qtbot: QtBot) -> None:
+    from ui.ribbon.tab_split_organize import SplitOrganizeTab
+    from ui.welcome.welcome_view import WelcomeView
+
+    tab = SplitOrganizeTab()
+    qtbot.addWidget(tab)
+    tab.set_document_open(True, PAGES)
+    assert tab.split_button.text() == "Dividir en PDFs"
+    assert tab.extract_button.text() == "Extraer a 1 PDF"
+    assert tab.split_button.toolTip() == strings_es.Ribbon.SPLIT.tooltip
+    assert tab.extract_button.toolTip() == strings_es.Ribbon.EXTRACT.tooltip
+    assert tab.range_edit.toolTip() == strings_es.Ribbon.RANGE_TOOLTIP
+    assert len(strings_es.Ribbon.RANGE_TOOLTIP) <= strings_es.RIBBON_TOOLTIP_MAX_CHARS
+    welcome = WelcomeView()
+    qtbot.addWidget(welcome)
+    assert welcome.split_button.text() == "Dividir en PDFs"
+    assert "Cortar páginas" not in {strings_es.Ribbon.SPLIT.label, strings_es.Welcome.SPLIT.label}
+    assert "Extraer páginas" != strings_es.Ribbon.EXTRACT.label

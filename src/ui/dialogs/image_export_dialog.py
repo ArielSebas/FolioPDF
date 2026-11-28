@@ -25,6 +25,7 @@ from domain.images import (
 )
 from domain.page_range import parse_page_ranges
 from ui import strings_es
+from ui.validators import page_range_validator
 
 
 class ImageExportDialog(QDialog):
@@ -60,9 +61,13 @@ class ImageExportDialog(QDialog):
         self.jpg_quality_spin = QSpinBox()
         self.jpg_quality_spin.setRange(MIN_JPG_QUALITY, MAX_JPG_QUALITY)
         self.jpg_quality_spin.setValue(DEFAULT_JPG_QUALITY)
+        self.jpg_quality_spin.setSuffix(text.JPG_QUALITY_SUFFIX)
+        self.jpg_quality_spin.setToolTip(text.JPG_QUALITY_TOOLTIP)
+        self.jpg_quality_spin.setAccessibleName(text.JPG_QUALITY_LABEL)
         self.range_edit = QLineEdit()
         self.range_edit.setPlaceholderText(strings_es.Ribbon.RANGE_PLACEHOLDER)
         self.range_edit.setClearButtonEnabled(True)
+        self.range_edit.setValidator(page_range_validator(self.range_edit))
         self.error_label = QLabel()
         self.error_label.setObjectName("errorText")
         self.error_label.setWordWrap(True)

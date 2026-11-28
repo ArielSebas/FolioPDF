@@ -54,8 +54,12 @@ class Ribbon:
     MOVE_DOWN: Final = ToolText("Bajar", "Baja el archivo seleccionado en la lista")
     REMOVE_FILE: Final = ToolText("Quitar", "Quita el archivo seleccionado de la lista")
 
-    SPLIT: Final = ToolText("Cortar páginas", "Divide el documento en varios PDFs separados")
-    EXTRACT: Final = ToolText("Extraer páginas", "Guarda las páginas elegidas en un solo PDF")
+    SPLIT: Final = ToolText(
+        "Dividir en PDFs", "Crea un PDF separado por cada rango indicado (1-3, 5 = 2 PDFs)"
+    )
+    EXTRACT: Final = ToolText(
+        "Extraer a 1 PDF", "Junta todas las páginas indicadas en un único PDF nuevo"
+    )
     DELETE: Final = ToolText("Eliminar páginas", "Quita las páginas elegidas y guarda una copia")
     ROTATE: Final = ToolText(
         "Girar páginas", "Gira 90° en pantalla (vacío = todas). La flecha ofrece más giros"
@@ -81,6 +85,7 @@ class Ribbon:
     RANGE_PLACEHOLDER: Final = "Ejemplo: 1-3, 5"
     RANGE_TOTAL_HINT: Final = "de {total} páginas"
     RANGE_LABEL: Final = "Páginas:"
+    RANGE_TOOLTIP: Final = "Escribe las páginas o elígelas en las miniaturas (Ctrl, Shift o arrastrar)"
     ROTATE_ANGLE_LABEL: Final = "Giro:"
     ROTATE_PREVIEW_BADGE: Final = "Vista previa sin guardar"
     ROTATE_PREVIEW_TOOLTIP: Final = (
@@ -113,7 +118,7 @@ class Welcome:
     OPEN_PDF: Final = ToolText("Abrir PDF", "Elige un PDF de tu equipo")
     TO_WORD: Final = ToolText("PDF a Word", "Elige un PDF y conviértelo a Word")
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en uno solo")
-    SPLIT: Final = ToolText("Cortar páginas", "Elige un PDF y sepáralo por páginas")
+    SPLIT: Final = ToolText("Dividir en PDFs", "Elige un PDF y divídelo en varios PDFs")
     UNSUPPORTED_FILES: Final = (
         "Ese archivo no se puede abrir. Los formatos aceptados son PDF, PNG y JPG."
     )
@@ -124,8 +129,14 @@ class Viewer:
     ZOOM_PERCENT: Final = "{percent} %"
     ZOOM_LABEL: Final = "Zoom"
     THUMBNAILS: Final = "Miniaturas"
+    THUMBNAILS_TOOLTIP: Final = "Clic: ir a la página. Ctrl, Shift o arrastrar: elegir varias"
     PAGE_PLACEHOLDER: Final = "Cargando página…"
     PAGE_ERROR: Final = "No se pudo mostrar la página {page}.\nSi es muy grande, reduce el zoom."
+    PAGES_PANEL_TITLE: Final = "Páginas"
+    PANEL_HIDE_PAGES: Final = "Ocultar panel de páginas"
+    PANEL_SHOW_ALL_PAGES: Final = "Ver todas las páginas (oculta el documento)"
+    PANEL_SHOW_PAGES: Final = "Mostrar panel de páginas"
+    PANEL_SHOW_DOCUMENT: Final = "Mostrar documento"
     PAGE_INPUT_TOOLTIP: Final = "Escribe un número de página y pulsa Enter"
     PAGE_TOTAL: Final = "/ {total}"
     OPEN_DIALOG_TITLE: Final = "Abrir PDF"
@@ -244,6 +255,8 @@ class ImageExportDialog:
     QUALITY_STANDARD: Final = "Estándar (150 DPI)"
     QUALITY_HIGH: Final = "Alta (300 DPI)"
     JPG_QUALITY_LABEL: Final = "Calidad JPG (1 a 100):"
+    JPG_QUALITY_SUFFIX: Final = " %"
+    JPG_QUALITY_TOOLTIP: Final = "Más alto: mejor imagen y archivo más pesado"
     RANGE_LABEL: Final = "Páginas (vacío = todas):"
     EXPORT: Final = "Exportar"
 
@@ -371,5 +384,8 @@ class About:
         ("Ctrl++  (o Ctrl+=)", "Acercar"),
         ("Ctrl+-", "Alejar"),
         ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
+        ("Ctrl + clic (miniaturas)", "Seleccionar o quitar páginas sueltas"),
+        ("Shift + clic (miniaturas)", "Seleccionar un rango de páginas"),
+        ("Arrastrar (miniaturas)", "Seleccionar varias páginas con el ratón"),
     )
     OPEN_FAILED: Final = "No se pudo abrir el navegador. Copia esta dirección: {url}"

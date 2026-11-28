@@ -48,7 +48,16 @@ DIST_TESSERACT_DIRS = (Path("_internal") / TESSERACT_DIR, TESSERACT_DIR)
 """Dónde queda Tesseract dentro del paquete: PyInstaller (``_internal``) o Nuitka (raíz)."""
 STYLES_DIR = Path("src") / "ui" / "styles"
 RESOURCES_DIR = Path("src") / "ui" / "resources"
-ICON_FILES = ("FolioPDF.ico", "FolioPDF.png")
+ICON_FILES = (
+    "FolioPDF.ico",
+    "FolioPDF.png",
+    *(
+        f"spin_{direction}{state}{scale}.png"  # flechas del QSpinBox que usa folio.qss
+        for direction in ("up", "down")
+        for state in ("", "_disabled")
+        for scale in ("", "@2x")
+    ),
+)
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 NOTICES_FILE = Path("packaging") / "THIRD_PARTY_NOTICES.txt"
 LICENSE_FILE = Path("LICENSE")

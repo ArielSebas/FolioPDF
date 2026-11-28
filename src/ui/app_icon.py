@@ -28,14 +28,22 @@ def load_app_icon() -> QIcon:
     return QIcon()
 
 
-def load_logo_pixmap(size: int) -> QPixmap:
-    """Logo cuadrado de ``size`` px para diálogos; vacío si no se puede leer el ``.png``."""
+def load_logo_pixmap(size: int, device_pixel_ratio: float = 1.0) -> QPixmap:
+    """Logo cuadrado de ``size`` px lógicos para diálogos; vacío si no se lee el ``.png``.
+
+    Con ``device_pixel_ratio`` > 1 (pantallas HiDPI) se escala a ``size × ratio`` píxeles
+    físicos desde el PNG de alta resolución y se marca el ratio, para que no se vea borroso.
+    """
     pixmap = QPixmap(str(ICON_PNG))
     if pixmap.isNull():
         return QPixmap()
-    return pixmap.scaled(
-        size,
-        size,
+    ratio = max(1.0, device_pixel_ratio)
+    physical = round(size * ratio)
+    scaled = pixmap.scaled(
+        physical,
+        physical,
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
+    scaled.setDevicePixelRatio(ratio)
+    return scaled

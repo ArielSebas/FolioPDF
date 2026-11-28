@@ -27,6 +27,7 @@ from ui.operation_controller import Dialogs, FeedbackServices, OperationControll
 from ui.qt_dialogs import QtDialogs
 from ui.app_icon import load_app_icon
 from ui.styles.loader import apply_theme
+from ui.windows_titlebar import install_light_title_bar
 from ui.workers.qt_operation_runner import QtOperationRunner
 
 EXIT_OK = 0
@@ -117,6 +118,7 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
     if isinstance(app, QApplication):
         apply_theme(app)
         app.setWindowIcon(load_app_icon())  # ventanas y diálogos heredan el ícono
+        install_light_title_bar(app)  # barra de título clara en la ventana y los diálogos
     # La recolección de ciclos de Python solo se ejecuta en el hilo de la interfaz.
     collector = MainThreadGarbageCollector(parent=app)
     collector.start()

@@ -9,6 +9,7 @@ from domain.errors import FolioError
 from domain.navigation import parse_page_input
 from ui import strings_es
 from ui.ribbon.tool_button import CONTROL_HEIGHT, RibbonToolButton
+from ui.validators import digits_validator
 
 _PAGE_EDIT_WIDTH = 56
 _MESSAGE_MAX_WIDTH = 240
@@ -32,6 +33,7 @@ class NavBar(QWidget):
         self.page_edit = QLineEdit()
         self.page_edit.setFixedSize(_PAGE_EDIT_WIDTH, CONTROL_HEIGHT)
         self.page_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.page_edit.setValidator(digits_validator(self.page_edit))  # solo dígitos al teclear
         self.page_edit.setToolTip(strings_es.Viewer.PAGE_INPUT_TOOLTIP)
         self.page_edit.setAccessibleName(strings_es.Viewer.PAGE_RANGE_LABEL)
         self.total_label = QLabel()

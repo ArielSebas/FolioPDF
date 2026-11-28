@@ -12,8 +12,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from ui.app_icon import RESOURCES_DIR
+
 STYLESHEET_PATH: Final = Path(__file__).with_name("folio.qss")
 STYLE_NAME: Final = "Fusion"
+RESOURCES_PLACEHOLDER: Final = "@RESOURCES@"  # ruta de ui/resources dentro del QSS
 
 _WINDOW: Final = "#F8FAFC"
 _BASE: Final = "#FFFFFF"
@@ -64,9 +67,10 @@ def light_palette() -> QPalette:
 def read_stylesheet(path: Path = STYLESHEET_PATH) -> str:
     """Devuelve el QSS o una cadena vacía si no se puede leer (la app sigue con el estilo base)."""
     try:
-        return path.read_text(encoding="utf-8")
+        sheet = path.read_text(encoding="utf-8")
     except OSError:
         return ""
+    return sheet.replace(RESOURCES_PLACEHOLDER, RESOURCES_DIR.as_posix())
 
 
 def apply_light_theme(app: QApplication) -> None:

@@ -248,3 +248,11 @@ def test_check_command_without_tesseract(capsys: pytest.CaptureFixture[str]) -> 
     assert bundle_files.main(["check"]) == 0
     assert bundle_files.main(["check", "--require-tesseract"]) == 1
     assert "tessdata_fast" in capsys.readouterr().out
+
+
+def test_build_installer_autodetects_iscc_per_user_and_keeps_the_override() -> None:
+    content = text(ROOT / "scripts" / "build_installer.ps1")
+    assert "[string]$Iscc" in content and "if (-not $Iscc)" in content  # -Iscc manda
+    assert "Get-Command 'ISCC.exe'" in content
+    assert "${env:ProgramFiles(x86)}" in content
+    assert "Join-Path $env:LOCALAPPDATA 'Programs\\Inno Setup 6\\ISCC.exe'" in content

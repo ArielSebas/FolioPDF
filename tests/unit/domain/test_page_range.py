@@ -9,7 +9,7 @@ from domain.errors import (
     InvertedRange,
     PageOutOfBounds,
 )
-from domain.page_range import format_page_ranges, parse_page_ranges
+from domain.page_range import format_page_ranges, format_page_selection, parse_page_ranges
 
 
 @pytest.mark.parametrize(
@@ -156,3 +156,28 @@ def test_format_rejects_out_of_bounds_indices_and_invalid_total() -> None:
 def test_format_then_parse_round_trip_example() -> None:
     indices = [0, 1, 2, 4, 7, 8]
     assert parse_page_ranges(format_page_ranges(indices, 10), 10) == indices
+
+
+@pytest.mark.parametrize(
+    ("indices", "expected"),
+    [
+        ([], ""),
+        ([0], "1"),
+        ([0, 1, 2, 4, 5], "1-3, 5-6"),
+        ([5, 4, 2, 1, 0, 1], "1-3, 5-6"),
+        ([0, 2, 4], "1, 3, 5"),
+        ([9], "10"),
+    ],
+)
+def test_format_page_selection_is_compact_and_readable(indices: list[int], expected: str) -> None:
+    assert format_page_selection(indices, 10) == expected
+
+
+def test_format_page_selection_round_trips_through_parse() -> None:
+    indices = [0, 1, 2, 4, 5, 8]
+    assert parse_page_ranges(format_page_selection(indices, 10), 10) == indices
+
+
+def test_format_page_selection_rejects_out_of_bounds_indices() -> None:
+    with pytest.raises(PageOutOfBounds):
+        format_page_selection([10], 10)

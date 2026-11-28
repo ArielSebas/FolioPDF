@@ -11,7 +11,8 @@
     publicación). Sin este indicador, un paquete sin OCR se acepta; uno con Tesseract siempre se
     verifica contra third_party\tesseract.sha256.json.
 .PARAMETER Iscc
-    Ruta de ISCC.exe. Por defecto se busca en el PATH y en la instalación estándar.
+    Ruta de ISCC.exe. Por defecto se busca en el PATH, en Program Files (x86) y en la instalación
+    por usuario ($env:LOCALAPPDATA\Programs\Inno Setup 6).
 
 .EXAMPLE
     .\scripts\build_installer.ps1 -SourceDir .\dist\nuitka\FolioPDF
@@ -43,7 +44,12 @@ if (-not $Iscc) {
     if ($found) {
         $Iscc = $found.Source
     } else {
-        $Iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+        $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        # Si ninguna existe, queda la ruta estándar y el error de abajo la menciona.
+        $Iscc = if ($candidates) { @($candidates)[0] } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
     }
 }
 if (-not (Test-Path $Iscc)) { throw "No se encontró ISCC.exe (Inno Setup 6). Indica la ruta con -Iscc." }

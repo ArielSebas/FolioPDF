@@ -112,8 +112,32 @@ def test_listed_shortcuts_are_exactly_the_ones_registered_in_the_window(qtbot: Q
     registered = {shortcut.key().toString() for shortcut in window.findChildren(QShortcut)}
     assert registered == {"Ctrl+O", "Ctrl++", "Ctrl+=", "Ctrl+-"}
     listed = [keys for keys, _action in strings_es.About.SHORTCUTS]
-    assert listed == ["Ctrl+O", "Ctrl++  (o Ctrl+=)", "Ctrl+-", "Ctrl + rueda del ratón"]
-    assert len(listed) == 4
+    # Los tres últimos son gestos del panel de miniaturas, no QShortcut.
+    assert listed == [
+        "Ctrl+O",
+        "Ctrl++  (o Ctrl+=)",
+        "Ctrl+-",
+        "Ctrl + rueda del ratón",
+        "Ctrl + clic (miniaturas)",
+        "Shift + clic (miniaturas)",
+        "Arrastrar (miniaturas)",
+    ]
+
+
+def test_about_dialog_documents_the_thumbnail_selection_gestures(qtbot: QtBot) -> None:
+    dialog = AboutDialog("1", lambda url: True)
+    qtbot.addWidget(dialog)
+    text = all_label_text(dialog)
+    assert "Atajos de teclado" in text
+    for expected in (
+        "Ctrl + clic (miniaturas)",
+        "Seleccionar o quitar páginas sueltas",
+        "Shift + clic (miniaturas)",
+        "Seleccionar un rango de páginas",
+        "Arrastrar (miniaturas)",
+        "Seleccionar varias páginas con el ratón",
+    ):
+        assert expected in text
 
 
 def test_repository_link_opens_only_the_fixed_github_url(qtbot: QtBot) -> None:

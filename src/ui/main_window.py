@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QMainWindow,
-    QSplitter,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -25,7 +24,7 @@ from application.use_cases.common import ResultNotice
 from domain.config import ZoomConfig
 from application.use_cases.common import range_errors_with_total
 from domain.errors import FolioError, UnexpectedError
-from domain.page_range import parse_page_ranges
+from domain.page_range import format_page_selection, parse_page_ranges
 from domain.rotation import normalize_angle
 from ui import strings_es
 from ui.app_icon import load_app_icon
@@ -36,6 +35,7 @@ from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
+from ui.viewer.side_panels import SidePanels
 from ui.viewer.thumbnail_panel import ThumbnailPanel
 from ui.viewer.viewer_widget import ViewerWidget
 from ui.welcome.welcome_view import WelcomeView
@@ -171,14 +171,13 @@ class MainWindow(QMainWindow):
             self.confirmation_panel.dismissed.connect(self.confirmation_slot.hide)
             _fill(self.confirmation_slot, self.confirmation_panel)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(self.thumbnails_slot)
-        splitter.addWidget(self.viewer_slot)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([_THUMBNAIL_PANEL_WIDTH, MIN_WINDOW_WIDTH - _THUMBNAIL_PANEL_WIDTH])
+        # Cabecera «Páginas», divisor libre y pestañas laterales para recuperar un panel oculto.
+        self.side_panels = SidePanels(self.thumbnails_slot, self.viewer_slot, _THUMBNAIL_PANEL_WIDTH)
+        self.splitter = self.side_panels.splitter
+        self.splitter.setSizes([_THUMBNAIL_PANEL_WIDTH, MIN_WINDOW_WIDTH - _THUMBNAIL_PANEL_WIDTH])
         self.stack = QStackedWidget()
         self.stack.addWidget(self.welcome_slot)
-        self.stack.addWidget(splitter)
+        self.stack.addWidget(self.side_panels)
 
         content = QWidget()
         content.setObjectName("contentArea")
@@ -241,6 +240,11 @@ class MainWindow(QMainWindow):
         viewer.current_page_changed.connect(self._on_page_changed)
         viewer.zoom_changed.connect(self.home_tab.set_zoom)
         thumbnails.page_requested.connect(viewer.go_to_page)
+        thumbnails.page_activated.connect(self._on_page_activated)
+        # Miniaturas -> campo (selection_edited) y campo escrito a mano -> miniaturas
+        # (range_typed). Ambas señales solo salen por acción de la persona, así que no hay bucle.
+        thumbnails.selection_edited.connect(self._on_thumbnail_selection)
+        organize.range_typed.connect(self._on_range_typed)
         nav = self.home_tab.nav_bar
         nav.page_requested.connect(viewer.go_to_page)
         nav.previous_requested.connect(lambda: viewer.go_to_page(viewer.current_page - 1))
@@ -280,6 +284,33 @@ class MainWindow(QMainWindow):
             self.thumbnails.set_document(self._document_path, sizes)
             self.thumbnails.set_current_page(1)
         self.home_tab.set_page_state(1, total)
+
+    def _on_page_activated(self, page: int) -> None:
+        """Doble clic en una miniatura: si el documento estaba oculto, vuelve a mostrarlo."""
+        if not self.splitter.document_visible():
+            self.splitter.restore()
+        if self.viewer is not None:
+            self.viewer.go_to_page(page)
+
+    def _on_thumbnail_selection(self, rows: list[int]) -> None:
+        """Escribe en «Páginas:» la selección de miniaturas, en forma compacta ("1-3, 5-6")."""
+        if self._total_pages <= 0:
+            return
+        valid = [row for row in rows if 0 <= row < self._total_pages]
+        self.organize_tab.set_range_text(format_page_selection(valid, self._total_pages))
+
+    def _on_range_typed(self, text: str) -> None:
+        """Refleja en las miniaturas lo escrito a mano; un texto aún incompleto no las toca."""
+        if self.thumbnails is None or self._total_pages <= 0:
+            return
+        if not text.strip():
+            self.thumbnails.set_selected_pages([])
+            return
+        try:
+            rows = parse_page_ranges(text, self._total_pages)
+        except FolioError:
+            return
+        self.thumbnails.set_selected_pages(rows)
 
     def _on_page_changed(self, page: int) -> None:
         if self.viewer is not None:
@@ -502,6 +533,7 @@ class MainWindow(QMainWindow):
         self, path: Path | None, total_pages: int = 0, current_page: int = 1
     ) -> None:
         """Cambia entre bienvenida y visor y habilita las herramientas que requieren un PDF."""
+        previous_path = self._document_path
         if path != self._document_path:
             # Otro documento: el rango (y con él la vista previa del giro) empieza vacío.
             self.organize_tab.range_edit.clear()
@@ -521,6 +553,8 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(strings_es.MainWindow.TITLE)
         else:
             self.home_tab.set_page_state(current_page, total_pages)
+            if path != previous_path:
+                self.splitter.reset()  # cada PDF abierto empieza con ambos paneles visibles
             self.setWindowTitle(strings_es.MainWindow.DOCUMENT_TITLE.format(name=path.name))
 
     def set_operation_running(self, running: bool) -> None:
