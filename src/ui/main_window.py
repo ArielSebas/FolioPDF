@@ -16,11 +16,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort, PdfInfo
 from application.ports.system import ShellOpenerPort
 from application.use_cases.common import ResultNotice
+from application.use_cases.find_moved_file import FindMovedFile
+from application.use_cases.recent_files import RecentFiles
 from domain.config import ZoomConfig
 from application.use_cases.common import range_errors_with_total
 from domain.errors import FolioError, UnexpectedError
@@ -30,6 +33,11 @@ from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.dialogs.about_dialog import AboutDialog, UrlOpener
 from ui.dialogs.message_box import show_error
+from ui.dialogs.missing_recent_dialog import (
+    MissingChoice,
+    MissingRecentDialog,
+    MissingRecentOutcome,
+)
 from ui.ribbon.ribbon_widget import RibbonWidget
 from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
@@ -38,6 +46,7 @@ from ui.ribbon.tab_split_organize import SplitOrganizeTab
 from ui.viewer.side_panels import SidePanels
 from ui.viewer.thumbnail_panel import ThumbnailPanel
 from ui.viewer.viewer_widget import ViewerWidget
+from ui.welcome.recent_thumbnails import RecentThumbnailLoader
 from ui.welcome.welcome_view import WelcomeView
 from ui.widgets.confirmation_panel import ConfirmationPanel
 from ui.widgets.progress_panel import ProgressPanel
@@ -45,6 +54,8 @@ from ui.widgets.progress_panel import ProgressPanel
 PdfValidator = Callable[[Path], PdfInfo]
 PdfPicker = Callable[[], Path | None]
 MessageShower = Callable[[str], None]
+FolderPdfPicker = Callable[[Path | None, str], Path | None]
+MissingRecentPrompt = Callable[[Path], MissingRecentOutcome]
 
 
 class OperationActions(Protocol):
@@ -120,10 +131,15 @@ class MainWindow(QMainWindow):
         shell_opener: ShellOpenerPort | None = None,
         app_version: str = "",
         open_url: UrlOpener | None = None,
+        recent_files: RecentFiles | None = None,
+        find_moved_file: FindMovedFile | None = None,
+        pick_pdf_from: FolderPdfPicker | None = None,
+        missing_recent_prompt: MissingRecentPrompt | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
-        Con ``pdf_engine`` y ``page_cache`` se crean el visor y el panel de miniaturas."""
+        Con ``pdf_engine`` y ``page_cache`` se crean el visor y el panel de miniaturas.
+        Con ``recent_files`` se registra cada PDF abierto y se ofrece el historial."""
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
         self.setWindowIcon(load_app_icon())
@@ -139,6 +155,21 @@ class MainWindow(QMainWindow):
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._app_version = app_version
         self._open_url: UrlOpener = open_url if open_url is not None else (lambda _url: False)
+        self._recent_files = recent_files
+        self._find_moved_file = find_moved_file
+        self._pick_pdf_from = (
+            pick_pdf_from if pick_pdf_from is not None else self._default_pick_pdf_from
+        )
+        self._missing_recent_prompt = (
+            missing_recent_prompt
+            if missing_recent_prompt is not None
+            else self._default_missing_prompt
+        )
+        self._recent_thumbnails = (
+            RecentThumbnailLoader(pdf_engine, self)
+            if pdf_engine is not None and recent_files is not None
+            else None
+        )
 
         self._zoom_cfg = zoom if zoom is not None else ZoomConfig()
         self.viewer: ViewerWidget | None = None
@@ -192,7 +223,7 @@ class MainWindow(QMainWindow):
         # El ancho mínimo asegura que "Sugerencias" quepa a la derecha en cada pestaña y que
         # las etiquetas del Ribbon no se recorten, sin pasar de MAX_MIN_WINDOW_WIDTH.
         self.setMinimumSize(self._minimum_width(), MIN_WINDOW_HEIGHT)
-        self.welcome_view = WelcomeView()
+        self.welcome_view = WelcomeView(thumbnails=self._recent_thumbnails)
         self.set_welcome_widget(self.welcome_view)
         self.welcome_view.pdfs_dropped.connect(self._on_pdfs_dropped)
         self.welcome_view.images_dropped.connect(self._on_images_dropped)
@@ -202,11 +233,16 @@ class MainWindow(QMainWindow):
         self.welcome_view.merge_requested.connect(self._on_welcome_merge)
         self.welcome_view.split_requested.connect(self._on_welcome_split)
         self.ribbon.open_requested.connect(self.prompt_open_pdf)
+        self.welcome_view.recent_open_requested.connect(self.open_recent)
+        self.welcome_view.clear_recent_requested.connect(self.clear_recent)
+        self.home_tab.recent_open_requested.connect(self.open_recent)
+        self.home_tab.clear_recent_requested.connect(self.clear_recent)
         self.ribbon.about_requested.connect(self.show_about)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
         self._create_shortcuts()
         self.set_document_open(None)
+        self._refresh_recent()
 
     def show_about(self) -> None:
         """Abre "Acerca de" (disponible siempre, también durante una operación)."""
@@ -411,6 +447,8 @@ class MainWindow(QMainWindow):
             self.viewer.shutdown()
         if self.thumbnails is not None:
             self.thumbnails.shutdown()
+        if self._recent_thumbnails is not None:
+            self._recent_thumbnails.shutdown()
         super().closeEvent(event)
 
     def event(self, event: QEvent) -> bool:
@@ -461,8 +499,92 @@ class MainWindow(QMainWindow):
         self.set_document_open(path, info.page_count)
         if self.viewer is not None:
             self.viewer.open_document(path)
+        if self._recent_files is not None:
+            self._recent_files.record_opened(path)
+            self._refresh_recent()
         self.document_opened.emit(path)
         return None
+
+    # -- archivos recientes ---------------------------------------------------------------
+
+    def recent_paths(self) -> tuple[Path, ...]:
+        return self._recent_files.list_recent() if self._recent_files is not None else ()
+
+    def open_recent(self, path: Path) -> bool:
+        """Abre un archivo reciente. Si ya no existe avisa y lo quita del historial."""
+        if self._operation_running or self._recent_files is None:
+            return False
+        if not self._recent_files.is_available(path):
+            return self._recover_missing_recent(path)
+        return self.open_pdf(path)
+
+    def _recover_missing_recent(self, path: Path) -> bool:
+        """Archivo reciente movido o borrado: la persona decide (buscar, ubicar o quitar)."""
+        recent = self._recent_files
+        if recent is None:
+            return False
+        outcome = self._missing_recent_prompt(path)
+        if outcome.choice is MissingChoice.REMOVE:
+            recent.remove(path)
+            self._refresh_recent()
+            return False
+        if outcome.choice is MissingChoice.OPEN_FOUND and outcome.path is not None:
+            return self._open_relocated(path, outcome.path)
+        if outcome.choice is MissingChoice.LOCATE:
+            chosen = outcome.path or self._pick_relocated(path)
+            if chosen is not None:
+                return self._open_relocated(path, chosen)
+        return False  # Cancelar o cerrar la ventana: no cambia nada
+
+    def _pick_relocated(self, missing: Path) -> Path | None:
+        """Selector de PDF que parte de la carpeta contenedora más cercana que exista."""
+        folder = (
+            self._recent_files.nearest_existing_folder(missing)
+            if self._recent_files is not None
+            else None
+        )
+        title = strings_es.MissingRecent.LOCATE_DIALOG_TITLE.format(name=missing.name)
+        return self._pick_pdf_from(folder, title)
+
+    def _open_relocated(self, old: Path, new: Path) -> bool:
+        """Abre ``new`` y, si abrió bien, reemplaza ``old`` por ``new`` en el historial."""
+        if not self.open_pdf(new):
+            return False
+        if self._recent_files is not None:
+            self._recent_files.replace(old, new)
+            self._refresh_recent()
+        return True
+
+    def _default_missing_prompt(self, path: Path) -> MissingRecentOutcome:
+        finder = self._find_moved_file
+
+        def search(token: CancellationToken) -> Sequence[Path]:
+            return finder.execute(path, token) if finder is not None else ()
+
+        dialog = MissingRecentDialog(path, search, self, locate=lambda: self._pick_relocated(path))
+        dialog.exec()
+        outcome = dialog.outcome
+        dialog.deleteLater()
+        return outcome
+
+    def _default_pick_pdf_from(self, folder: Path | None, title: str) -> Path | None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            title,
+            str(folder) if folder is not None else "",
+            strings_es.Viewer.OPEN_DIALOG_FILTER,
+        )
+        return Path(selected) if selected else None
+
+    def clear_recent(self) -> None:
+        if self._recent_files is not None:
+            self._recent_files.clear()
+        self._refresh_recent()
+
+    def _refresh_recent(self) -> None:
+        paths = self.recent_paths()
+        self.welcome_view.set_recent_files(paths)
+        self.home_tab.set_recent_files(paths)
 
     def _on_pdfs_dropped(self, paths: list[Path]) -> None:
         """Abre el primer PDF válido soltado; si ninguno lo es, explica el fallo del primero."""

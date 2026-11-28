@@ -455,6 +455,83 @@ QLabel#dropZoneText {
     color: #475569;
 }
 
+QLabel#recentTitle {
+    font-size: 10pt;
+    font-weight: 600;
+    color: #475569;
+}
+QPushButton#recentCard {
+    padding: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background-color: #ffffff;
+}
+QPushButton#recentCard:hover {
+    background-color: #f5f8ff;
+    border-color: #93aef0;
+}
+QPushButton#recentCard:pressed {
+    background-color: #e8effc;
+}
+QPushButton#recentCard:focus {
+    border-color: #1d4ed8;
+}
+QLabel#recentCardThumb {
+    background: transparent;
+}
+QLabel#recentCardName {
+    background: transparent;
+    color: #1e293b;
+    font-size: 9pt;
+}
+QLabel#recentCardFolder {
+    background: transparent;
+    color: #64748b;
+    font-size: 8pt;
+}
+/* ---- Menús desplegables (Recientes, giros): fondo claro y resalte suave legible ---- */
+QMenu {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 6px 22px 6px 8px;
+    border-radius: 4px;
+    background-color: transparent;
+    color: #1e293b;
+}
+QMenu::item:selected {
+    background-color: #e8effc;
+    color: #1d4ed8;
+}
+QMenu::item:disabled {
+    color: #94a3b8;
+    background-color: transparent;
+}
+QMenu::icon {
+    padding-left: 6px;
+}
+QMenu::separator {
+    height: 1px;
+    margin: 4px 6px;
+    background-color: #e2e8f0;
+}
+QPushButton#recentClear {
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #64748b;
+    font-size: 9pt;
+}
+QPushButton#recentClear:hover {
+    background: transparent;
+    color: #1d4ed8;
+    text-decoration: underline;
+}
+QPushButton#recentClear:focus {
+    border-color: #1d4ed8;
+}
 /* ---- Visor y miniaturas ---- */
 QLabel#pagePlaceholder {
     background-color: #ffffff;

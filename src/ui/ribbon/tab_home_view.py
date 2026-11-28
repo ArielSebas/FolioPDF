@@ -5,15 +5,38 @@ las pestañas.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QWidget
+from collections.abc import Sequence
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton, QWidget
 
 from application.messages_es import MessageCatalog
 from domain.config import ZoomConfig
+from ui import strings_es
+from ui.ribbon.icons import make_icon
+from ui.ribbon.tool_button import RibbonToolButton
 from ui.viewer.nav_bar import NavBar
 from ui.viewer.zoom_bar import ZoomBar
 
 _DIVIDER_HEIGHT = 40
+_MENU_NAME_MAX_CHARS = 48
+_MENU_FOLDER_MAX_CHARS = 24
+
+
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def menu_item_text(path: Path) -> str:
+    """«archivo.pdf  —  Documentos» con «&» duplicado (si no, Qt lo toma como atajo)."""
+    folder = path.parent.name or str(path.parent)
+    text = strings_es.Recent.MENU_ITEM.format(
+        name=_shorten(path.name, _MENU_NAME_MAX_CHARS),
+        folder=_shorten(folder, _MENU_FOLDER_MAX_CHARS),
+    )
+    return text.replace("&", "&&")
 
 
 def make_divider() -> QFrame:
@@ -26,7 +49,12 @@ def make_divider() -> QFrame:
 
 
 class HomeTab(QWidget):
-    """No duplica controles: la navegación vive en ``NavBar`` y el zoom en ``ZoomBar``."""
+    """No duplica controles: la navegación vive en ``NavBar`` y el zoom en ``ZoomBar``.
+
+    «Recientes» es un botón con menú que sirve con o sin PDF abierto."""
+
+    recent_open_requested = Signal(object)  # Path
+    clear_recent_requested = Signal()
 
     def __init__(
         self,
@@ -37,15 +65,50 @@ class HomeTab(QWidget):
         super().__init__(parent)
         self.nav_bar = NavBar(catalog)
         self.zoom_bar = ZoomBar(zoom)
+        self.recent_button = RibbonToolButton(strings_es.Ribbon.RECENT, "recent")
+        self._pdf_icon = make_icon("pdf_document")
+        self.recent_menu = QMenu(self.recent_button)
+        self.recent_menu.setToolTipsVisible(True)  # la ruta completa va en el tooltip
+        self.recent_button.setMenu(self.recent_menu)
+        self.recent_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.recent_actions: list[QAction] = []
+        self.clear_recent_action = QAction(strings_es.Recent.CLEAR.label, self)
+        self.clear_recent_action.setToolTip(strings_es.Recent.CLEAR.tooltip)
+        self.clear_recent_action.triggered.connect(self.clear_recent_requested)
+        self.set_recent_files(())
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
         layout.setSpacing(12)
         center = Qt.AlignmentFlag.AlignVCenter
+        layout.addWidget(self.recent_button, 0, center)
+        layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.nav_bar, 0, center)
         layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.zoom_bar, 0, center)
         layout.addStretch(1)
+
+    def set_recent_files(self, paths: Sequence[Path]) -> None:
+        """Reconstruye el menú. Sin archivos muestra «Sin archivos recientes» (deshabilitado)."""
+        self.recent_menu.clear()
+        self.recent_actions = []
+        if not paths:
+            empty = self.recent_menu.addAction(strings_es.Recent.EMPTY)
+            if empty is not None:
+                empty.setEnabled(False)
+            self.recent_actions = []
+        for path in paths:
+            action = self.recent_menu.addAction(self._pdf_icon, menu_item_text(path))
+            if action is None:
+                continue
+            action.setToolTip(str(path))
+            action.triggered.connect(
+                lambda _checked=False, path=path: self.recent_open_requested.emit(path)
+            )
+            self.recent_actions.append(action)
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction(self.clear_recent_action)
+        self.clear_recent_action.setEnabled(bool(paths))
 
     def set_document_open(self, document_open: bool) -> None:
         self.nav_bar.set_document_open(document_open)

@@ -7,7 +7,8 @@ están tipados con los puertos de ``application``, nunca con clases concretas.
 Rutas:
 - Configuración: ``%APPDATA%\\FolioPDF\\config.json`` (o ``--config``), sobre los valores por
   defecto empaquetados en ``<app>/config/folio.defaults.json`` si existe.
-- Datos locales: ``%LOCALAPPDATA%\\FolioPDF`` (``tmp``, ``temp_journal.json`` y ``logs``).
+- Datos locales: ``%LOCALAPPDATA%\\FolioPDF`` (``tmp``, ``temp_journal.json``,
+  ``recent_files.json`` y ``logs``).
 - Tesseract: una ruta relativa se resuelve contra la carpeta de la aplicación; si no hay ruta
   configurada se usa ``<app>/third_party/tesseract/tesseract.exe`` cuando existe.
 """
@@ -33,10 +34,12 @@ from application.use_cases.cleanup_orphans import CleanupOrphans
 from application.use_cases.convert_to_word import ConvertToWord
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages
+from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.images_to_pdf import ImagesToPdf
 from application.use_cases.make_searchable import MakeSearchablePdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
+from application.use_cases.recent_files import RecentFiles
 from application.use_cases.rotate_pages import RotatePages
 from application.use_cases.send_feedback import SendFeedback
 from application.use_cases.split_pdf import SplitPdf
@@ -55,6 +58,8 @@ from infrastructure.docx.pdf2docx_adapter import Pdf2DocxAdapter
 from infrastructure.feedback.github_issues_adapter import GithubIssuesFeedbackAdapter
 from infrastructure.feedback.mailto_adapter import MailtoFeedbackAdapter
 from infrastructure.files.atomic_file_store import AtomicFileStore
+from infrastructure.files.bounded_pdf_search import BoundedPdfSearch
+from infrastructure.files.json_recent_files import RECENT_FILE_NAME, JsonRecentFilesStore
 from infrastructure.images.pillow_adapter import PillowAdapter
 from infrastructure.logging_setup import configure_logging
 from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
@@ -63,6 +68,7 @@ from infrastructure.process.subprocess_runner import SubprocessRunner
 from infrastructure.system.clock import SystemClock, SystemSleeper
 from infrastructure.system.instance_lock import FileInstanceLock
 from infrastructure.system.url_opener import WindowsUrlOpener
+from infrastructure.system.user_folders import WindowsUserFolders
 
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 BUNDLED_TESSERACT = Path("third_party") / "tesseract" / "tesseract.exe"
@@ -113,6 +119,8 @@ class AppContainer:
     images_to_pdf: ImagesToPdf
     send_feedback: SendFeedback
     cleanup_orphans: CleanupOrphans
+    recent_files: RecentFiles
+    find_moved_file: FindMovedFile
 
 
 def application_dir() -> Path:
@@ -225,6 +233,8 @@ def build_container(
         images_to_pdf=ImagesToPdf(images, files, config),
         send_feedback=SendFeedback(feedback),
         cleanup_orphans=CleanupOrphans(files, clock, config, instance_lock),
+        recent_files=RecentFiles(JsonRecentFilesStore(data / RECENT_FILE_NAME, files), files),
+        find_moved_file=FindMovedFile(BoundedPdfSearch(clock), WindowsUserFolders(), files),
     )
 
 

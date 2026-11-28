@@ -195,6 +195,14 @@ def _pdf_document(p: QPainter, ink: QColor, accent: QColor) -> None:
     p.drawText(QRectF(4, 15, 18, 9), Qt.AlignmentFlag.AlignCenter, "PDF")
 
 
+def _recent(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Reloj con la manecilla marcando el paso del tiempo: lo último que abriste."""
+    _page(p, ink, 4, 4, 14, 20)
+    p.setPen(_pen(accent, 2.0))
+    p.drawEllipse(QRectF(14, 14, 14, 14))
+    _poly(p, (21, 17.5), (21, 21), (24, 23))
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
     "pdf_document": _pdf_document,
     "save_rotation": _save_rotation,
@@ -211,6 +219,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "to_images": _to_images,
     "from_images": _from_images,
     "fit_width": _fit_width,
+    "recent": _recent,
 }
 
 ICON_NAMES: Final = frozenset(_DRAWERS)

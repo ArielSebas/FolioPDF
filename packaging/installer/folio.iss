@@ -11,7 +11,8 @@
 ;   disponibles sin quitar el visor predeterminado; Windows pregunta a la persona usuaria.
 ; - La desinstalación conserva la configuración (%APPDATA%\FolioPDF) y borra los datos locales
 ;   que genera la aplicación en %LOCALAPPDATA%\FolioPDF: temporales (tmp), registro (logs), el
-;   diario de temporales y los candados de instancia. Quita la carpeta si queda vacía.
+;   diario de temporales, el historial de archivos recientes (recent_files.json) y los candados
+;   de instancia. Quita la carpeta si queda vacía.
 ; - Licencia y avisos: LICENSE (GNU AGPL-3.0) y THIRD_PARTY_NOTICES.txt quedan en {app}.
 ; - Avisos de terceros: se muestran al terminar la instalación y quedan en
 ;   {app}\THIRD_PARTY_NOTICES.txt. Salen de la copia versionada en packaging\, así que el
@@ -101,6 +102,7 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command";
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\tmp"
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\logs"
 Type: files; Name: "{localappdata}\{#AppName}\temp_journal.json*"
+Type: files; Name: "{localappdata}\{#AppName}\recent_files.json*"
 Type: files; Name: "{localappdata}\{#AppName}\instance-*.lock"
 Type: dirifempty; Name: "{localappdata}\{#AppName}"
 

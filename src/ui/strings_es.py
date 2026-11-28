@@ -47,6 +47,7 @@ class Ribbon:
     ZOOM_IN: Final = ToolText("Acercar", "Aumenta el tamaño de la página", "Ctrl++")
     ZOOM_OUT: Final = ToolText("Alejar", "Reduce el tamaño de la página", "Ctrl+-")
     FIT_WIDTH: Final = ToolText("Ajustar al ancho", "Ajusta la página al ancho de la ventana")
+    RECENT: Final = ToolText("Recientes", "Abre uno de los últimos PDF que usaste")
 
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en un solo archivo")
     ADD_FILES: Final = ToolText("Agregar", "Agrega PDFs a la lista para unirlos")
@@ -99,7 +100,7 @@ class Ribbon:
     )
 
     TOOLS: Final = (
-        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH,
+        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT,
         MERGE, ADD_FILES, REMOVE_FILE,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
@@ -122,6 +123,38 @@ class Welcome:
     UNSUPPORTED_FILES: Final = (
         "Ese archivo no se puede abrir. Los formatos aceptados son PDF, PNG y JPG."
     )
+
+
+class Recent:
+    """Historial de archivos recientes (bienvenida y menú «Recientes»)."""
+
+    TITLE: Final = "Archivos recientes"
+    CLEAR: Final = ToolText("Limpiar historial", "Vacía esta lista. No borra ningún PDF")
+    EMPTY: Final = "Sin archivos recientes"
+    MENU_ITEM: Final = "{name}  —  {folder}"
+
+
+class MissingRecent:
+    """Diálogo cuando un archivo reciente ya no está donde estaba."""
+
+    TITLE: Final = "No se encontró el archivo"
+    TEXT: Final = "No se encontró «{name}». Puede que lo hayan movido, renombrado o borrado."
+    SEARCH: Final = ToolText(
+        "Buscar en mis carpetas", "Busca el archivo en Escritorio, Documentos y Descargas"
+    )
+    LOCATE: Final = ToolText("Ubicar manualmente…", "Elige tú mismo dónde está el archivo")
+    REMOVE: Final = ToolText("Quitar del historial", "Quita este archivo de la lista de recientes")
+    OPEN_SELECTED: Final = ToolText("Abrir seleccionado", "Abre el archivo elegido de la lista")
+    CANCEL: Final = "Cancelar"
+    SEARCHING: Final = "Buscando…"
+    FOUND_ONE: Final = "Encontré 1 archivo con ese nombre. Elígelo y confirma para abrirlo:"
+    FOUND_MANY: Final = "Encontré {count} archivos con ese nombre. Elige cuál abrir:"
+    NOT_FOUND: Final = (
+        "No encontré ese archivo en tus carpetas. "
+        "Puedes ubicarlo manualmente o quitarlo del historial."
+    )
+    TOOLS: Final = (SEARCH, LOCATE, REMOVE, OPEN_SELECTED)
+    LOCATE_DIALOG_TITLE: Final = "Ubicar «{name}»"
 
 
 class Viewer:

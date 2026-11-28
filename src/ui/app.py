@@ -15,6 +15,8 @@ from application.ports.file_store import FileStorePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.system import UrlOpenerPort
+from application.use_cases.find_moved_file import FindMovedFile
+from application.use_cases.recent_files import RecentFiles
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
@@ -55,6 +57,10 @@ class UiContainer(UseCases, Protocol):
     def url_opener(self) -> UrlOpenerPort: ...
     @property
     def validate_input(self) -> ValidateInputFile: ...
+    @property
+    def recent_files(self) -> RecentFiles: ...
+    @property
+    def find_moved_file(self) -> FindMovedFile: ...
 
 
 def build_main_window(
@@ -75,6 +81,8 @@ def build_main_window(
         shell_opener=QtShellOpener(),
         app_version=container.app_version,
         open_url=container.url_opener.open_url,
+        recent_files=container.recent_files,
+        find_moved_file=container.find_moved_file,
     )
     runner = QtOperationRunner(
         OperationRegistry(), catalog, shutdown_wait_s=config.shutdown_wait_s, parent=window
