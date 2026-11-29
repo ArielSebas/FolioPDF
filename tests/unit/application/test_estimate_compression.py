@@ -109,3 +109,103 @@ def test_the_estimate_value_object_validates_and_never_divides_by_zero() -> None
         CompressionEstimate(-1, 0)
     with pytest.raises(ValueError):
         CompressionEstimate(1, -1)
+
+
+# --- búsqueda del peso objetivo -----------------------------------------------------------------
+
+from application.use_cases.estimate_compression import TargetRequest  # noqa: E402
+from domain.compression import TargetSearchStatus  # noqa: E402
+from domain.errors import InvalidTargetSizeError  # noqa: E402
+
+
+def target_env() -> tuple[UseCaseEnv, int]:
+    env = make_env(pages=200)
+    env.engine.custom_factor = lambda strength: 0.9 - 0.008 * strength  # 0,892 ... 0,1
+    return env, len(env.files.files[SRC])
+
+
+def real_size(original: int, strength: int) -> int:
+    return int(original * (0.9 - 0.008 * strength))
+
+
+def evaluations(env: UseCaseEnv) -> int:
+    return len(env.log.names("pdf.compress.strength"))
+
+
+def test_the_search_finds_the_smallest_strength_that_fits_in_few_evaluations() -> None:
+    env, original = target_env()
+    for share in (0.15, 0.3, 0.5, 0.8):
+        target = int(original * share)
+        env2, _ = target_env()
+        result = env2.find_target.execute(TargetRequest(SRC, target), env2.token)
+        expected = min(s for s in range(1, 101) if real_size(original, s) <= target)
+        assert result.status is TargetSearchStatus.FOUND and result.strength == expected
+        assert result.estimate.estimated_bytes == real_size(original, expected) <= target
+        if expected > 1:
+            assert real_size(original, expected - 1) > target  # con menos intensidad no entra
+        assert evaluations(env2) <= 8
+        assert set(result.probes) >= {100, expected}  # alimenta la caché del diálogo
+        assert scratch_files(env2) == []
+    del env
+
+
+def test_it_fails_fast_when_even_100_does_not_reach_the_target() -> None:
+    env, original = target_env()
+    result = env.find_target.execute(TargetRequest(SRC, 10), env.token)
+    assert result.status is TargetSearchStatus.UNREACHABLE and result.strength is None
+    assert evaluations(env) == 1 and env.log.names("pdf.compress.strength") == ["pdf.compress.strength:100"]
+    assert result.estimate.estimated_bytes == real_size(original, 100)  # el mínimo real
+    assert scratch_files(env) == []
+
+
+def test_an_original_that_already_fits_is_answered_without_compressing() -> None:
+    env, original = target_env()
+    for target in (original, original + 1, original * 5):
+        result = env.find_target.execute(TargetRequest(SRC, target), env.token)
+        assert result.status is TargetSearchStatus.ALREADY_FITS
+        assert result.estimate.estimated_bytes == original
+    assert evaluations(env) == 0 and "store.make_scratch_temp" not in env.log.entries
+
+
+def test_known_estimates_are_reused() -> None:
+    env, original = target_env()
+    target = int(original * 0.4)
+    first = env.find_target.execute(TargetRequest(SRC, target), env.token)
+    done = evaluations(env)
+    again = env.find_target.execute(TargetRequest(SRC, target, first.probes), env.token)
+    assert evaluations(env) == done  # ni una medición nueva
+    assert again.strength == first.strength
+    partial = {100: first.probes[100]}
+    env.find_target.execute(TargetRequest(SRC, target, partial), env.token)
+    assert evaluations(env) - done <= 7  # el 100 % ya estaba
+    assert env.log.names("pdf.compress.strength")[done] != "pdf.compress.strength:100"
+
+
+@pytest.mark.parametrize("k", [1, 2, 4, 9, 14])
+def test_cancelling_the_search_leaves_nothing(k: int) -> None:
+    env, original = target_env()
+    before = env.snapshot()
+    with pytest.raises(OperationCancelledError):
+        env.find_target.execute(TargetRequest(SRC, int(original * 0.4)), CountdownToken(k))
+    assert scratch_files(env) == []
+    env.assert_nothing_left(before)
+
+
+def test_an_engine_failure_during_the_search_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    env, original = target_env()
+    before = env.snapshot()
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr(env.engine, "compress", boom)
+    with pytest.raises(UnexpectedError):
+        env.find_target.execute(TargetRequest(SRC, int(original * 0.4)), env.token)
+    env.assert_nothing_left(before)
+
+
+@pytest.mark.parametrize("target", [0, -1])
+def test_an_invalid_target_is_rejected(target: int) -> None:
+    env, _ = target_env()
+    with pytest.raises(InvalidTargetSizeError):
+        env.find_target.execute(TargetRequest(SRC, target), env.token)

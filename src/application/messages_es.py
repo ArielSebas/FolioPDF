@@ -272,6 +272,10 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
         "La intensidad de compresión debe estar entre 1 y 100. "
         "Mueve el deslizador e inténtalo de nuevo."
     ),
+    ErrorCode.INVALID_TARGET_SIZE: _constant(
+        "No se entendió el peso objetivo. Escribe un número con su unidad, "
+        "por ejemplo «1 MB» o «875 KB»."
+    ),
     ErrorCode.CLIPBOARD_FAILED: _constant(
         "No se pudo copiar el mensaje al portapapeles. Inténtalo de nuevo o escríbelo a mano."
     ),

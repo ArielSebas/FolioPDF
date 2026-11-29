@@ -497,3 +497,30 @@ def test_many_slider_positions_accumulate_no_files(env: RealEnv) -> None:
     ]
     assert sizes == sorted(sizes, reverse=True)
     env.assert_clean()
+
+
+def test_target_search_with_the_real_engine_finds_the_smallest_fitting_strength(env: RealEnv) -> None:
+    from application.use_cases.estimate_compression import EstimateRequest, TargetRequest
+    from domain.compression import TargetSearchStatus
+
+    source = make_photo_pdf(env.work / "fotos.pdf", pages=2)
+
+    def size(strength: int) -> int:
+        return env.estimate.execute(
+            EstimateRequest(source, custom_strength=strength), env.token()
+        ).estimated_bytes
+
+    minimum, soft = size(100), size(1)
+    target = (minimum + soft) // 2
+    result = env.find_target.execute(TargetRequest(source, target), env.token())
+    assert result.status is TargetSearchStatus.FOUND and result.strength is not None
+    assert result.estimate.estimated_bytes <= target
+    if result.strength > 1:
+        assert size(result.strength - 1) > target
+    env.assert_clean()
+    tiny = env.find_target.execute(TargetRequest(source, 1024), env.token())
+    assert tiny.status is TargetSearchStatus.UNREACHABLE
+    assert tiny.estimate.estimated_bytes == minimum
+    fits = env.find_target.execute(TargetRequest(source, source.stat().st_size), env.token())
+    assert fits.status is TargetSearchStatus.ALREADY_FITS
+    env.assert_clean()

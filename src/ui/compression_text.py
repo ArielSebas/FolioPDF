@@ -51,6 +51,25 @@ def estimate_text(estimate: CompressionEstimate) -> str:
     return text.ESTIMATE_REDUCED.format(size=size, percent=percent, saved=saved)
 
 
+def format_target_size(size_bytes: int) -> str:
+    """Como ``format_file_size`` pero sin «,0» sobrante: ``1 MB``, ``875 KB``, ``1,5 MB``."""
+    return format_file_size(size_bytes).replace(",0 ", " ")
+
+
+def estimate_parts(estimate: CompressionEstimate) -> tuple[str, str, bool]:
+    """Para la tarjeta: ``(tamaño, detalle, hay_reducción)``. El detalle es, por ejemplo,
+    ``-64 % · ahorro de 1,7 MB`` o ``no se reduciría más``."""
+    text = strings_es.CompressDialog
+    size = format_file_size(estimate.estimated_bytes)
+    if not estimate.reduced:
+        return size, text.DETAIL_SAME, False
+    saved = format_file_size(estimate.saved_bytes)
+    if estimate.reduction_percent < 1.0:
+        return size, text.DETAIL_TINY.format(saved=saved), True
+    percent = _percent_text(estimate.reduction_percent, estimate.estimated_bytes)
+    return size, text.DETAIL_REDUCED.format(percent=percent, saved=saved), True
+
+
 def _percent_text(percent: float, final_bytes: int) -> str:
     rounded = round(percent)
     if final_bytes > 0:

@@ -7,11 +7,17 @@ rasteriza páginas: el texto, los enlaces y el índice siempre se conservan.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-from domain.errors import InvalidCompressionLevelError, InvalidCompressionStrengthError
+from domain.errors import (
+    InvalidCompressionLevelError,
+    InvalidCompressionStrengthError,
+    InvalidTargetSizeError,
+)
 
 RESAMPLE_TOLERANCE = 1.1
 """Una imagen solo se reduce si su DPI efectivo supera el objetivo en más de este factor."""
@@ -207,6 +213,78 @@ class CompressionEstimate:
     @property
     def reduced(self) -> bool:
         return self.estimated_bytes < self.original_bytes
+
+
+# --- Peso objetivo --------------------------------------------------------------------------
+
+MAX_TARGET_BYTES = 10 * 1024**3
+_TARGET_PATTERN = re.compile(r"(\d+(?:[.,]\d+)?)\s*(kb|mb|gb)")
+_UNIT_EXPONENT = {"kb": 1, "mb": 2, "gb": 3}
+
+
+def parse_target_size_bytes(text: str) -> int:
+    """Convierte «1 MB», «1,5 MB», «1.5MB» o «875 kb» en bytes (base 1024).
+
+    Estricto: exige unidad (KB, MB o GB, sin distinguir mayúsculas ni espacios), un solo
+    separador decimal con 1 o 2 decimales (un grupo de 3 cifras como «1.500» es ambiguo: ¿mil
+    quinientos o uno y medio?) y un valor entre 1 byte y 10 GB. Otra cosa lanza
+    ``InvalidTargetSizeError``.
+    """
+    if not isinstance(text, str):
+        raise InvalidTargetSizeError(str(text))
+    match = _TARGET_PATTERN.fullmatch(text.strip().lower())
+    if match is None:
+        raise InvalidTargetSizeError(text)
+    number, unit = match.groups()
+    digits = re.split(r"[.,]", number)
+    if len(digits) == 2 and len(digits[1]) == 3:
+        raise InvalidTargetSizeError(text)
+    value = int(round(float(number.replace(",", ".")) * float(1024 ** _UNIT_EXPONENT[unit])))
+    if not 1 <= value <= MAX_TARGET_BYTES:
+        raise InvalidTargetSizeError(text)
+    return value
+
+
+MIN_SEARCH_STRENGTH = MIN_CUSTOM_STRENGTH
+MAX_SEARCH_STRENGTH = MAX_CUSTOM_STRENGTH
+
+
+def next_strength_to_probe(sizes: Mapping[int, int], target_bytes: int) -> int | None:
+    """Siguiente intensidad a medir para hallar la MENOR que pese ``<= target_bytes``.
+
+    ``sizes`` son los pesos reales ya conocidos por intensidad. Primero se mide 100 (el
+    mínimo posible): si ni así entra, no hay nada más que probar. Si entra, se hace búsqueda
+    binaria entre la mayor intensidad que no cumple y la menor que sí. Devuelve ``None`` al
+    terminar (al buscar en 1..100 hacen falta como máximo 8 mediciones).
+    """
+    if MAX_SEARCH_STRENGTH not in sizes:
+        return MAX_SEARCH_STRENGTH
+    if sizes[MAX_SEARCH_STRENGTH] > target_bytes:
+        return None
+    passing = min(s for s, size in sizes.items() if size <= target_bytes)
+    failing = max((s for s, size in sizes.items() if size > target_bytes and s < passing), default=0)
+    if passing - failing <= 1 or passing <= MIN_SEARCH_STRENGTH:
+        return None
+    return (failing + passing) // 2
+
+
+class TargetSearchStatus(StrEnum):
+    ALREADY_FITS = "ALREADY_FITS"  # el original ya pesa <= objetivo
+    FOUND = "FOUND"  # ``strength`` es la menor intensidad que cumple
+    UNREACHABLE = "UNREACHABLE"  # ni al 100 % se llega al objetivo
+
+
+@dataclass(frozen=True)
+class TargetSearchResult:
+    """Resultado de buscar la intensidad para un peso objetivo. ``estimate`` es el de la
+    intensidad elegida (o, si es inalcanzable, el mínimo real al 100 %). ``probes`` reúne todas
+    las estimaciones conocidas, para reutilizarlas como caché. Sin rutas."""
+
+    status: TargetSearchStatus
+    target_bytes: int
+    estimate: CompressionEstimate
+    strength: int | None = None
+    probes: Mapping[int, CompressionEstimate] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

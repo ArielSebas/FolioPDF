@@ -27,6 +27,7 @@ class ErrorCode(StrEnum):
     INVALID_PAGE_INPUT = "INVALID_PAGE_INPUT"
     INVALID_COMPRESSION_LEVEL = "INVALID_COMPRESSION_LEVEL"
     INVALID_COMPRESSION_STRENGTH = "INVALID_COMPRESSION_STRENGTH"
+    INVALID_TARGET_SIZE = "INVALID_TARGET_SIZE"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
     FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
@@ -322,6 +323,13 @@ class InvalidCompressionStrengthError(DomainError):
         super().__init__(
             ErrorCode.INVALID_COMPRESSION_STRENGTH, {"value": repr(value)[:_MAX_ANGLE_REPR_CHARS]}
         )
+
+
+class InvalidTargetSizeError(DomainError):
+    def __init__(self, text: str) -> None:
+        """``text`` es el peso objetivo escrito que no se entendió (o es 0 o enorme)."""
+        self.text = text
+        super().__init__(ErrorCode.INVALID_TARGET_SIZE, {"text": text[:_MAX_ANGLE_REPR_CHARS]})
 
 
 # --- Sugerencias -------------------------------------------------------------------

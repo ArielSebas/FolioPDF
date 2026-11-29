@@ -32,7 +32,10 @@ from application.ports.system import ClockPort, InstanceLockPort, SleeperPort, U
 from application.use_cases.analyze_scanned_pages import AnalyzeScannedPages
 from application.use_cases.cleanup_orphans import CleanupOrphans
 from application.use_cases.compress_pdf import CompressPdfUseCase
-from application.use_cases.estimate_compression import EstimatePdfCompressionUseCase
+from application.use_cases.estimate_compression import (
+    EstimatePdfCompressionUseCase,
+    FindTargetStrengthUseCase,
+)
 from application.use_cases.convert_to_word import ConvertToWord
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages
@@ -116,6 +119,7 @@ class AppContainer:
     rotate: RotatePages
     compress: CompressPdfUseCase
     estimate_compression: EstimatePdfCompressionUseCase
+    find_target_strength: FindTargetStrengthUseCase
     convert_to_word: ConvertToWord
     analyze_scanned_pages: AnalyzeScannedPages
     make_searchable: MakeSearchablePdf
@@ -202,6 +206,7 @@ def build_container(
     )
 
     validator = ValidateInputFile(files, engine, config)
+    estimate_compression = EstimatePdfCompressionUseCase(validator, engine, files)
     return AppContainer(
         config=config,
         config_path=user_config,
@@ -231,7 +236,8 @@ def build_container(
         split=SplitPdf(validator, engine, files, config),
         rotate=RotatePages(validator, engine, files, config),
         compress=CompressPdfUseCase(validator, engine, files, config),
-        estimate_compression=EstimatePdfCompressionUseCase(validator, engine, files),
+        estimate_compression=estimate_compression,
+        find_target_strength=FindTargetStrengthUseCase(validator, files, estimate_compression),
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),
         analyze_scanned_pages=AnalyzeScannedPages(validator, engine, config),
         make_searchable=MakeSearchablePdf(validator, engine, ocr, files, config),

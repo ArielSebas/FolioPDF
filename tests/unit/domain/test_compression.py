@@ -219,3 +219,88 @@ def test_property_every_valid_strength_gives_a_valid_profile(value: int) -> None
 def test_resolve_profile_prefers_the_custom_strength() -> None:
     assert resolve_profile(CompressionLevel.LOW) is profile_for(CompressionLevel.LOW)
     assert resolve_profile(CompressionLevel.LOW, 100).aggressive_images
+
+
+# --- peso objetivo -------------------------------------------------------------------------------
+
+from domain.compression import (  # noqa: E402
+    next_strength_to_probe,
+    parse_target_size_bytes,
+)
+from domain.errors import ErrorCode as _Code  # noqa: E402
+from domain.errors import InvalidTargetSizeError  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1 MB", MIB),
+        ("1MB", MIB),
+        ("1,5 MB", int(1.5 * MIB)),
+        ("1.5 MB", int(1.5 * MIB)),
+        ("1.5MB", int(1.5 * MIB)),
+        ("875 KB", 875 * 1024),
+        ("875 kb", 875 * 1024),
+        ("800KB", 800 * 1024),
+        ("  2   mB  ", 2 * MIB),
+        ("0,5 MB", MIB // 2),
+        ("1 GB", 1024 * MIB),
+        ("12.25 MB", int(12.25 * MIB)),
+    ],
+)
+def test_target_sizes_in_natural_formats(text: str, expected: int) -> None:
+    assert parse_target_size_bytes(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "   ", "0", "0 MB", "0,0 KB", "-5 MB", "abc", "MB", "1", "1 TB", "1 MB MB", "1,5,5 MB",
+        "1.000,5 MB", "1.500 MB", "0,875 MB", "uno MB", "1e3 KB", "99999 GB", "1 M B",
+    ],
+)
+def test_invalid_or_ambiguous_target_sizes_are_rejected(text: str) -> None:
+    with pytest.raises(InvalidTargetSizeError) as info:
+        parse_target_size_bytes(text)
+    assert info.value.code is _Code.INVALID_TARGET_SIZE
+
+
+def _search(sizes_by_strength: dict[int, int], target: int) -> tuple[list[int], dict[int, int]]:
+    known: dict[int, int] = {}
+    probed: list[int] = []
+    while (probe := next_strength_to_probe(known, target)) is not None:
+        assert probe not in known
+        probed.append(probe)
+        known[probe] = sizes_by_strength[probe]
+    return probed, known
+
+
+@given(
+    st.lists(st.integers(0, 1000), min_size=100, max_size=100),
+    st.integers(0, 120_000),
+)
+def test_property_binary_search_finds_the_smallest_strength_in_at_most_eight_probes(
+    drops: list[int], target: int
+) -> None:
+    sizes: dict[int, int] = {}
+    total = 100_000
+    for strength in range(1, 101):  # pesos que no suben al aumentar la intensidad
+        total -= drops[strength - 1] // 10
+        sizes[strength] = max(total, 0)
+    probed, known = _search(sizes, target)
+    assert len(probed) <= 8
+    passing = [s for s in range(1, 101) if sizes[s] <= target]
+    if not passing:
+        assert probed == [100]  # inalcanzable: falla rápido con una sola medición
+    else:
+        best = min(s for s, size in known.items() if size <= target)
+        assert best == min(passing)
+
+
+def test_the_search_starts_at_100_and_stops_when_it_does_not_fit() -> None:
+    assert next_strength_to_probe({}, 500) == 100
+    assert next_strength_to_probe({100: 900}, 500) is None
+    assert next_strength_to_probe({100: 400}, 500) == 50
+    assert next_strength_to_probe({100: 400, 50: 600}, 500) == 75
+    assert next_strength_to_probe({100: 400, 99: 600}, 500) is None
+    assert next_strength_to_probe({100: 400, 1: 450}, 500) is None  # nada por debajo de 1

@@ -7,7 +7,8 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QWidget
 from pytestqt.qtbot import QtBot
 
 from application.cancellation import CancellationToken
@@ -15,7 +16,7 @@ from domain.compression import CompressionEstimate, CompressionLevel
 from domain.errors import OperationCancelledError
 from tests.unit.ui.test_compress_custom import check_compact
 from ui import strings_es
-from ui.compression_text import estimate_text
+from ui.compression_text import estimate_parts, estimate_text
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.compress_options_dialog import DIALOG_WIDTH, CompressOptionsDialog
 from ui.styles.loader import apply_stylesheet
@@ -78,11 +79,21 @@ def make(
 
 
 def shown(dialog: CompressOptionsDialog) -> str:
-    return dialog.estimate_label.text()
+    return dialog.estimate_summary()
 
 
-def wait_for_text(qtbot: QtBot, dialog: CompressOptionsDialog, prefix: str = "Peso estimado") -> None:
-    qtbot.waitUntil(lambda: shown(dialog).startswith(prefix), timeout=TIMEOUT)
+def summary_of(estimate: CompressionEstimate | None) -> str:
+    assert estimate is not None
+    size, detail, _good = estimate_parts(estimate)
+    return f"{size} · {detail}"
+
+
+def wait_for_text(qtbot: QtBot, dialog: CompressOptionsDialog, prefix: str = "") -> None:
+    """Espera un resultado (o, con ``prefix``, un mensaje de estado que empiece así)."""
+    if prefix:
+        qtbot.waitUntil(lambda: shown(dialog).startswith(prefix), timeout=TIMEOUT)
+    else:
+        qtbot.waitUntil(lambda: dialog.estimate_stack.currentIndex() == 1, timeout=TIMEOUT)
 
 
 def idle(dialog: CompressOptionsDialog) -> bool:
@@ -121,7 +132,7 @@ def test_it_calculates_on_open_for_the_balanced_option(qtbot: QtBot) -> None:
     assert dialog.estimate_box.isVisibleTo(dialog)
     wait_for_text(qtbot, dialog)
     assert estimator.calls == [MEDIUM]
-    assert shown(dialog) == "Peso estimado: 1,2 MB (-60 % · ahorro de 1,8 MB)"
+    assert shown(dialog) == "1,2 MB · -60 % · ahorro de 1,8 MB"
     assert not dialog.estimate_button.isVisibleTo(dialog)
 
 
@@ -138,9 +149,9 @@ def test_it_recalculates_when_the_level_changes_and_the_cache_answers_instantly(
     qtbot.waitUntil(lambda: HIGH in estimator.calls and idle(dialog), timeout=TIMEOUT)
     assert dialog.cached_estimate(HIGH) is not None
     dialog.radios[CompressionLevel.MEDIUM].setChecked(True)
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(MEDIUM))  # al instante: sin esperar
+    assert shown(dialog) == summary_of(dialog.cached_estimate(MEDIUM))  # al instante: sin esperar
     dialog.radios[CompressionLevel.HIGH].setChecked(True)
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(HIGH))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(HIGH))
     qtbot.wait(120)
     assert estimator.calls == [MEDIUM, HIGH]  # ningún trabajo nuevo
 
@@ -151,7 +162,7 @@ def test_choosing_custom_calculates_with_the_slider_value(qtbot: QtBot) -> None:
     wait_for_text(qtbot, dialog)
     dialog.custom_radio.setChecked(True)
     qtbot.waitUntil(lambda: custom(75) in estimator.calls and idle(dialog), timeout=TIMEOUT)
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(custom(75)))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(custom(75)))
 
 
 # --- deslizador --------------------------------------------------------------------------------
@@ -180,7 +191,7 @@ def test_dragging_the_slider_does_not_launch_calculations_until_it_is_released(
     dialog.slider.setSliderDown(False)  # suelta el ratón
     qtbot.waitUntil(lambda: custom(50) in estimator.calls and idle(dialog), timeout=TIMEOUT)
     assert estimator.calls[calls:] == [custom(50)]  # un único cálculo, del valor final
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(custom(50)))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(custom(50)))
 
 
 def test_a_cached_value_is_shown_even_while_dragging(qtbot: QtBot) -> None:
@@ -191,7 +202,7 @@ def test_a_cached_value_is_shown_even_while_dragging(qtbot: QtBot) -> None:
     dialog.slider.setValue(30)
     assert shown(dialog) == "Suelta para calcular el peso…"
     dialog.slider.setValue(75)  # ya calculado
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(custom(75)))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(custom(75)))
     dialog.slider.setSliderDown(False)
     qtbot.wait(100)
     assert len(estimator.calls) == calls
@@ -209,7 +220,7 @@ def test_keyboard_or_click_changes_wait_for_the_debounce_and_collapse_into_one_j
     assert len(estimator.calls) == calls  # todavía nada: se espera a que el valor se asiente
     qtbot.waitUntil(lambda: custom(44) in estimator.calls and idle(dialog), timeout=TIMEOUT)
     assert estimator.calls[calls:] == [custom(44)]
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(custom(44)))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(custom(44)))
 
 
 # --- cancelación y resultados obsoletos ------------------------------------------------------------
@@ -228,7 +239,7 @@ def test_changing_the_option_cancels_the_running_calculation_and_shows_the_new_o
     assert estimator.cancelled == [MEDIUM]  # el anterior recibió la cancelación
     wait_for_text(qtbot, dialog)
     assert dialog.cached_estimate(MEDIUM) is None
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(HIGH))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(HIGH))
     gate.set()
 
 
@@ -243,7 +254,7 @@ def test_a_late_result_for_an_old_selection_is_discarded(qtbot: QtBot) -> None:
     qtbot.waitUntil(lambda: LOW in estimator.calls and idle(dialog), timeout=TIMEOUT)
     qtbot.wait(100)
     assert dialog.cached_estimate(MEDIUM) is None  # descartado
-    assert shown(dialog) == estimate_text(dialog.cached_estimate(LOW))
+    assert shown(dialog) == summary_of(dialog.cached_estimate(LOW))
 
 
 def test_a_failed_calculation_shows_a_short_message_and_keeps_the_dialog_usable(
@@ -379,9 +390,135 @@ def test_custom_state_with_the_estimate_line_is_compact(
     assert dialog.width() == 520
     assert dialog.minimumSize() == dialog.maximumSize()
     check_compact(dialog)
-    label = dialog.estimate_label
+    label = dialog.status_label
     assert label.height() >= label.heightForWidth(label.width())
     for widget in (dialog.estimate_box, dialog.warning_label):
         assert widget.isVisibleTo(dialog)
     assert dialog.warning_label.y() + dialog.warning_label.height() <= dialog.estimate_box.y() + 40
 
+
+
+# --- arranque diferido (sin parpadeo al expandir «Personalizada») ---------------------------------
+
+
+def test_the_worker_never_starts_in_the_same_turn_as_the_layout_change(qtbot: QtBot) -> None:
+    estimator = FakeEstimator()
+    dialog = make(qtbot, estimator, start_delay_ms=300)
+    dialog.show()
+    assert estimator.calls == []  # ni siquiera al abrir: primero se pinta
+    assert shown(dialog) == "Calculando peso estimado…"
+    wait_for_text(qtbot, dialog)
+    assert estimator.calls == [MEDIUM]
+    closed_height = dialog.height()
+    dialog.custom_radio.setChecked(True)
+    assert dialog.custom_box.isVisible() and dialog.height() > closed_height  # geometría ya nueva
+    assert estimator.calls == [MEDIUM]  # y el hilo todavía no arrancó
+    assert shown(dialog) == "Calculando peso estimado…"
+    qtbot.waitUntil(lambda: custom(75) in estimator.calls, timeout=TIMEOUT)
+    wait_for_text(qtbot, dialog)
+
+
+def test_changing_the_option_before_the_deferred_start_cancels_it(qtbot: QtBot) -> None:
+    estimator = FakeEstimator()
+    dialog = make(qtbot, estimator, start_delay_ms=250)
+    dialog.show()
+    wait_for_text(qtbot, dialog)
+    dialog.custom_radio.setChecked(True)  # arranque pendiente de 75 %
+    dialog.radios[CompressionLevel.HIGH].setChecked(True)  # cambia antes de que dispare
+    qtbot.wait(450)
+    assert custom(75) not in estimator.calls  # ningún cálculo huérfano
+    assert estimator.calls == [MEDIUM, HIGH]
+    assert shown(dialog) == summary_of(dialog.cached_estimate(HIGH))
+
+
+def test_going_back_to_a_cached_option_cancels_the_pending_start(qtbot: QtBot) -> None:
+    estimator = FakeEstimator()
+    dialog = make(qtbot, estimator, start_delay_ms=250)
+    dialog.show()
+    wait_for_text(qtbot, dialog)
+    dialog.custom_radio.setChecked(True)
+    dialog.radios[CompressionLevel.MEDIUM].setChecked(True)  # ya en caché: respuesta instantánea
+    assert shown(dialog) == summary_of(dialog.cached_estimate(MEDIUM))
+    qtbot.wait(400)
+    assert estimator.calls == [MEDIUM]
+
+
+@pytest.mark.parametrize("how", ["accept", "reject", "close"])
+def test_closing_before_the_deferred_start_launches_nothing(qtbot: QtBot, how: str) -> None:
+    estimator = FakeEstimator()
+    dialog = make(qtbot, estimator, start_delay_ms=250)
+    dialog.show()
+    {"accept": dialog.accept, "reject": dialog.reject, "close": dialog.close}[how]()
+    qtbot.wait(450)
+    assert estimator.calls == []
+    assert not dialog._start_timer.isActive() and dialog._start_choice is None
+    runner = dialog._runner
+    assert runner is not None and not runner.busy and runner._pool.activeThreadCount() == 0
+
+
+# --- ninguna ventana fantasma (subwidgets que se vuelven top-level) -----------------------------------
+
+
+class _WindowSpy(QObject):
+    """Registra toda ventana de nivel superior que llegue a mostrarse."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shown: list[str] = []
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Show and isinstance(watched, QWidget) and watched.isWindow():
+            self.shown.append(f"{type(watched).__name__}:{watched.windowTitle()}")
+        return False
+
+
+def test_no_extra_top_level_window_is_ever_created_or_shown(qtbot: QtBot) -> None:
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    before = set(app.topLevelWidgets())
+    spy = _WindowSpy()
+    app.installEventFilter(spy)
+    try:
+        for searcher in (None, lambda target, known, token: None):  # con y sin peso objetivo
+            for size in (SIZE, 30 * MIB):  # automático y manual
+                estimator = FakeEstimator()
+                dialog = CompressOptionsDialog(
+                    "informe.pdf", 7, size, estimator=estimator, searcher=searcher  # type: ignore[arg-type]
+                )
+                qtbot.addWidget(dialog)
+                assert spy.shown == []  # construir no muestra nada
+                dialog.show()
+                dialog.custom_radio.setChecked(True)
+                if searcher is not None:
+                    dialog.target_edit.setText("abv")
+                    dialog.target_button.click()  # error inline
+                    dialog.target_edit.setText("1 MB")  # lo oculta
+                dialog.radios[CompressionLevel.HIGH].setChecked(True)  # oculta «Personalizada»
+                qtbot.wait(120)
+                extra = [
+                    w
+                    for w in app.topLevelWidgets()
+                    if w not in before and w is not dialog and w.isVisible()
+                ]
+                assert extra == []
+                assert spy.shown == [f"CompressOptionsDialog:{dialog.windowTitle()}"]
+                dialog.close()
+                spy.shown.clear()
+    finally:
+        app.removeEventFilter(spy)
+
+
+def test_every_subwidget_has_a_parent_and_is_not_a_window(qtbot: QtBot) -> None:
+    dialog = CompressOptionsDialog(
+        "informe.pdf",
+        7,
+        SIZE,
+        estimator=FakeEstimator(),
+        searcher=lambda t, k, c: None,  # type: ignore[arg-type,return-value]
+    )
+    qtbot.addWidget(dialog)
+    windows = [w for w in dialog.findChildren(QWidget) if w.isWindow()]
+    assert windows == []
+    for name in ("custom_box", "custom_panel", "target_box", "warning_box", "estimate_box", "estimate_stack"):
+        widget = getattr(dialog, name)
+        assert widget.parentWidget() is not None and not widget.isWindow(), name

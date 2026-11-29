@@ -58,20 +58,10 @@ def test_choosing_custom_shows_the_slider_and_the_red_warning(qtbot: QtBot) -> N
     assert dialog.soft_label.text() == "Suave" and dialog.extreme_label.text() == "Extrema"
     assert dialog.strength_label.text() == "Intensidad: 75 %"
     assert dialog.warning_label.isVisible() and dialog.warning_label.text() == WARNING
-    assert dialog.warning_label.objectName() == "errorText"
+    assert dialog.warning_label.objectName() == "warningText"
     assert 0 < len(dialog.slider.toolTip()) <= strings_es.RIBBON_TOOLTIP_MAX_CHARS
     dialog.radios[CompressionLevel.LOW].setChecked(True)
     assert not dialog.custom_box.isVisible() and not dialog.warning_label.isVisible()
-
-
-def test_the_warning_is_dark_red_on_a_light_background(qtbot: QtBot, styled: None) -> None:
-    dialog = make_dialog(qtbot)
-    dialog.show()
-    dialog.custom_radio.setChecked(True)
-    qtbot.wait(10)
-    color = dialog.warning_label.palette().windowText().color()
-    assert color.name() == "#b42318"
-    assert color.red() > 150 and color.green() < 60 and color.blue() < 60
 
 
 def test_the_slider_value_updates_the_label_and_the_choice(qtbot: QtBot) -> None:
@@ -182,3 +172,36 @@ def test_the_slider_value_reaches_the_use_case(
     request = recorder.requests[0]
     assert request.custom_strength == strength
     assert request.level is choice.level
+
+
+def test_the_warning_is_a_soft_banner_distinct_from_the_field_error(qtbot: QtBot, styled: None) -> None:
+    dialog = make_dialog(qtbot)
+    dialog.show()
+    dialog.custom_radio.setChecked(True)
+    qtbot.wait(20)
+    assert dialog.warning_label.objectName() == "warningText"
+    assert dialog.warning_box.objectName() == "warningBanner"
+    assert dialog.warning_label.objectName() != dialog.target_error_label.objectName()
+    box = dialog.warning_box.grab().toImage()
+    assert box.pixelColor(5, box.height() // 2).name() == "#fef2f2"  # fondo rojizo tenue
+    assert dialog.warning_label.palette().windowText().color().name() == "#991b1b"
+    stylesheet = QApplication.instance().styleSheet()  # type: ignore[union-attr]
+    for rule in ("QFrame#warningBanner", "#fecaca", "border-radius: 6px", "QFrame#customPanel"):
+        assert rule in stylesheet
+    assert dialog.warning_label.height() >= dialog.warning_label.heightForWidth(dialog.warning_label.width())
+    assert dialog.warning_box.isVisibleTo(dialog) and dialog.custom_panel.isVisibleTo(dialog)
+
+
+def test_the_custom_controls_live_inside_a_padded_panel(qtbot: QtBot, styled: None) -> None:
+    dialog = make_dialog(qtbot)
+    dialog.show()
+    dialog.custom_radio.setChecked(True)
+    qtbot.wait(20)
+    panel = dialog.custom_panel
+    for widget in (dialog.slider, dialog.strength_label, dialog.warning_box):
+        top_left = widget.mapTo(panel, widget.rect().topLeft())
+        bottom_right = widget.mapTo(panel, widget.rect().bottomRight())
+        assert top_left.x() >= 10 and top_left.y() >= 10  # padding cómodo de ~12 px
+        assert bottom_right.x() <= panel.width() - 10 and bottom_right.y() <= panel.height() - 10
+    assert dialog.width() == 520 and dialog.minimumSize() == dialog.maximumSize()
+    check_compact(dialog)

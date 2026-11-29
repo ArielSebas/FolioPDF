@@ -473,6 +473,21 @@ class CompressDialog:
     ESTIMATE_FAILED: Final = (
         "No se pudo calcular el peso estimado. Puedes comprimir igualmente."
     )
+    ESTIMATE_CAPTION: Final = "Peso estimado"
+    DETAIL_REDUCED: Final = "-{percent} % · ahorro de {saved}"
+    DETAIL_TINY: Final = "menos de 1 % · ahorro de {saved}"
+    DETAIL_SAME: Final = "no se reduciría más"
+    DETAIL_ADJUSTED: Final = "ajustado a ≤ {target}"
+    TARGET_LABEL: Final = "Peso objetivo:"
+    TARGET_PLACEHOLDER: Final = "Ej: 1 MB o 875 KB"
+    TARGET_FIELD_TOOLTIP: Final = "Escribe el peso que quieres lograr, por ejemplo 1 MB o 875 KB"
+    TARGET_BUTTON: Final = ToolText(
+        "Ajustar", "Busca la intensidad más suave que logre ese peso"
+    )
+    TARGET_INVALID: Final = "Escribe un tamaño con su unidad, por ejemplo «1 MB» o «875 KB»."
+    TARGET_SEARCHING: Final = "Buscando intensidad para ≤ {target}…"
+    DETAIL_UNREACHABLE: Final = "mínimo al 100 % · no llega a ≤ {target}"
+    TARGET_ALREADY: Final = "Este PDF ya pesa {size}: cumple ≤ {target} sin comprimirlo."
     ESTIMATE_BUTTON: Final = ToolText(
         "Calcular peso", "Calcula el peso que tendría el PDF con la opción elegida"
     )
@@ -485,7 +500,7 @@ class CompressDialog:
         "Tu PDF original no cambia."
     )
     COMPRESS: Final = "Comprimir"
-    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM, ESTIMATE_BUTTON)
+    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM, ESTIMATE_BUTTON, TARGET_BUTTON)
     # Resumen al terminar (panel de confirmación)
     SUMMARY_REDUCED: Final = "{original} → {final} (-{percent} %)"
     SUMMARY_TINY: Final = "{original} → {final} (menos de 1 %)"

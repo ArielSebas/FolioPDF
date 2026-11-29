@@ -1,30 +1,34 @@
 """Opciones de «Comprimir PDF»: datos del archivo y elección del nivel (Equilibrada por defecto).
 
 Además de los tres niveles ofrece «Personalizada — forzar compresión», con un deslizador de
-intensidad y una advertencia en rojo que solo aparecen al elegirla. El diálogo tiene tamaño
-fijo (sin estirarse al maximizar): se recalcula solo cuando aparece o se oculta la parte
-personalizada, así los controles quedan siempre juntos y sin recortes.
+intensidad (un clic salta al punto elegido), un peso objetivo opcional («1 MB», «875 KB») que
+busca la intensidad adecuada y una advertencia en rojo. Todo eso solo aparece al elegirla. El
+diálogo tiene tamaño fijo (sin estirarse al maximizar): se recalcula solo cuando aparece o se
+oculta la parte personalizada, así los controles quedan siempre juntos y sin recortes.
 
-Con un ``estimator`` muestra el peso real estimado de la opción elegida, calculado en un hilo
-aparte y guardado en una caché en memoria. Hasta ``auto_estimate_max_bytes`` se calcula solo
-(al abrir, al cambiar de opción y al soltar o asentarse el deslizador); con PDFs mayores solo
-a petición, con el botón «Calcular peso». «Comprimir» nunca espera a la estimación.
+Con un ``estimator`` muestra, en una tarjeta destacada de altura fija, el peso real estimado
+de la opción elegida, calculado en un hilo aparte y guardado en una caché en memoria. Hasta
+``auto_estimate_max_bytes`` se calcula solo (al abrir, al cambiar de opción y al soltar o
+asentarse el deslizador); con PDFs mayores solo a petición, con «Calcular peso». «Comprimir»
+nunca espera a la estimación ni a la búsqueda.
 """
 from __future__ import annotations
 
 from typing import Final
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QShowEvent
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QRadioButton,
-    QSlider,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -37,15 +41,32 @@ from domain.compression import (
     MIN_CUSTOM_STRENGTH,
     CompressionEstimate,
     CompressionLevel,
+    TargetSearchResult,
+    TargetSearchStatus,
+    parse_target_size_bytes,
 )
+from domain.errors import FolioError
 from ui import strings_es
-from ui.compression_text import estimate_text, format_file_info
+from ui.compression_text import (
+    estimate_parts,
+    format_file_info,
+    format_file_size,
+    format_target_size,
+)
 from ui.dialogs.compress_choice import CompressChoice
 from ui.strings_es import ToolText
-from ui.workers.estimate_runner import CompressionEstimator, EstimateRunner
+from ui.widgets.jump_slider import JumpSlider
+from ui.workers.estimate_runner import CompressionEstimator, EstimateRunner, TargetSearcher
 
 DIALOG_WIDTH: Final = 520
 DEBOUNCE_MS: Final = 400
+START_DELAY_MS: Final = 80
+"""Pausa antes de lanzar un cálculo automático: deja que Qt pinte primero la geometría nueva
+(p. ej. al mostrar «Personalizada») y evita que el hilo compita con el repintado."""
+_CARD_PADDING: Final = 10
+_PANEL_PADDING: Final = 12
+_PAGE_STATUS: Final = 0
+_PAGE_RESULT: Final = 1
 
 
 def level_texts() -> dict[CompressionLevel, ToolText]:
@@ -55,6 +76,19 @@ def level_texts() -> dict[CompressionLevel, ToolText]:
         CompressionLevel.MEDIUM: text.LEVEL_MEDIUM,
         CompressionLevel.HIGH: text.LEVEL_HIGH,
     }
+
+
+class _TargetEdit(QLineEdit):
+    """Campo del peso objetivo: Enter ajusta y no llega al botón «Comprimir» del diálogo."""
+
+    submitted = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.submitted.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class CompressOptionsDialog(QDialog):
@@ -68,17 +102,26 @@ class CompressOptionsDialog(QDialog):
         parent: QWidget | None = None,
         *,
         estimator: CompressionEstimator | None = None,
+        searcher: TargetSearcher | None = None,
         auto_estimate_max_bytes: int = AUTO_ESTIMATE_MAX_BYTES,
         debounce_ms: int = DEBOUNCE_MS,
+        start_delay_ms: int = START_DELAY_MS,
     ) -> None:
         super().__init__(parent)
         text = strings_es.CompressDialog
         self._cache: dict[CompressChoice, CompressionEstimate] = {}
         self._manual = estimator is not None and size_bytes > auto_estimate_max_bytes
-        self._runner = EstimateRunner(estimator, self) if estimator is not None else None
+        self._runner = (
+            EstimateRunner(estimator, self, searcher) if estimator is not None else None
+        )
+        self._searching = False
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(debounce_ms)
+        self._start_timer = QTimer(self)  # arranque diferido del cálculo automático
+        self._start_timer.setSingleShot(True)
+        self._start_timer.setInterval(start_delay_ms)
+        self._start_choice: CompressChoice | None = None
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
         layout = QVBoxLayout(self)
@@ -107,8 +150,8 @@ class CompressOptionsDialog(QDialog):
         self._group.addButton(self.custom_radio)
         layout.addWidget(self.custom_radio)
         layout.addWidget(self._description(text.LEVEL_CUSTOM.tooltip))
-        self._build_custom_box(layout)
-        self._build_estimate_box(layout)
+        self._build_custom_box(layout, can_search=self._runner is not None and self._runner.can_search)
+        self._build_estimate_card(layout)
         layout.addSpacing(6)
         self.note_label = QLabel(text.NOTE)
         self.note_label.setObjectName("hintText")
@@ -134,9 +177,14 @@ class CompressOptionsDialog(QDialog):
         self.slider.valueChanged.connect(self._on_slider_value)
         self.slider.sliderReleased.connect(self._on_slider_released)
         self._debounce.timeout.connect(self._request_estimate)
+        self._start_timer.timeout.connect(self._start_deferred)
         self.estimate_button.clicked.connect(lambda: self._request_estimate(manual=True))
+        self.target_edit.submitted.connect(self._adjust_to_target)
+        self.target_button.clicked.connect(self._adjust_to_target)
+        self.target_edit.textChanged.connect(self._on_target_edited)
         if self._runner is not None:
             self._runner.finished.connect(self._on_estimate_finished)
+            self._runner.search_finished.connect(self._on_search_finished)
         self._reserve_estimate_height()
         self._fit()
         self._request_estimate()
@@ -149,19 +197,27 @@ class CompressOptionsDialog(QDialog):
         label.setContentsMargins(24, 0, 0, 6)
         return label
 
-    def _build_custom_box(self, layout: QVBoxLayout) -> None:
+    def _build_custom_box(self, layout: QVBoxLayout, *, can_search: bool) -> None:
         text = strings_es.CompressDialog
-        self.custom_box = QWidget()
-        box = QVBoxLayout(self.custom_box)
-        box.setContentsMargins(24, 0, 0, 0)
-        box.setSpacing(4)
+        # Caja exterior (sangría) con un panel sutil dentro: agrupa y da respiro a los controles.
+        # Todo contenedor nace con padre: un QWidget sin padre al que se le hace show() o
+        # setVisible(True) se abriría como ventana independiente (la ventana «python» fantasma).
+        self.custom_box = QWidget(self)
+        outer = QVBoxLayout(self.custom_box)
+        outer.setContentsMargins(24, 2, 0, 4)
+        self.custom_panel = QFrame(self.custom_box)
+        self.custom_panel.setObjectName("customPanel")
+        outer.addWidget(self.custom_panel)
+        box = QVBoxLayout(self.custom_panel)
+        box.setContentsMargins(_PANEL_PADDING, _PANEL_PADDING, _PANEL_PADDING, _PANEL_PADDING)
+        box.setSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.soft_label = QLabel(text.CUSTOM_SOFT)
         self.soft_label.setObjectName("hintText")
         self.extreme_label = QLabel(text.CUSTOM_EXTREME)
         self.extreme_label.setObjectName("hintText")
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = JumpSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(MIN_CUSTOM_STRENGTH, MAX_CUSTOM_STRENGTH)
         self.slider.setValue(DEFAULT_CUSTOM_STRENGTH)
         self.slider.setToolTip(text.CUSTOM_SLIDER_TOOLTIP)
@@ -173,34 +229,94 @@ class CompressOptionsDialog(QDialog):
         self.strength_label = QLabel()
         self.strength_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         box.addWidget(self.strength_label)
+        # Peso objetivo: una sola fila compacta, con su mensaje de error en una línea reservada.
+        self.target_box = QWidget(self.custom_panel)
+        target_row = QHBoxLayout(self.target_box)
+        target_row.setContentsMargins(0, 0, 0, 0)
+        target_row.setSpacing(6)
+        target_row.addWidget(QLabel(text.TARGET_LABEL))
+        self.target_edit = _TargetEdit()
+        self.target_edit.setPlaceholderText(text.TARGET_PLACEHOLDER)
+        self.target_edit.setToolTip(text.TARGET_FIELD_TOOLTIP)
+        self.target_edit.setClearButtonEnabled(True)
+        self.target_edit.setMaxLength(24)
+        self.target_edit.setProperty("state", "")
+        self.target_button = QPushButton(text.TARGET_BUTTON.label)
+        self.target_button.setToolTip(text.TARGET_BUTTON.tooltip)
+        self.target_button.setAutoDefault(False)
+        target_row.addWidget(self.target_edit, 1)
+        target_row.addWidget(self.target_button)
+        self.target_box.setVisible(can_search)
+        # El error del campo va pegado debajo de él y solo ocupa sitio mientras se muestra.
+        self.target_error_label = QLabel()
+        self.target_error_label.setObjectName("fieldError")
+        self.target_error_label.setWordWrap(True)
+        self.target_error_label.setVisible(False)
+        target_group = QVBoxLayout()
+        target_group.setSpacing(3)
+        target_group.addWidget(self.target_box)
+        target_group.addWidget(self.target_error_label)
+        box.addLayout(target_group)
+        # Aviso de calidad: banda suave propia, distinta del error de un campo.
+        self.warning_box = QFrame(self.custom_panel)
+        self.warning_box.setObjectName("warningBanner")
+        banner = QVBoxLayout(self.warning_box)
+        banner.setContentsMargins(10, 8, 10, 8)
         self.warning_label = QLabel(text.CUSTOM_WARNING)
-        self.warning_label.setObjectName("errorText")  # rojo del tema para errores y avisos
+        self.warning_label.setObjectName("warningText")
         self.warning_label.setWordWrap(True)
-        box.addWidget(self.warning_label)
+        banner.addWidget(self.warning_label)
+        box.addWidget(self.warning_box)
         self.custom_box.setVisible(False)
         layout.addWidget(self.custom_box)
 
-    def _build_estimate_box(self, layout: QVBoxLayout) -> None:
+    def _build_estimate_card(self, layout: QVBoxLayout) -> None:
+        """Tarjeta destacada de altura fija con dos páginas: mensaje de estado (calculando,
+        error, aviso…) o resultado (etiqueta pequeña, tamaño grande y ahorro al lado)."""
         text = strings_es.CompressDialog
-        self.estimate_box = QWidget()
+        self.estimate_box = QFrame(self)
+        self.estimate_box.setObjectName("estimateCard")
         row = QHBoxLayout(self.estimate_box)
-        row.setContentsMargins(0, 2, 0, 2)
-        self.estimate_label = QLabel()
-        self.estimate_label.setObjectName("estimateText")
-        self.estimate_label.setWordWrap(True)
+        row.setContentsMargins(14, _CARD_PADDING, 14, _CARD_PADDING)
+        self.estimate_stack = QStackedWidget(self.estimate_box)
+        self.status_label = QLabel()
+        self.status_label.setObjectName("estimateStatus")
+        self.status_label.setWordWrap(True)
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        self.estimate_stack.addWidget(self.status_label)
+        result = QWidget(self.estimate_stack)
+        result_layout = QVBoxLayout(result)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        result_layout.setSpacing(0)
+        self.caption_label = QLabel(text.ESTIMATE_CAPTION)
+        self.caption_label.setObjectName("estimateCaption")
+        figures = QHBoxLayout()
+        figures.setSpacing(10)
+        self.size_label = QLabel()
+        self.size_label.setObjectName("estimateSize")
+        self.detail_label = QLabel()
+        self.detail_label.setObjectName("estimateDetail")
+        figures.addWidget(self.size_label)
+        figures.addWidget(self.detail_label, 1, Qt.AlignmentFlag.AlignBottom)
+        result_layout.addWidget(self.caption_label)
+        result_layout.addLayout(figures)
+        self.estimate_stack.addWidget(result)
         self.estimate_button = QPushButton(text.ESTIMATE_BUTTON.label)
         self.estimate_button.setToolTip(text.ESTIMATE_BUTTON.tooltip)
         self.estimate_button.setAutoDefault(False)
         self.estimate_button.setVisible(False)
-        row.addWidget(self.estimate_label, 1)
+        row.addWidget(self.estimate_stack, 1)
         row.addWidget(self.estimate_button)
         self.estimate_box.setVisible(self._runner is not None)
         layout.addWidget(self.estimate_box)
 
     def _reserve_estimate_height(self) -> None:
-        """Altura fija para dos líneas (o el botón): el texto cambia sin mover nada."""
-        lines = 2 * self.estimate_label.fontMetrics().lineSpacing() + 4
-        self.estimate_box.setFixedHeight(max(lines, self.estimate_button.sizeHint().height()) + 4)
+        """Alto fijo para la página más alta (resultado o dos líneas de estado)."""
+        status = 2 * self.status_label.fontMetrics().lineSpacing() + 4
+        result = self.caption_label.sizeHint().height() + self.size_label.sizeHint().height()
+        content = max(status, result, self.estimate_button.sizeHint().height())
+        self.estimate_stack.setFixedHeight(content)
+        self.estimate_box.setFixedHeight(content + 2 * _CARD_PADDING + 2)
 
     # -- tamaño fijo ---------------------------------------------------------------------
 
@@ -209,6 +325,12 @@ class CompressOptionsDialog(QDialog):
         layout = self.layout()
         if layout is None:
             return
+        for inner in (self.custom_panel, self.custom_box):  # de dentro hacia fuera
+            inner_layout = inner.layout()
+            if inner_layout is not None:
+                inner_layout.invalidate()
+                inner_layout.activate()
+        layout.invalidate()
         layout.activate()
         height = max(layout.totalHeightForWidth(DIALOG_WIDTH), layout.totalMinimumSize().height())
         self.setFixedSize(DIALOG_WIDTH, height)
@@ -223,6 +345,8 @@ class CompressOptionsDialog(QDialog):
     def _on_custom_toggled(self, checked: bool) -> None:
         self.custom_box.setVisible(checked)
         self._fit()
+        if self.isVisible():
+            self.repaint()  # pinta la geometría nueva antes de que arranque ningún cálculo
 
     def _on_strength_changed(self, value: int) -> None:
         self.strength_label.setText(strings_es.CompressDialog.CUSTOM_STRENGTH.format(value=value))
@@ -241,22 +365,46 @@ class CompressOptionsDialog(QDialog):
             return CompressChoice(CompressionLevel.HIGH, self.slider.value())
         return CompressChoice(self.level())
 
-    # -- estimación del peso -------------------------------------------------------------
+    # -- tarjeta de peso estimado -------------------------------------------------------------
 
     def cached_estimate(self, choice: CompressChoice | None = None) -> CompressionEstimate | None:
         return self._cache.get(choice if choice is not None else self.choice())
 
-    def _show_estimate(self, text: str, *, error: bool = False) -> None:
-        self.estimate_label.setText(text)
-        self.estimate_label.setProperty("state", "error" if error else "")
-        style = self.estimate_label.style()
-        style.unpolish(self.estimate_label)
-        style.polish(self.estimate_label)
+    def estimate_summary(self) -> str:
+        """Texto que muestra la tarjeta ahora (estado, o «tamaño · detalle»)."""
+        if self.estimate_stack.currentIndex() == _PAGE_STATUS:
+            return self.status_label.text()
+        return f"{self.size_label.text()} · {self.detail_label.text()}"
+
+    def _repolish(self, label: QLabel | QLineEdit, state: str) -> None:
+        label.setProperty("state", state)
+        style = label.style()
+        style.unpolish(label)
+        style.polish(label)
+
+    def _show_status(self, text: str, *, state: str = "") -> None:
+        self.status_label.setText(text)
+        self._repolish(self.status_label, state)
+        self.estimate_stack.setCurrentIndex(_PAGE_STATUS)
+
+    def _show_result(
+        self, estimate: CompressionEstimate, detail: str | None = None, *, warn: bool = False
+    ) -> None:
+        """Tarjeta de resultado. ``warn`` pinta el detalle en tono de aviso (objetivo
+        inalcanzable) sin perder el tamaño destacado."""
+        size, default_detail, good = estimate_parts(estimate)
+        self.size_label.setText(size)
+        self.detail_label.setText(detail if detail is not None else default_detail)
+        self._repolish(self.detail_label, "warn" if warn else ("good" if good else ""))
+        self.estimate_stack.setCurrentIndex(_PAGE_RESULT)
 
     def _refresh_button(self) -> None:
         busy = self._runner is not None and self._runner.busy
-        self.estimate_button.setVisible(self._manual and self.choice() not in self._cache)
+        self.estimate_button.setVisible(
+            self._manual and not self._searching and self.choice() not in self._cache
+        )
         self.estimate_button.setEnabled(not busy)
+        self.target_button.setEnabled(not self._searching)
 
     def _request_estimate(self, manual: bool = False) -> None:
         """Muestra la estimación de la opción actual: de la caché al instante o lanzando un
@@ -265,21 +413,38 @@ class CompressOptionsDialog(QDialog):
         if runner is None:
             return
         self._debounce.stop()
+        self._cancel_deferred_start()
+        self._searching = False
         text = strings_es.CompressDialog
         choice = self.choice()
         cached = self._cache.get(choice)
         if cached is not None:
             runner.cancel()
-            self._show_estimate(estimate_text(cached))
+            self._show_result(cached)
         elif self._manual and not manual:
             runner.cancel()
-            self._show_estimate(text.ESTIMATE_MANUAL_HINT)
+            self._show_status(text.ESTIMATE_MANUAL_HINT)
         elif self.is_custom() and self.slider.isSliderDown():
             runner.cancel()
-            self._show_estimate(text.ESTIMATE_RELEASE)
+            self._show_status(text.ESTIMATE_RELEASE)
         else:
-            self._show_estimate(text.ESTIMATE_CALCULATING)
-            runner.start(choice)
+            # El hilo no arranca en este mismo turno: primero se pinta lo que cambió.
+            runner.cancel()
+            self._show_status(text.ESTIMATE_CALCULATING)
+            self._start_choice = choice
+            self._start_timer.start()
+        self._refresh_button()
+
+    def _cancel_deferred_start(self) -> None:
+        self._start_timer.stop()
+        self._start_choice = None
+
+    def _start_deferred(self) -> None:
+        """Lanza el cálculo pendiente si la selección sigue siendo la misma."""
+        choice, self._start_choice = self._start_choice, None
+        if choice is None or self._runner is None or choice != self.choice():
+            return
+        self._runner.start(choice)
         self._refresh_button()
 
     def _on_option_toggled(self, _button: object, checked: bool) -> None:
@@ -293,29 +458,98 @@ class CompressOptionsDialog(QDialog):
         if self.slider.isSliderDown() or self._manual or self.choice() in self._cache:
             self._request_estimate()  # arrastrando: nada de cálculos por cada píxel
             return
-        runner.cancel()  # teclado o clic en la barra: se espera a que el valor se asiente
-        self._show_estimate(strings_es.CompressDialog.ESTIMATE_CALCULATING)
+        runner.cancel()  # teclado o rueda: se espera a que el valor se asiente
+        self._cancel_deferred_start()
+        self._searching = False
+        self._show_status(strings_es.CompressDialog.ESTIMATE_CALCULATING)
         self._debounce.start()
         self._refresh_button()
 
     def _on_slider_released(self) -> None:
         if self._runner is not None and self.is_custom():
-            self._request_estimate()
+            self._request_estimate()  # al soltar el ratón: de inmediato, sin retardo
 
     def _on_estimate_finished(self, choice: CompressChoice, estimate: object) -> None:
         if not isinstance(estimate, CompressionEstimate):
             if choice == self.choice():
-                self._show_estimate(strings_es.CompressDialog.ESTIMATE_FAILED, error=True)
+                self._show_status(strings_es.CompressDialog.ESTIMATE_FAILED, state="error")
             self._refresh_button()
             return
         self._cache[choice] = estimate
         if choice == self.choice():
-            self._show_estimate(estimate_text(estimate))
+            self._show_result(estimate)
         self._refresh_button()
+
+    # -- peso objetivo -----------------------------------------------------------------------
+
+    def _adjust_to_target(self) -> None:
+        runner = self._runner
+        if runner is None or not runner.can_search or not self.is_custom():
+            return
+        text = strings_es.CompressDialog
+        try:
+            target = parse_target_size_bytes(self.target_edit.text())
+        except FolioError:
+            self._set_target_error(text.TARGET_INVALID)
+            return
+        self._set_target_error("")
+        self._debounce.stop()
+        self._cancel_deferred_start()
+        known = {
+            c.custom_strength: e for c, e in self._cache.items() if c.custom_strength is not None
+        }
+        self._searching = True
+        self._show_status(text.TARGET_SEARCHING.format(target=format_target_size(target)))
+        runner.start_search(target, known)
+        self._refresh_button()
+
+    def _set_target_error(self, message: str) -> None:
+        """Muestra u oculta el error del campo (con borde rojo) y recalcula el alto fijo."""
+        was_shown = self.target_error_label.isVisibleTo(self)
+        self.target_error_label.setText(message)
+        self.target_error_label.setVisible(bool(message))
+        self._repolish(self.target_edit, "error" if message else "")
+        if was_shown or message:
+            self._fit()
+
+    def _on_target_edited(self, _text: str) -> None:
+        if self.target_error_label.isVisibleTo(self):
+            self._set_target_error("")  # al editar, el aviso y el borde rojo desaparecen
+
+    def _on_search_finished(self, target: int, result: object) -> None:
+        text = strings_es.CompressDialog
+        self._searching = False
+        if not isinstance(result, TargetSearchResult):
+            self._show_status(text.ESTIMATE_FAILED, state="error")
+            self._refresh_button()
+            return
+        for strength, estimate in result.probes.items():
+            self._cache[CompressChoice(CompressionLevel.HIGH, strength)] = estimate
+        wanted = format_target_size(target)
+        if result.status is TargetSearchStatus.ALREADY_FITS:
+            size = format_file_size(result.estimate.estimated_bytes)
+            self._show_status(text.TARGET_ALREADY.format(size=size, target=wanted))
+        elif result.status is TargetSearchStatus.UNREACHABLE:
+            self._move_slider(MAX_CUSTOM_STRENGTH)
+            self._show_result(
+                result.estimate, text.DETAIL_UNREACHABLE.format(target=wanted), warn=True
+            )
+        elif result.strength is not None:
+            self._move_slider(result.strength)
+            self._show_result(result.estimate, text.DETAIL_ADJUSTED.format(target=wanted))
+        self._refresh_button()
+
+    def _move_slider(self, value: int) -> None:
+        """Mueve la perilla sin disparar un cálculo nuevo (la tarjeta ya tiene la respuesta)."""
+        self.slider.blockSignals(True)
+        self.slider.setValue(value)
+        self.slider.blockSignals(False)
+        self._on_strength_changed(value)
 
     def done(self, result: int) -> None:
         """Aceptar, cancelar o cerrar: detiene el cálculo y libera el hilo antes de cerrar."""
         self._debounce.stop()
+        self._cancel_deferred_start()
         if self._runner is not None:
             self._runner.shutdown()
         super().done(result)

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -501,6 +501,7 @@ class FakePdfEngine:
         self.info_overrides: dict[Path, PdfInfo] = {}
         self.opened: list[FakeDocumentHandle] = []
         self.compress_keeps_original = False
+        self.custom_factor: Callable[[int], float] | None = None
         self.overlaps: list[str] = []
         self._lock = threading.Lock()
         self._busy: dict[int, int] = {}
@@ -663,7 +664,12 @@ class FakePdfEngine:
             self.files.write(dest, data)
         else:
             keep = {CompressionLevel.LOW: 0.8, CompressionLevel.MEDIUM: 0.5, CompressionLevel.HIGH: 0.25}
-            factor = 0.1 if custom_strength is not None else keep[level]
+            if custom_strength is None:
+                factor = keep[level]
+            elif self.custom_factor is not None:
+                factor = self.custom_factor(custom_strength)
+            else:
+                factor = 0.1
             self.files.write(dest, data[: max(1, int(len(data) * factor))])
 
 

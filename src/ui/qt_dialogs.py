@@ -1,7 +1,7 @@
 """Implementación de ``Dialogs`` con los diálogos reales de Qt."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
@@ -12,8 +12,10 @@ from application.ports.pdf_engine import PdfEnginePort
 from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
     EstimateRequest,
+    FindTargetStrengthUseCase,
+    TargetRequest,
 )
-from domain.compression import CompressionEstimate
+from domain.compression import CompressionEstimate, TargetSearchResult
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
@@ -32,7 +34,7 @@ from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
-from ui.workers.estimate_runner import CompressionEstimator
+from ui.workers.estimate_runner import CompressionEstimator, TargetSearcher
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
 
 
@@ -57,8 +59,10 @@ class QtDialogs:
         selected_pages: Callable[[], Sequence[int]] | None = None,
         document_path: Callable[[], Path | None] | None = None,
         estimate_compression: EstimatePdfCompressionUseCase | None = None,
+        find_target_strength: FindTargetStrengthUseCase | None = None,
     ) -> None:
         self._estimate_compression = estimate_compression
+        self._find_target = find_target_strength
         self._parent = parent
         self._selected_pages = selected_pages
         self._document_path = document_path
@@ -186,8 +190,17 @@ class QtDialogs:
                 request = EstimateRequest(source, choice.level, choice.custom_strength)
                 return use_case.execute(request, token)
 
+        find = self._find_target
+        searcher: TargetSearcher | None = None
+        if find is not None:
+
+            def searcher(
+                target: int, known: Mapping[int, CompressionEstimate], token: CancellationToken
+            ) -> TargetSearchResult:
+                return find.execute(TargetRequest(source, target, known), token)
+
         dialog = CompressOptionsDialog(
-            source.name, total_pages, size_bytes, self._parent, estimator=estimator
+            source.name, total_pages, size_bytes, self._parent, estimator=estimator, searcher=searcher
         )
         try:
             return dialog.choice() if dialog.exec() else None
