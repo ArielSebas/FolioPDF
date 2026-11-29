@@ -1,44 +1,63 @@
-"""Confirmación visual antes de Cortar o Extraer, con miniaturas reales de las páginas.
+"""Confirmación visual antes de Cortar, Extraer o Eliminar, con miniaturas reales de las páginas.
 
-- Cortar: una tarjeta por cada PDF que se creará ("PDF 1 · Páginas 1–2").
-- Extraer: una sola tarjeta con todas las páginas juntas, en orden.
+- Cortar: una tarjeta por cada PDF que se creará ("PDF 1 · Páginas 1–2"). Las páginas se pueden
+  reordenar dentro de una tarjeta, pasar de una tarjeta a otra y las tarjetas se pueden
+  reordenar entre sí (arrastrando su cabecera o con los botones ↑ / ↓).
+- Extraer: una sola tarjeta con todas las páginas juntas; se arrastran para cambiar su orden.
+- Eliminar: solo muestra las páginas que se quitarán (el orden no aplica).
 
-Las miniaturas se renderizan en un hilo secundario que abre su propio manejador del documento
-y lo cierra en ``finally``. El hilo no toca Qt: deja cada página en un ``UiDispatcher`` y el
-``QPixmap`` se crea en la interfaz.
+El resultado (``final_groups``) es exactamente lo que se ve: el orden de las páginas y de los
+bloques en pantalla es el que se escribe. Las miniaturas se renderizan en un hilo secundario
+que abre su propio manejador del documento y lo cierra en ``finally``. El hilo no toca Qt: deja
+cada página en un ``UiDispatcher`` y el ``QPixmap`` se crea en la interfaz. Las tarjetas se
+reconstruyen tras cada cambio reutilizando las imágenes ya renderizadas.
 """
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import QPoint, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
+from domain.page_blocks import move_page_between_blocks, reorder_blocks, reorder_page_in_block
 from ui import strings_es
 from ui.viewer.thumbnail_panel import thumbnail_zoom_key
+from ui.widgets.page_reorder import (
+    AUTOSCROLL_MARGIN_PX,
+    AUTOSCROLL_STEP_PX,
+    BLOCK_GAP_PX,
+    BlockFrame,
+    BlockHeader,
+    BlocksContainer,
+    PageThumb,
+)
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
 MAX_THUMBNAILS_PER_GROUP: Final = 12
-"""Más páginas en un grupo se resumen con "+N más" (el resto no se renderiza)."""
+"""Eliminar: más páginas en un grupo se resumen con "+N más" (el resto no se renderiza)."""
+MAX_REORDERABLE_THUMBNAILS: Final = 48
+"""Cortar y Extraer: páginas arrastrables por grupo. Las demás se resumen con "+N más" y se
+quedan al final de su grupo, en su orden."""
 THUMBS_PER_ROW: Final = 6
 THUMB_BOX_WIDTH: Final = 104
 THUMB_BOX_HEIGHT: Final = 136
+THUMB_CAPTION_HEIGHT: Final = 22
 WAIT_ON_CLOSE_MS: Final = 5000
 
 
@@ -48,16 +67,28 @@ class PreviewMode(StrEnum):
     DELETE = "DELETE"
 
 
+@dataclass(frozen=True)
+class PreviewDecision:
+    """Respuesta de la vista previa: si la persona continúa y los grupos finales (en el orden
+    en que los dejó; para Eliminar son los mismos que se mostraron)."""
+
+    accepted: bool
+    groups: tuple[tuple[int, ...], ...]
+
+
 def count_pages(count: int) -> str:
     text = strings_es.RangePreview
     return text.COUNT_ONE_PAGE if count == 1 else text.COUNT_PAGES.format(count=count)
 
 
-def describe_pages(indices: Sequence[int]) -> str:
-    """"Página 3" o "Páginas 1–2, 5" (números base 1, series con guion largo)."""
-    ordered = sorted(set(indices))
+def describe_pages_in_order(indices: Sequence[int]) -> str:
+    """"Página 3" o "Páginas 6, 1, 5": respeta el orden dado (números base 1).
+
+    Solo se agrupan con guion largo las páginas consecutivas y ascendentes ("1–2, 5"); una
+    secuencia reordenada nunca se presenta como un rango ascendente falso.
+    """
     runs: list[tuple[int, int]] = []
-    for index in ordered:
+    for index in indices:
         if runs and index == runs[-1][1] + 1:
             runs[-1] = (runs[-1][0], index)
         else:
@@ -65,8 +96,13 @@ def describe_pages(indices: Sequence[int]) -> str:
     text = ", ".join(
         str(first + 1) if first == last else f"{first + 1}–{last + 1}" for first, last in runs
     )
-    template = strings_es.RangePreview.PAGE_ONE if len(ordered) == 1 else strings_es.RangePreview.PAGE_MANY
+    template = strings_es.RangePreview.PAGE_ONE if len(indices) == 1 else strings_es.RangePreview.PAGE_MANY
     return template.format(pages=text)
+
+
+def describe_pages(indices: Sequence[int]) -> str:
+    """"Página 3" o "Páginas 1–2, 5" (números base 1, ordenadas y sin repetidas)."""
+    return describe_pages_in_order(sorted(set(indices)))
 
 
 def group_titles(mode: PreviewMode, groups: Sequence[Sequence[int]]) -> list[str]:
@@ -76,7 +112,7 @@ def group_titles(mode: PreviewMode, groups: Sequence[Sequence[int]]) -> list[str
         return [text.GROUP_DELETE.format(pages=describe_pages(groups[0]))] if groups else []
     if mode is PreviewMode.SPLIT:
         return [
-            text.GROUP_SPLIT.format(number=number, pages=describe_pages(pages))
+            text.GROUP_SPLIT.format(number=number, pages=describe_pages_in_order(pages))
             for number, pages in enumerate(groups, start=1)
         ]
     count = len(groups[0]) if groups else 0
@@ -118,8 +154,17 @@ class RangePreviewDialog(QDialog):
             self.groups: list[list[int]] = [merged]
         else:
             self.groups = [list(group) for group in groups]
+        self.reorderable = mode is not PreviewMode.DELETE
+        self._engine = engine
+        self._source = source
         self._sizes = list(page_sizes_pt) if page_sizes_pt else []
-        self._labels: dict[tuple[int, int], QLabel] = {}
+        self._images: dict[int, QImage] = {}
+        self._requested: set[int] = set()
+        self._thumbs: list[list[PageThumb]] = []
+        self.group_frames: list[BlockFrame] = []
+        self.group_title_labels: list[QLabel] = []
+        self.move_up_buttons: list[QToolButton | None] = []
+        self.move_down_buttons: list[QToolButton | None] = []
         self._cancel = _Cancel()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
@@ -136,24 +181,24 @@ class RangePreviewDialog(QDialog):
         self.header_label = QLabel(self._header())
         self.header_label.setObjectName("previewHeader")
         self.header_label.setWordWrap(True)
+        self.hint_label = QLabel(
+            text.HINT_SPLIT_REORDER if mode is PreviewMode.SPLIT else text.HINT_EXTRACT_REORDER
+        )
+        self.hint_label.setObjectName("hintText")
+        self.hint_label.setWordWrap(True)
 
-        container = QWidget()
-        container.setObjectName("previewGroups")
-        groups_layout = QVBoxLayout(container)
-        groups_layout.setSpacing(10)
-        self.group_frames: list[QFrame] = []
-        self.group_title_labels: list[QLabel] = []
-        for group_number, (title, pages) in enumerate(zip(group_titles(mode, self.groups), self.groups, strict=True)):
-            groups_layout.addWidget(self._build_group(group_number, title, pages))
-        if mode is PreviewMode.DELETE:
-            note = QLabel(text.DELETE_NOTE)
-            note.setObjectName("hintText")
-            note.setWordWrap(True)
-            groups_layout.addWidget(note)
-        groups_layout.addStretch(1)
+        self._container = BlocksContainer()
+        self._container.setObjectName("previewGroups")
+        self._groups_layout = QVBoxLayout(self._container)
+        self._groups_layout.setSpacing(BLOCK_GAP_PX)
+        self._container.autoscroll = self._autoscroll
+        self._container.set_reorder_enabled(self.reorderable)
+        self._container.page_dropped.connect(self._on_page_dropped)
+        self._container.block_dropped.connect(self._on_block_dropped)
+
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setWidget(container)
+        self.scroll_area.setWidget(self._container)
 
         confirm_text = text.CHOOSE_FOLDER if mode is PreviewMode.SPLIT else text.SAVE_PDF
         self.confirm_button = QPushButton(confirm_text)
@@ -167,16 +212,21 @@ class RangePreviewDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.header_label)
+        layout.addWidget(self.hint_label)
         layout.addWidget(self.scroll_area, 1)
         layout.addLayout(buttons)
         self.confirm_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
 
-        if engine is not None:
-            self._start_rendering(engine, source)
+        self._rebuild_groups()
+        self._render_missing()
+
+    # -- resultado -------------------------------------------------------------------------
+    def final_groups(self) -> tuple[tuple[int, ...], ...]:
+        """Páginas de cada bloque en el orden exacto que se ve en pantalla."""
+        return tuple(tuple(group) for group in self.groups)
 
     # -- construcción --------------------------------------------------------------------------
-
     def _header(self) -> str:
         text = strings_es.RangePreview
         if self.mode is PreviewMode.EXTRACT:
@@ -188,60 +238,198 @@ class RangePreviewDialog(QDialog):
         count = len(self.groups)
         return text.HEADER_SPLIT_ONE if count == 1 else text.HEADER_SPLIT.format(count=count)
 
-    def _build_group(self, group_number: int, title: str, pages: Sequence[int]) -> QFrame:
-        frame = QFrame()
-        frame.setObjectName("previewGroupDanger" if self.mode is PreviewMode.DELETE else "previewGroup")
-        layout = QVBoxLayout(frame)
-        title_label = QLabel(title)
-        title_label.setObjectName(
-            "previewGroupTitleDanger" if self.mode is PreviewMode.DELETE else "previewGroupTitle"
+    def _visible_limit(self) -> int:
+        return MAX_REORDERABLE_THUMBNAILS if self.reorderable else MAX_THUMBNAILS_PER_GROUP
+
+    def _can_reorder_pages(self) -> bool:
+        return self.reorderable and sum(len(group) for group in self.groups) > 1
+
+    def _rebuild_groups(self) -> None:
+        """Vuelve a crear las tarjetas a partir de ``self.groups`` conservando el scroll."""
+        bar = self.scroll_area.verticalScrollBar()
+        keep = bar.value()
+        self.setUpdatesEnabled(False)
+        try:
+            layout = self._groups_layout
+            while (item := layout.takeAt(0)) is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.hide()
+                    widget.setParent(None)
+                    widget.deleteLater()
+            self.group_frames = []
+            self.group_title_labels = []
+            self.move_up_buttons = []
+            self.move_down_buttons = []
+            self._thumbs = []
+            titles = group_titles(self.mode, self.groups)
+            for number, (title, pages) in enumerate(zip(titles, self.groups, strict=True)):
+                layout.addWidget(self._build_group(number, title, pages))
+            if self.mode is PreviewMode.DELETE:
+                note = QLabel(strings_es.RangePreview.DELETE_NOTE)
+                note.setObjectName("hintText")
+                note.setWordWrap(True)
+                layout.addWidget(note)
+            layout.addStretch(1)
+            self._container.frames = list(self.group_frames)
+            self.header_label.setText(self._header())
+            self.hint_label.setVisible(self._can_reorder_pages())
+        finally:
+            self.setUpdatesEnabled(True)
+        layout.activate()
+        QTimer.singleShot(0, lambda: self._restore_scroll(keep))
+
+    def _restore_scroll(self, value: int) -> None:
+        if self._cancel.is_set():
+            return
+        try:
+            self.scroll_area.verticalScrollBar().setValue(value)
+        except RuntimeError:  # el diálogo ya se destruyó
+            return
+
+    def _build_group(self, group_number: int, title: str, pages: Sequence[int]) -> BlockFrame:
+        text = strings_es.RangePreview
+        danger = self.mode is PreviewMode.DELETE
+        count = len(self.groups)
+        movable = self.mode is PreviewMode.SPLIT and count > 1
+        header = BlockHeader(
+            group_number,
+            title,
+            movable=movable,
+            is_first=group_number == 0,
+            is_last=group_number == count - 1,
+            up=(text.MOVE_UP_GLYPH, text.BLOCK_MOVE_UP),
+            down=(text.MOVE_DOWN_GLYPH, text.BLOCK_MOVE_DOWN),
+            drag_tooltip=text.BLOCK_DRAG_TOOLTIP,
         )
-        layout.addWidget(title_label)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        shown = list(pages)[:MAX_THUMBNAILS_PER_GROUP]
+        header.title_label.setObjectName("previewGroupTitleDanger" if danger else "previewGroupTitle")
+        header.move_requested.connect(self._on_move_requested)
+        frame = BlockFrame("previewGroupDanger" if danger else "previewGroup", header)
+        shown = list(pages)[: self._visible_limit()]
+        thumbs: list[PageThumb] = []
         for position, page in enumerate(shown):
-            grid.addWidget(self._build_thumb(group_number, page), position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
+            thumb = self._build_thumb(group_number, position, page)
+            frame.add_thumb(thumb, position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
+            thumbs.append(thumb)
         hidden = len(pages) - len(shown)
         if hidden > 0:
-            more = QLabel(strings_es.RangePreview.MORE_PAGES.format(count=hidden))
+            more = QLabel(text.MORE_PAGES.format(count=hidden))
             more.setObjectName("hintText")
             more.setAlignment(Qt.AlignmentFlag.AlignCenter)
             more.setFixedSize(THUMB_BOX_WIDTH, THUMB_BOX_HEIGHT)
             position = len(shown)
-            grid.addWidget(more, position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
-        grid.setColumnStretch(THUMBS_PER_ROW, 1)
-        layout.addLayout(grid)
+            frame.grid.addWidget(more, position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
+        frame.grid.setColumnStretch(THUMBS_PER_ROW, 1)
+        self._thumbs.append(thumbs)
         self.group_frames.append(frame)
-        self.group_title_labels.append(title_label)
+        self.group_title_labels.append(header.title_label)
+        self.move_up_buttons.append(header.up_button)
+        self.move_down_buttons.append(header.down_button)
         return frame
 
-    def _build_thumb(self, group_number: int, page: int) -> QWidget:
-        box = QWidget()
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
-        image = QLabel()
-        image.setObjectName("previewThumb")
-        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        image.setFixedSize(THUMB_BOX_WIDTH, THUMB_BOX_HEIGHT - 22)
-        caption = QLabel(strings_es.RangePreview.THUMB_CAPTION.format(page=page + 1))
-        caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        caption.setObjectName("hintText")
-        layout.addWidget(image)
-        layout.addWidget(caption)
-        self._labels[(group_number, page)] = image
-        return box
+    def _build_thumb(self, group_number: int, position: int, page: int) -> PageThumb:
+        text = strings_es.RangePreview
+        thumb = PageThumb(
+            group_number,
+            position,
+            page,
+            text.THUMB_CAPTION.format(page=page + 1),
+            (THUMB_BOX_WIDTH, THUMB_BOX_HEIGHT - THUMB_CAPTION_HEIGHT),
+            (THUMB_BOX_WIDTH, THUMB_BOX_HEIGHT),
+        )
+        if self._can_reorder_pages():
+            thumb.set_draggable(True)
+            thumb.setToolTip(text.THUMB_TOOLTIP)
+        image = self._images.get(page)
+        if image is not None:
+            self._apply_image(thumb, image)
+        return thumb
+
+    # -- reordenamiento (el modelo es ``self.groups``) --------------------------------------------
+    def _set_groups(self, new_groups: Sequence[Sequence[int]]) -> None:
+        if [list(group) for group in new_groups] == self.groups:
+            return
+        self.groups = [list(group) for group in new_groups]
+        self._rebuild_groups()
+        self._render_missing()
+
+    def move_page(self, source_group: int, position: int, target_group: int, insert_before: int) -> None:
+        """Mueve una página dentro de su grupo o a otro grupo (que se elimina si queda vacío).
+
+        ``insert_before`` es la posición de inserción (0 a ``len(grupo destino)``) sobre el
+        orden actual. Lanza ``IndexError`` con índices fuera de rango.
+        """
+        if not self.reorderable:
+            return
+        if source_group == target_group:
+            new = reorder_page_in_block(self.groups, source_group, position, insert_before)
+        else:
+            new = move_page_between_blocks(
+                self.groups, source_group, position, target_group, insert_before
+            )
+        self._set_groups(new)
+
+    def move_group(self, group: int, insert_before: int) -> None:
+        """Mueve el bloque completo ``group`` para que quede antes de ``insert_before``."""
+        if self.mode is not PreviewMode.SPLIT:
+            return
+        self._set_groups(reorder_blocks(self.groups, group, insert_before))
+
+    def move_group_up(self, group: int) -> None:
+        if group > 0:
+            self.move_group(group, group - 1)
+
+    def move_group_down(self, group: int) -> None:
+        if 0 <= group < len(self.groups) - 1:
+            self.move_group(group, group + 2)
+
+    def _on_move_requested(self, group: int, delta: int) -> None:
+        # Se aplica fuera del manejador del clic: el botón pulsado se destruye al reconstruir.
+        action = self.move_group_up if delta < 0 else self.move_group_down
+        QTimer.singleShot(0, lambda: self._safely(action, group))
+
+    def _on_page_dropped(self, source_group: int, position: int, target_group: int, insert_before: int) -> None:
+        QTimer.singleShot(
+            0, lambda: self._safely(self.move_page, source_group, position, target_group, insert_before)
+        )
+
+    def _on_block_dropped(self, group: int, insert_before: int) -> None:
+        QTimer.singleShot(0, lambda: self._safely(self.move_group, group, insert_before))
+
+    def _safely(self, action: Callable[..., None], *args: int) -> None:
+        """Ejecuta un cambio pedido por un arrastre; ignora cargas obsoletas o ya cerradas."""
+        if self._cancel.is_set():
+            return
+        try:
+            action(*args)
+        except IndexError:
+            return
+
+    def _autoscroll(self, container_y: int) -> None:
+        """Desplaza la lista al arrastrar cerca del borde superior o inferior."""
+        viewport = self.scroll_area.viewport()
+        y = self._container.mapTo(viewport, QPoint(0, container_y)).y()
+        bar = self.scroll_area.verticalScrollBar()
+        if y < AUTOSCROLL_MARGIN_PX:
+            bar.setValue(bar.value() - AUTOSCROLL_STEP_PX)
+        elif y > viewport.height() - AUTOSCROLL_MARGIN_PX:
+            bar.setValue(bar.value() + AUTOSCROLL_STEP_PX)
 
     # -- miniaturas en segundo plano -------------------------------------------------------------
-
     def _pages_to_render(self) -> list[int]:
         # Orden de aparición y sin repetidos: una página compartida se renderiza una sola vez.
-        return list(dict.fromkeys(page for _group, page in self._labels))
+        pages = dict.fromkeys(thumb.page for thumbs in self._thumbs for thumb in thumbs)
+        return [page for page in pages if page not in self._requested]
 
-    def _start_rendering(self, engine: PdfEnginePort, source: Path) -> None:
+    def _render_missing(self) -> None:
+        if self._engine is None:
+            return
         pages = self._pages_to_render()
+        if pages:
+            self._requested.update(pages)
+            self._start_rendering(self._engine, self._source, pages)
+
+    def _start_rendering(self, engine: PdfEnginePort, source: Path, pages: list[int]) -> None:
         widths = {page: (self._sizes[page][0] if page < len(self._sizes) else 0.0) for page in pages}
         cancel = self._cancel
         dispatcher = self._dispatcher
@@ -280,22 +468,29 @@ class RangePreviewDialog(QDialog):
             rendered.width_px * 3,
             QImage.Format.Format_RGB888,
         ).copy()
-        for (_group, label_page), label in self._labels.items():
-            if label_page != page:
-                continue
-            pixmap = QPixmap.fromImage(image).scaled(
+        self._images[page] = image
+        for thumbs in self._thumbs:
+            for thumb in thumbs:
+                if thumb.page == page:
+                    self._apply_image(thumb, image)
+
+    @staticmethod
+    def _apply_image(thumb: PageThumb, image: QImage) -> None:
+        label = thumb.image_label
+        label.setPixmap(
+            QPixmap.fromImage(image).scaled(
                 label.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            label.setPixmap(pixmap)
+        )
 
     def loaded_thumbnails(self) -> int:
-        return sum(1 for label in self._labels.values() if not label.pixmap().isNull())
+        return sum(1 for thumbs in self._thumbs for thumb in thumbs if thumb.has_pixmap())
 
     def thumbnail_pages(self, group_number: int) -> list[int]:
-        """Páginas (base 0) con miniatura en la tarjeta ``group_number``."""
-        return [page for (group, page) in self._labels if group == group_number]
+        """Páginas (base 0) con miniatura en la tarjeta ``group_number``, en el orden mostrado."""
+        return [thumb.page for thumb in self._thumbs[group_number]]
 
     def wait_for_thumbnails(self, timeout_ms: int = WAIT_ON_CLOSE_MS) -> bool:
         finished = self._pool.waitForDone(timeout_ms)

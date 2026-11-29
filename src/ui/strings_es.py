@@ -359,12 +359,12 @@ class WordDialog:
 
 class PagePicker:
     """Selector visual de páginas (cuadrícula de miniaturas) junto al campo «Páginas»."""
-    HINT: Final = "Haz clic en las páginas que quieras. Con Mayús + clic marcas un rango."
+    HINT: Final = "Haz clic en las páginas que quieras. Con Shift + clic marcas un rango."
     ALL: Final = ToolText("Todas", "Marca todas las páginas")
     CLEAR: Final = ToolText("Limpiar", "Quita la selección (sin selección se usan todas)")
     COUNT_NONE: Final = "Sin selección: se usarán todas las páginas"
     COUNT: Final = "{count} de {total} páginas elegidas"
-    ITEM_TOOLTIP: Final = "Clic: elegir o quitar. Mayús + clic: marcar un rango"
+    ITEM_TOOLTIP: Final = "Clic: elegir o quitar. Shift + clic: marcar un rango"
     CAPTION: Final = "{page}"
 class SearchableDialog:
     TITLE: Final = "Detectar texto (escaneados)"
@@ -414,6 +414,17 @@ class RangePreview:
     PAGE_MANY: Final = "Páginas {pages}"
     MORE_PAGES: Final = "+{count} más"
     THUMB_CAPTION: Final = "{page}"
+    HINT_EXTRACT_REORDER: Final = "Arrastra las páginas para cambiar su orden en el PDF final"
+    HINT_SPLIT_REORDER: Final = (
+        "Arrastra páginas para reordenarlas o moverlas de bloque, "
+        "o cambia el orden de los PDFs"
+    )
+    THUMB_TOOLTIP: Final = "Arrastra para cambiar el orden"
+    BLOCK_MOVE_UP: Final = "Subir este PDF en el orden"
+    BLOCK_MOVE_DOWN: Final = "Bajar este PDF en el orden"
+    BLOCK_DRAG_TOOLTIP: Final = "Arrastra el título para cambiar el orden de los PDFs"
+    MOVE_UP_GLYPH: Final = "↑"
+    MOVE_DOWN_GLYPH: Final = "↓"
     CHOOSE_FOLDER: Final = "Elegir carpeta…"
     SAVE_PDF: Final = "Guardar PDF…"
     CANCEL: Final = "Cancelar"

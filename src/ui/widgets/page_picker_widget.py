@@ -3,7 +3,7 @@
 Se usa junto al campo «Páginas (vacío = todas)» de los diálogos de Word, PDF a imágenes y PDF
 copiable. Con ``bind_line_edit`` la selección y el texto se mantienen sincronizados en vivo:
 
-- Clic en una miniatura la marca o desmarca; Mayús + clic marca el rango desde la última
+- Clic en una miniatura la marca o desmarca; Shift + clic marca el rango desde la última
   página pulsada. El campo se actualiza en forma compacta («1-3, 5»).
 - Escribir un rango válido en el campo marca las miniaturas. Un texto a medio escribir o
   inválido no cambia la selección.

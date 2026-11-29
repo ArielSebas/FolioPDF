@@ -18,6 +18,7 @@ from application.use_cases.common import (
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.operations import build_extract_plan
+from domain.page_blocks import build_extract_plan_from_pages
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class PageSelectionRequest:
     destination: Path
     range_text: str
     overwrite: bool = False
+    pages: tuple[int, ...] | None = None
+    """Solo Extraer: páginas (base 0) en el orden exacto del PDF final. Si se indica, tiene
+    prioridad sobre ``range_text``. Eliminar la ignora."""
 
 
 class PageWriter:
@@ -85,7 +89,10 @@ class ExtractPages:
         token: CancellationToken,
     ) -> OperationResult:
         info = self._validator.execute(request.source)
-        with range_errors_with_total(info.page_count):
-            plan = build_extract_plan(request.range_text, info.page_count)
+        if request.pages is not None:
+            plan = build_extract_plan_from_pages(request.pages, info.page_count)
+        else:
+            with range_errors_with_total(info.page_count):
+                plan = build_extract_plan(request.range_text, info.page_count)
         size = self._files.stat_input(request.source).size_bytes
         return self._writer.write(request, plan.indices, size, progress, token)

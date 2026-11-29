@@ -41,7 +41,7 @@ from domain.page_range import parse_page_ranges
 from domain.paths import alternative_name, ensure_extension
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
-from ui.dialogs.range_preview_dialog import PreviewMode
+from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.word_choice import WordChoice
 from ui.main_window import MainWindow
@@ -215,7 +215,10 @@ class OperationController(QObject):
             return
         texts = split_range_texts(range_text)
         plan = self._plan(lambda total: build_split_plan(texts, total))
-        if plan is None or not self._preview(source, plan.groups, PreviewMode.SPLIT):
+        if plan is None:
+            return
+        blocks = self._preview_groups(source, plan.groups, PreviewMode.SPLIT)
+        if blocks is None:
             return
         folder = self._dialogs.choose_folder(strings_es.FileDialogs.CHOOSE_FOLDER_TITLE, source.parent)
         if folder is None:
@@ -224,7 +227,7 @@ class OperationController(QObject):
         self._start(
             _Pending(
                 OperationKind.SPLIT,
-                SplitRequest(source=source, output_parent=folder, range_texts=texts),
+                SplitRequest(source=source, output_parent=folder, range_texts=texts, blocks=blocks),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )
@@ -234,8 +237,12 @@ class OperationController(QObject):
         if source is None:
             return
         plan = self._plan(lambda total: build_extract_plan(range_text, total))
-        if plan is None or not self._preview(source, [plan.indices], PreviewMode.EXTRACT):
+        if plan is None:
             return
+        chosen = self._preview_groups(source, [plan.indices], PreviewMode.EXTRACT)
+        if chosen is None:
+            return
+        pages = chosen[0]
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_EXTRACTED)
         )
@@ -245,7 +252,9 @@ class OperationController(QObject):
         self._start(
             _Pending(
                 OperationKind.EXTRACT,
-                PageSelectionRequest(source=source, destination=destination, range_text=range_text),
+                PageSelectionRequest(
+                    source=source, destination=destination, range_text=range_text, pages=pages
+                ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )
@@ -480,6 +489,20 @@ class OperationController(QObject):
         if preview is None:
             return True
         return bool(preview(source, groups, mode, self._window.total_pages))
+
+    def _preview_groups(
+        self, source: Path, groups: Sequence[Sequence[int]], mode: PreviewMode
+    ) -> tuple[tuple[int, ...], ...] | None:
+        """Vista previa con reordenamiento: devuelve los grupos finales (en el orden que dejó
+        la persona) o ``None`` si cancela. Con diálogos sin esta variante se usa la
+        confirmación simple y los grupos quedan como estaban."""
+        decide = getattr(self._dialogs, "range_preview_decision", None)
+        decision = decide(source, groups, mode, self._window.total_pages) if decide else None
+        if isinstance(decision, PreviewDecision):
+            return decision.groups if decision.accepted else None
+        if not self._preview(source, groups, mode):
+            return None
+        return tuple(tuple(group) for group in groups)
 
     def _range_is_valid(self, check: Callable[[int], object]) -> bool:
         """Comprueba el rango con el dominio antes de pedir el destino (mensaje inmediato)."""

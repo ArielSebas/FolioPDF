@@ -1,4 +1,4 @@
-"""Selector visual de páginas: clics, Mayús + clic, texto sincronizado, miniaturas diferidas y
+"""Selector visual de páginas: clics, Shift + clic, texto sincronizado, miniaturas diferidas y
 diálogos que lo integran (Word, PDF a imágenes y Detectar texto)."""
 from __future__ import annotations
 
@@ -445,3 +445,12 @@ def test_searchable_explanation_wraps_without_clipping(qtbot: QtBot) -> None:
     assert label.height() >= label.heightForWidth(label.width())  # todo el texto cabe
     assert label.width() <= dialog.width()
     assert strings_es.SearchableDialog.EXPLANATION.startswith("Convierte páginas escaneadas")
+
+
+def test_help_text_uses_shift_like_the_shortcuts_dialog(qtbot: QtBot) -> None:
+    picker, _field = _make(qtbot)
+    assert picker.hint_label.text() == "Haz clic en las páginas que quieras. Con Shift + clic marcas un rango."
+    assert "Mayús" not in picker.hint_label.text()
+    assert strings_es.PagePicker.ITEM_TOOLTIP == "Clic: elegir o quitar. Shift + clic: marcar un rango"
+    keys = [key for _group, rows in strings_es.Shortcuts.GROUPS for key, _action in rows]
+    assert "Shift + clic" in keys

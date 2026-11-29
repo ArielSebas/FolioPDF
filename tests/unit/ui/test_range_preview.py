@@ -14,6 +14,7 @@ from application.operation_registry import OperationRegistry
 from application.ports.pdf_engine import PdfInfo, RenderedPage
 from ui import strings_es
 from ui.dialogs.range_preview_dialog import (
+    MAX_REORDERABLE_THUMBNAILS,
     MAX_THUMBNAILS_PER_GROUP,
     PreviewMode,
     RangePreviewDialog,
@@ -90,16 +91,17 @@ def test_extract_mode_unifies_pages_in_order_without_repeats(qtbot: QtBot) -> No
 
 
 def test_large_groups_are_limited_and_summarised(qtbot: QtBot) -> None:
+    # Extraer y Cortar muestran más miniaturas (se pueden reordenar); el resto se resume.
     engine = _Engine()
-    pages = list(range(PAGES))
-    dialog = RangePreviewDialog(engine, Path("d.pdf"), [pages], PreviewMode.EXTRACT)  # type: ignore[arg-type]
+    total = MAX_REORDERABLE_THUMBNAILS + 7
+    dialog = RangePreviewDialog(engine, Path("d.pdf"), [list(range(total))], PreviewMode.EXTRACT)  # type: ignore[arg-type]
     qtbot.addWidget(dialog)
     assert dialog.wait_for_thumbnails()
-    assert len(dialog.thumbnail_pages(0)) == MAX_THUMBNAILS_PER_GROUP
-    assert len(engine.rendered) == MAX_THUMBNAILS_PER_GROUP  # no se renderiza lo que no se ve
-    more = strings_es.RangePreview.MORE_PAGES.format(count=PAGES - MAX_THUMBNAILS_PER_GROUP)
+    assert len(dialog.thumbnail_pages(0)) == MAX_REORDERABLE_THUMBNAILS
+    assert len(engine.rendered) == MAX_REORDERABLE_THUMBNAILS  # no se renderiza lo que no se ve
+    more = strings_es.RangePreview.MORE_PAGES.format(count=total - MAX_REORDERABLE_THUMBNAILS)
     assert any(label.text() == more for label in dialog.findChildren(type(dialog.header_label)))
-
+    assert MAX_THUMBNAILS_PER_GROUP < MAX_REORDERABLE_THUMBNAILS  # Eliminar conserva su límite
 
 def test_cancel_rejects_and_stops_rendering(qtbot: QtBot) -> None:
     dialog = RangePreviewDialog(_Engine(), Path("d.pdf"), [[0], [1]], PreviewMode.SPLIT)  # type: ignore[arg-type]

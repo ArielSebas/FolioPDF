@@ -19,6 +19,7 @@ from application.use_cases.common import (
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.operations import build_split_plan
+from domain.page_blocks import build_split_plan_from_blocks
 from domain.paths import validate_windows_path
 
 MIN_NUMBER_DIGITS = 3
@@ -30,7 +31,10 @@ class SplitRequest:
 
     source: Path
     output_parent: Path
-    range_texts: Sequence[str]
+    range_texts: Sequence[str] = ()
+    blocks: tuple[tuple[int, ...], ...] | None = None
+    """Páginas (base 0) de cada PDF, en el orden exacto elegido. Si se indica, tiene prioridad
+    sobre ``range_texts``."""
 
 
 class SplitPdf:
@@ -50,8 +54,11 @@ class SplitPdf:
         self, request: SplitRequest, progress: ProgressCallback, token: CancellationToken
     ) -> OperationResult:
         info = self._validator.execute(request.source)
-        with range_errors_with_total(info.page_count):
-            plan = build_split_plan(list(request.range_texts), info.page_count)
+        if request.blocks is not None:
+            plan = build_split_plan_from_blocks(request.blocks, info.page_count)
+        else:
+            with range_errors_with_total(info.page_count):
+                plan = build_split_plan(list(request.range_texts), info.page_count)
         folder_name = unique_folder_name(
             request.source.stem, "cortado", self._files.list_names(request.output_parent)
         )

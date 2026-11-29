@@ -214,6 +214,29 @@ QLabel#previewGroupTitle {
     color: #1d4ed8;
 }
 
+QFrame#previewGroup[dropTarget="true"] {
+    background-color: #eff6ff;
+    border: 1px solid #93aef0;
+    border-left: 4px solid #1d4ed8;
+    border-radius: 6px;
+}
+QToolButton#previewMoveButton {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: #475569;
+    font-size: 11pt;
+}
+QToolButton#previewMoveButton:hover {
+    background-color: #e8effc;
+    color: #1d4ed8;
+}
+QToolButton#previewMoveButton:disabled {
+    color: #cbd5e1;
+}
 QFrame#previewGroupDanger {
     background-color: #fef2f2;
     border: 1px solid #fecaca;

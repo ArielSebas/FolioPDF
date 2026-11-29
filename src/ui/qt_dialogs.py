@@ -18,7 +18,7 @@ from ui.dialogs.image_export_dialog import ImageExportDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
-from ui.dialogs.range_preview_dialog import PreviewMode, RangePreviewDialog
+from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.dialogs.word_choice import WordChoice
@@ -97,11 +97,22 @@ class QtDialogs:
         total_pages: int | None = None,
     ) -> bool:
         """Confirmación visual de Cortar, Extraer o Eliminar. ``True`` si la persona continúa."""
+        return self.range_preview_decision(source, groups, mode, total_pages).accepted
+
+    def range_preview_decision(
+        self,
+        source: Path,
+        groups: Sequence[Sequence[int]],
+        mode: PreviewMode,
+        total_pages: int | None = None,
+    ) -> PreviewDecision:
+        """Como ``range_preview``, y además devuelve los grupos en el orden que dejó la persona."""
         dialog = RangePreviewDialog(
             self._engine, source, groups, mode, parent=self._parent, total_pages=total_pages
         )
         try:
-            return bool(dialog.exec())
+            accepted = bool(dialog.exec())
+            return PreviewDecision(accepted, dialog.final_groups())
         finally:
             _dispose(dialog)
 
