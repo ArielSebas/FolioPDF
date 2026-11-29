@@ -226,6 +226,18 @@ def _search(p: QPainter, ink: QColor, accent: QColor) -> None:
     _line(p, 22, 22, 28, 28)
 
 
+def _print(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Impresora con la hoja que sale por abajo y la que espera arriba."""
+    p.setPen(_pen(ink))
+    _poly(p, (10, 12), (10, 4), (22, 4), (22, 12))
+    p.drawRoundedRect(QRectF(4, 12, 24, 10), 3, 3)
+    p.drawRect(QRectF(10, 19, 12, 9))
+    p.setPen(_pen(accent, 2.0))
+    _line(p, 13, 23, 19, 23)
+    _line(p, 13, 26, 17, 26)
+    _line(p, 8, 16, 8.1, 16)
+
+
 def _keyboard(p: QPainter, ink: QColor, accent: QColor) -> None:
     """Teclado con tres filas de teclas: atajos de teclado."""
     p.setPen(_pen(ink, 1.8))
@@ -257,6 +269,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "recent": _recent,
     "search": _search,
     "keyboard": _keyboard,
+    "print": _print,
 }
 
 ICON_NAMES: Final = frozenset(_DRAWERS)

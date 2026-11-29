@@ -34,6 +34,8 @@ datas = [(str(source), str(relative.parent)) for source, relative in bundle_file
 datas += collect_data_files("docx")  # plantillas de python-docx que usa pdf2docx
 
 hiddenimports = collect_submodules("ui")  # la interfaz se carga con importlib desde __main__
+# Impresión (Ctrl+P): QtPrintSupport no está en `excludes` y se declara para que nunca se pierda.
+hiddenimports += ["PySide6.QtPrintSupport"]
 
 # Módulos que FolioPDF no usa: reducen tamaño y superficie (sin red ni navegador embebido).
 excludes = [

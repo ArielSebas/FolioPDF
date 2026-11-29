@@ -129,6 +129,7 @@ def test_shortcuts_dialog_lists_every_shortcut_in_three_groups(qtbot: QtBot) -> 
     text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
     expected = [
         "Ctrl+O",
+        "Ctrl+P",
         "Ctrl++  (o Ctrl+=)",
         "Ctrl+-",
         "Ctrl + rueda del ratón",

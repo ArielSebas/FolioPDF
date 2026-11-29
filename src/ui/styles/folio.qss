@@ -939,3 +939,36 @@ QListWidget#pagePicker::item:selected {
     border: 2px solid #1d4ed8;
     color: #1d4ed8;
 }
+/* ---- Diálogo «Imprimir» ---- */
+QLabel#printSectionTitle {
+    color: #334155;
+    font-weight: 600;
+    padding-top: 2px;
+}
+QLabel#printStatus {
+    color: #475569;
+}
+QLabel#printStatus[state="error"] {
+    color: #b42318;
+}
+QLabel#printStatus[state="hint"] {
+    color: #64748b;
+}
+QPushButton#printMoreOptions {
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #1d4ed8;
+}
+QPushButton#printMoreOptions:hover {
+    background: transparent;
+    text-decoration: underline;
+}
+QPushButton#printMoreOptions:disabled {
+    color: #94a3b8;
+    background: transparent;
+}
+QRadioButton {
+    spacing: 6px;
+    padding: 2px 0;
+}

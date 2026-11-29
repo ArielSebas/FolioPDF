@@ -40,6 +40,8 @@ from ui.dialogs.missing_recent_dialog import (
     MissingRecentDialog,
     MissingRecentOutcome,
 )
+from ui.printing.print_controller import PrintController
+from ui.printing.print_dialog import PrintDialogRunner, PrinterCatalog
 from ui.ribbon.ribbon_widget import RibbonWidget
 from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
@@ -142,6 +144,8 @@ class MainWindow(QMainWindow):
         find_moved_file: FindMovedFile | None = None,
         pick_pdf_from: FolderPdfPicker | None = None,
         missing_recent_prompt: MissingRecentPrompt | None = None,
+        print_dialog: PrintDialogRunner | None = None,
+        printer_catalog: PrinterCatalog | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
@@ -249,11 +253,20 @@ class MainWindow(QMainWindow):
         self.home_tab.recent_open_requested.connect(self.open_recent)
         self.home_tab.clear_recent_requested.connect(self.clear_recent)
         self.home_tab.search_requested.connect(self.open_search)
+        self.home_tab.print_requested.connect(self.print_document)
         self.side_panels.toc_panel.page_requested.connect(self._on_page_activated)
         self.ribbon.about_requested.connect(self.show_about)
         self.ribbon.shortcuts_requested.connect(self.show_shortcuts)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
+        self.print_controller = PrintController(
+            self,
+            pdf_engine,
+            self._catalog,
+            parent_widget=self,
+            run_dialog=print_dialog,
+            printer_catalog=printer_catalog,
+        )
         self._create_shortcuts()
         self.set_document_open(None)
         self._refresh_recent()
@@ -330,6 +343,8 @@ class MainWindow(QMainWindow):
         """Atajos de la ventana (un botón de una pestaña oculta no los recibiría)."""
         self.shortcut_open = QShortcut(QKeySequence("Ctrl+O"), self)
         self.shortcut_open.activated.connect(self._open_by_shortcut)
+        self.shortcut_print = QShortcut(QKeySequence("Ctrl+P"), self)
+        self.shortcut_print.activated.connect(self._print_by_shortcut)
         self.shortcut_zoom_in = QShortcut(QKeySequence("Ctrl++"), self)
         self.shortcut_zoom_in.activated.connect(self._zoom_in_by_shortcut)
         self.shortcut_zoom_in_alt = QShortcut(QKeySequence("Ctrl+="), self)
@@ -376,6 +391,18 @@ class MainWindow(QMainWindow):
         """Ctrl+O respeta el bloqueo de operaciones, igual que el botón "Cambiar PDF"."""
         if not self._operation_running:
             self.prompt_open_pdf()
+
+    def print_document(self) -> bool:
+        """Ctrl+P / «Imprimir»: abre el diálogo del sistema si hay un PDF y ninguna operación activa."""
+        if not self.has_document or self._operation_running:
+            return False
+        return self.print_controller.start()
+
+    def _print_by_shortcut(self) -> None:
+        self.print_document()
+
+    def _refresh_print_shortcut(self) -> None:
+        self.shortcut_print.setEnabled(self.has_document and not self._operation_running)
 
     def _zoom_in_by_shortcut(self) -> None:
         if self.viewer is not None and self.viewer.has_document() and not self._operation_running:
@@ -526,6 +553,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         # Con una operación activa: se cancela y se espera el plazo configurado; los
         # temporales los elimina el propio caso de uso al cancelarse.
+        self.print_controller.shutdown()
         if self._actions is not None:
             self._actions.shutdown()
         if self.text_service is not None:
@@ -762,6 +790,7 @@ class MainWindow(QMainWindow):
         self.side_panels.show_pages_view()
         self.stack.setCurrentIndex(_VIEWER_PAGE if is_open else _WELCOME_PAGE)
         self.ribbon.set_document_open(is_open)
+        self._refresh_print_shortcut()
         self.home_tab.set_document_open(is_open)
         self.organize_tab.set_document_open(is_open, total_pages)
         self.convert_tab.set_document_open(is_open)
@@ -780,6 +809,7 @@ class MainWindow(QMainWindow):
     def set_operation_running(self, running: bool) -> None:
         """Bloquea las herramientas durante una operación; "Sugerencias" sigue disponible."""
         self._operation_running = running
+        self._refresh_print_shortcut()
         self.ribbon.set_tools_enabled(not running)
         if self.viewer_drop_area is not None:
             self.viewer_drop_area.set_drops_enabled(not running)

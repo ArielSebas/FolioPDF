@@ -49,6 +49,7 @@ class Ribbon:
     FIT_WIDTH: Final = ToolText("Ajustar al ancho", "Ajusta la página al ancho de la ventana")
     RECENT: Final = ToolText("Recientes", "Abre uno de los últimos PDF que usaste")
     SEARCH: Final = ToolText("Buscar", "Busca texto dentro del documento", "Ctrl+F")
+    PRINT: Final = ToolText("Imprimir", "Imprime todo el documento o solo las páginas que elijas", "Ctrl+P")
 
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en un solo archivo")
     ADD_FILES: Final = ToolText("Agregar", "Agrega PDFs a la lista para unirlos")
@@ -105,12 +106,61 @@ class Ribbon:
     )
 
     TOOLS: Final = (
-        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH,
+        CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         FEEDBACK,
     )  # fmt: skip
+
+class Print:
+    """Impresión del documento actual (Ctrl+P)."""
+
+    STAGE: Final = "Imprimiendo"
+    PRINTER_UNAVAILABLE: Final = (
+        "No se pudo usar la impresora. Revisa que esté encendida y conectada, "
+        "o elige otra impresora, e inténtalo de nuevo."
+    )
+    PRINT_FAILED: Final = (
+        "No se pudo terminar la impresión. Revisa la impresora e inténtalo de nuevo. "
+        "Tu PDF no cambió."
+    )
+    TITLE: Final = "Imprimir"
+    PRINTER_LABEL: Final = "Impresora"
+    PAGES_LABEL: Final = "Páginas"
+    PAGES_ALL: Final = "Todas las páginas (1–{total})"
+    PAGES_CURRENT: Final = "Página actual (página {page})"
+    PAGES_CUSTOM: Final = "Páginas personalizadas"
+    CUSTOM_PLACEHOLDER: Final = "Ejemplo: 1-3, 5"
+    CUSTOM_TOOLTIP: Final = "Escribe páginas sueltas o rangos separados por comas"
+    COUNT_ONE: Final = "Se imprimirá 1 página"
+    COUNT_MANY: Final = "Se imprimirán {count} páginas"
+    RANGE_EMPTY: Final = "Escribe las páginas, por ejemplo: 1-3, 5"
+    RANGE_INVALID: Final = "Rango no válido. Ejemplo: 1-3, 5 (hay {total} páginas)"
+    COPIES_LABEL: Final = "Copias"
+    ORIENTATION_LABEL: Final = "Orientación"
+    ORIENTATION_AUTO: Final = "Automática (según cada página)"
+    ORIENTATION_PORTRAIT: Final = "Vertical"
+    ORIENTATION_LANDSCAPE: Final = "Horizontal"
+    COLOR_LABEL: Final = "Color"
+    COLOR_COLOR: Final = "Color"
+    COLOR_GRAYSCALE: Final = "Escala de grises"
+    NO_PRINTERS: Final = (
+        "No hay impresoras disponibles. Instala o conecta una impresora para poder imprimir."
+    )
+    MORE_OPTIONS: Final = ToolText(
+        "Más opciones de impresora…", "Bandeja, doble cara y calidad, con las opciones de tu impresora"
+    )
+    PRINT_BUTTON: Final = "Imprimir"
+    CANCEL_BUTTON: Final = "Cancelar"
+    PREVIOUS: Final = ToolText("Anterior", "Muestra la hoja anterior de la selección")
+    NEXT: Final = ToolText("Siguiente", "Muestra la hoja siguiente de la selección")
+    PREVIEW_POSITION: Final = "Página {position} de {count} (hoja {page} del documento)"
+    PREVIEW_NO_PAGES: Final = "No hay páginas para mostrar"
+    PREVIEW_NO_PRINTER: Final = "Elige una impresora para ver la vista previa"
+    PREVIEW_FAILED: Final = "No se pudo mostrar la vista previa de esta página. Aun así puedes imprimir."
+    TOOLS: Final = (MORE_OPTIONS, PREVIOUS, NEXT)
+
 
 class Search:
     """Barra «Buscar en el documento» (Ctrl+F)."""
@@ -146,6 +196,7 @@ class Shortcuts:
             GROUP_VIEWER,
             (
                 ("Ctrl+O", "Abrir o cambiar de PDF"),
+                ("Ctrl+P", "Imprimir documento"),
                 ("Ctrl++  (o Ctrl+=)", "Acercar"),
                 ("Ctrl+-", "Alejar"),
                 ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
