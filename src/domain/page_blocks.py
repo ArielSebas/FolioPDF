@@ -110,3 +110,81 @@ def reorder_blocks(
     _check_block(blocks, block)
     normalized = tuple(tuple(item) for item in blocks)
     return tuple(move_block(normalized, [block], insert_before))
+
+
+def _selected_positions(block: Sequence[int], positions: Sequence[int]) -> list[int]:
+    """Posiciones únicas y ordenadas (orden visual); todas deben existir en ``block``."""
+    chosen = sorted(set(positions))
+    for position in chosen:
+        _check_position(block, position)
+    return chosen
+
+
+def reorder_pages_in_block(
+    blocks: Sequence[Sequence[int]], block: int, positions: Sequence[int], insert_before: int
+) -> PageBlocks:
+    """Mueve juntas varias páginas (contiguas o no) de ``block`` para que queden antes de
+    ``insert_before``, conservando su orden relativo. Sin posiciones no cambia nada."""
+    _check_block(blocks, block)
+    chosen = _selected_positions(blocks[block], positions)
+    reordered = tuple(move_block(blocks[block], chosen, insert_before))
+    return tuple(reordered if index == block else tuple(item) for index, item in enumerate(blocks))
+
+
+def move_pages_between_blocks(
+    blocks: Sequence[Sequence[int]],
+    source_block: int,
+    positions: Sequence[int],
+    target_block: int,
+    insert_before: int,
+) -> PageBlocks:
+    """Pasa varias páginas de un bloque a otro, juntas y en su orden relativo. Si el bloque de
+    origen queda vacío, se elimina. Con el mismo origen y destino reordena dentro del bloque."""
+    _check_block(blocks, source_block)
+    _check_block(blocks, target_block)
+    chosen = _selected_positions(blocks[source_block], positions)
+    if source_block == target_block:
+        return reorder_pages_in_block(blocks, source_block, chosen, insert_before)
+    if not 0 <= insert_before <= len(blocks[target_block]):
+        raise IndexError(f"insert_before fuera de rango: {insert_before}")
+    if not chosen:
+        return tuple(tuple(item) for item in blocks)
+    moved = tuple(blocks[source_block][position] for position in chosen)
+    result: list[tuple[int, ...]] = []
+    for index, block in enumerate(blocks):
+        if index == source_block:
+            remaining = tuple(item for place, item in enumerate(block) if place not in chosen)
+            if remaining:
+                result.append(remaining)
+        elif index == target_block:
+            result.append((*block[:insert_before], *moved, *block[insert_before:]))
+        else:
+            result.append(tuple(block))
+    return tuple(result)
+
+
+def move_pages_to_new_block(
+    blocks: Sequence[Sequence[int]], source_block: int, positions: Sequence[int]
+) -> PageBlocks:
+    """Crea un bloque nuevo al final con las páginas elegidas (en su orden relativo).
+
+    Si el bloque de origen aún conserva páginas, sigue en su sitio. Si se sacan todas, el
+    bloque de origen desaparece y sus páginas forman el bloque nuevo al final: sin bloques
+    vacíos y, si ya era el último (o el único), sin ningún cambio.
+    """
+    _check_block(blocks, source_block)
+    chosen = _selected_positions(blocks[source_block], positions)
+    if not chosen:
+        return tuple(tuple(item) for item in blocks)
+    source = blocks[source_block]
+    moved = tuple(source[position] for position in chosen)
+    result: list[tuple[int, ...]] = []
+    for index, block in enumerate(blocks):
+        if index == source_block:
+            remaining = tuple(item for place, item in enumerate(block) if place not in chosen)
+            if remaining:
+                result.append(remaining)
+        else:
+            result.append(tuple(block))
+    result.append(moved)
+    return tuple(result)

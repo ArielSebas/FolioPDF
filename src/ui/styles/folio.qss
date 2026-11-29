@@ -249,6 +249,28 @@ QLabel#previewGroupTitleDanger {
     color: #b42318;
 }
 
+QLabel#previewThumb[selected="true"] {
+    background-color: #e8effc;
+    border: 2px solid #1d4ed8;
+}
+QFrame#previewNewBlockZone {
+    background-color: #f8fafc;
+    border: 1px dashed #94a3b8;
+    border-radius: 6px;
+}
+QFrame#previewNewBlockZone[dropTarget="true"] {
+    background-color: #eff6ff;
+    border: 1px dashed #1d4ed8;
+}
+QLabel#previewNewBlockText {
+    color: #64748b;
+    background: transparent;
+    border: none;
+}
+QRubberBand {
+    border: 1px solid #1d4ed8;
+    background-color: rgba(29, 78, 216, 40);
+}
 QLabel#previewThumb {
     background-color: #f1f5f9;
     border: 1px solid #cbd5e1;

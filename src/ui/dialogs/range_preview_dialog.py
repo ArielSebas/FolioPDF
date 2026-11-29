@@ -35,7 +35,12 @@ from PySide6.QtWidgets import (
 )
 
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
-from domain.page_blocks import move_page_between_blocks, reorder_blocks, reorder_page_in_block
+from domain.page_blocks import (
+    move_pages_between_blocks,
+    move_pages_to_new_block,
+    reorder_blocks,
+    reorder_pages_in_block,
+)
 from ui import strings_es
 from ui.viewer.thumbnail_panel import thumbnail_zoom_key
 from ui.widgets.page_reorder import (
@@ -45,6 +50,7 @@ from ui.widgets.page_reorder import (
     BlockFrame,
     BlockHeader,
     BlocksContainer,
+    NewBlockZone,
     PageThumb,
 )
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
@@ -161,6 +167,7 @@ class RangePreviewDialog(QDialog):
         self._images: dict[int, QImage] = {}
         self._requested: set[int] = set()
         self._thumbs: list[list[PageThumb]] = []
+        self.new_block_zone: NewBlockZone | None = None
         self.group_frames: list[BlockFrame] = []
         self.group_title_labels: list[QLabel] = []
         self.move_up_buttons: list[QToolButton | None] = []
@@ -176,7 +183,7 @@ class RangePreviewDialog(QDialog):
         }
         self.setWindowTitle(titles[mode])
         self.setModal(True)
-        self.setMinimumSize(720, 480)
+        self.setMinimumSize(800, 480)
 
         self.header_label = QLabel(self._header())
         self.header_label.setObjectName("previewHeader")
@@ -193,7 +200,8 @@ class RangePreviewDialog(QDialog):
         self._groups_layout.setSpacing(BLOCK_GAP_PX)
         self._container.autoscroll = self._autoscroll
         self._container.set_reorder_enabled(self.reorderable)
-        self._container.page_dropped.connect(self._on_page_dropped)
+        self._container.pages_dropped.connect(self._on_pages_dropped)
+        self._container.new_block_dropped.connect(self._on_new_block_dropped)
         self._container.block_dropped.connect(self._on_block_dropped)
 
         self.scroll_area = QScrollArea()
@@ -259,19 +267,28 @@ class RangePreviewDialog(QDialog):
                     widget.deleteLater()
             self.group_frames = []
             self.group_title_labels = []
+            self.new_block_zone = None
             self.move_up_buttons = []
             self.move_down_buttons = []
             self._thumbs = []
             titles = group_titles(self.mode, self.groups)
             for number, (title, pages) in enumerate(zip(titles, self.groups, strict=True)):
-                layout.addWidget(self._build_group(number, title, pages))
+                # Extraer: la única tarjeta ocupa el alto visible; el vacío de abajo sirve
+                # para iniciar el recuadro de selección.
+                grow = 1 if self.mode is PreviewMode.EXTRACT else 0
+                layout.addWidget(self._build_group(number, title, pages), grow)
+                if self.mode is PreviewMode.SPLIT and number == len(self.groups) - 1:
+                    self.new_block_zone = NewBlockZone(strings_es.RangePreview.NEW_PDF_ZONE)
+                    layout.addWidget(self.new_block_zone)
             if self.mode is PreviewMode.DELETE:
                 note = QLabel(strings_es.RangePreview.DELETE_NOTE)
                 note.setObjectName("hintText")
                 note.setWordWrap(True)
                 layout.addWidget(note)
-            layout.addStretch(1)
-            self._container.frames = list(self.group_frames)
+            if self.mode is not PreviewMode.EXTRACT:
+                layout.addStretch(1)
+            self._container.new_zone = self.new_block_zone
+            self._container.set_frames(self.group_frames, selectable=self._can_reorder_pages())
             self.header_label.setText(self._header())
             self.hint_label.setVisible(self._can_reorder_pages())
         finally:
@@ -304,7 +321,9 @@ class RangePreviewDialog(QDialog):
         )
         header.title_label.setObjectName("previewGroupTitleDanger" if danger else "previewGroupTitle")
         header.move_requested.connect(self._on_move_requested)
-        frame = BlockFrame("previewGroupDanger" if danger else "previewGroup", header)
+        frame = BlockFrame(
+            "previewGroupDanger" if danger else "previewGroup", header, group_number, comfortable=self.reorderable
+        )
         shown = list(pages)[: self._visible_limit()]
         thumbs: list[PageThumb] = []
         for position, page in enumerate(shown):
@@ -353,22 +372,32 @@ class RangePreviewDialog(QDialog):
         self._rebuild_groups()
         self._render_missing()
 
-    def move_page(self, source_group: int, position: int, target_group: int, insert_before: int) -> None:
-        """Mueve una página dentro de su grupo o a otro grupo (que se elimina si queda vacío).
-
-        ``insert_before`` es la posición de inserción (0 a ``len(grupo destino)``) sobre el
-        orden actual. Lanza ``IndexError`` con índices fuera de rango.
-        """
+    def move_pages(
+        self, source_group: int, positions: Sequence[int], target_group: int, insert_before: int
+    ) -> None:
+        """Mueve juntas varias páginas (en su orden relativo) dentro de su grupo o a otro; el
+        grupo de origen se elimina si queda vacío. ``insert_before`` es la posición de
+        inserción (0 a ``len(grupo destino)``) sobre el orden actual. Lanza ``IndexError``
+        con índices fuera de rango."""
         if not self.reorderable:
             return
         if source_group == target_group:
-            new = reorder_page_in_block(self.groups, source_group, position, insert_before)
+            new = reorder_pages_in_block(self.groups, source_group, positions, insert_before)
         else:
-            new = move_page_between_blocks(
-                self.groups, source_group, position, target_group, insert_before
+            new = move_pages_between_blocks(
+                self.groups, source_group, positions, target_group, insert_before
             )
         self._set_groups(new)
 
+    def move_page(self, source_group: int, position: int, target_group: int, insert_before: int) -> None:
+        """Como ``move_pages`` con una sola página."""
+        self.move_pages(source_group, [position], target_group, insert_before)
+
+    def move_pages_to_new_group(self, source_group: int, positions: Sequence[int]) -> None:
+        """Crea un PDF nuevo al final con las páginas indicadas (solo en Dividir)."""
+        if self.mode is not PreviewMode.SPLIT:
+            return
+        self._set_groups(move_pages_to_new_block(self.groups, source_group, positions))
     def move_group(self, group: int, insert_before: int) -> None:
         """Mueve el bloque completo ``group`` para que quede antes de ``insert_before``."""
         if self.mode is not PreviewMode.SPLIT:
@@ -388,15 +417,22 @@ class RangePreviewDialog(QDialog):
         action = self.move_group_up if delta < 0 else self.move_group_down
         QTimer.singleShot(0, lambda: self._safely(action, group))
 
-    def _on_page_dropped(self, source_group: int, position: int, target_group: int, insert_before: int) -> None:
+    def _on_pages_dropped(
+        self, source_group: int, positions: object, target_group: int, insert_before: int
+    ) -> None:
+        pages = tuple(positions) if isinstance(positions, tuple) else ()
         QTimer.singleShot(
-            0, lambda: self._safely(self.move_page, source_group, position, target_group, insert_before)
+            0,
+            lambda: self._safely(self.move_pages, source_group, pages, target_group, insert_before),
         )
 
+    def _on_new_block_dropped(self, source_group: int, positions: object) -> None:
+        pages = tuple(positions) if isinstance(positions, tuple) else ()
+        QTimer.singleShot(0, lambda: self._safely(self.move_pages_to_new_group, source_group, pages))
     def _on_block_dropped(self, group: int, insert_before: int) -> None:
         QTimer.singleShot(0, lambda: self._safely(self.move_group, group, insert_before))
 
-    def _safely(self, action: Callable[..., None], *args: int) -> None:
+    def _safely(self, action: Callable[..., None], *args: object) -> None:
         """Ejecuta un cambio pedido por un arrastre; ignora cargas obsoletas o ya cerradas."""
         if self._cancel.is_set():
             return

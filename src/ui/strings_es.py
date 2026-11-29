@@ -423,6 +423,7 @@ class RangePreview:
     BLOCK_MOVE_UP: Final = "Subir este PDF en el orden"
     BLOCK_MOVE_DOWN: Final = "Bajar este PDF en el orden"
     BLOCK_DRAG_TOOLTIP: Final = "Arrastra el título para cambiar el orden de los PDFs"
+    NEW_PDF_ZONE: Final = "+ Suelta páginas aquí para crear un nuevo PDF"
     MOVE_UP_GLYPH: Final = "↑"
     MOVE_DOWN_GLYPH: Final = "↓"
     CHOOSE_FOLDER: Final = "Elegir carpeta…"

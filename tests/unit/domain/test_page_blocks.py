@@ -172,3 +172,100 @@ def test_moves_preserve_every_page_and_never_leave_empty_blocks(
     order = data.draw(st.integers(0, len(blocks)))
     swapped = reorder_blocks(blocks, source, order)
     assert sorted(swapped) == sorted(tuple(block) for block in blocks)
+
+
+# -- Varias páginas a la vez ----------------------------------------------------------------------------
+
+from domain.page_blocks import (  # noqa: E402
+    move_pages_between_blocks,
+    move_pages_to_new_block,
+    reorder_pages_in_block,
+)
+
+MANY = ((0, 1, 2, 3, 4), (7, 8), (9,))
+
+
+@pytest.mark.parametrize(
+    ("positions", "insert_before", "expected"),
+    [
+        ([1, 2], 5, (0, 3, 4, 1, 2)),  # contiguas, al final
+        ([3, 4], 0, (3, 4, 0, 1, 2)),
+        ([0, 2, 4], 2, (1, 0, 2, 4, 3)),  # no contiguas: se juntan en su orden relativo
+        ([4, 0], 3, (1, 2, 0, 4, 3)),  # el orden en que se pidan no importa
+        ([1, 2], 2, (0, 1, 2, 3, 4)),  # soltar dentro de la propia selección
+        ([], 3, (0, 1, 2, 3, 4)),
+    ],
+)
+def test_reorder_several_pages_in_a_block(
+    positions: list[int], insert_before: int, expected: tuple[int, ...]
+) -> None:
+    result = reorder_pages_in_block(MANY, 0, positions, insert_before)
+    assert result[0] == expected and result[1:] == MANY[1:]
+
+
+def test_one_page_function_matches_the_several_pages_function() -> None:
+    assert reorder_pages_in_block(MANY, 0, [1], 4) == reorder_page_in_block(MANY, 0, 1, 4)
+    assert move_pages_between_blocks(MANY, 0, [2], 1, 1) == move_page_between_blocks(MANY, 0, 2, 1, 1)
+
+
+def test_move_contiguous_and_non_contiguous_pages_between_blocks() -> None:
+    assert move_pages_between_blocks(MANY, 0, [1, 2], 1, 1) == ((0, 3, 4), (7, 1, 2, 8), (9,))
+    assert move_pages_between_blocks(MANY, 0, [4, 0, 2], 1, 2) == ((1, 3), (7, 8, 0, 2, 4), (9,))
+    assert move_pages_between_blocks(MANY, 0, [0, 3], 2, 0) == ((1, 2, 4), (7, 8), (0, 3, 9))
+
+
+def test_moving_every_page_of_a_block_removes_it() -> None:
+    result = move_pages_between_blocks(MANY, 1, [1, 0], 0, 5)
+    assert result == ((0, 1, 2, 3, 4, 7, 8), (9,))
+    assert move_pages_between_blocks(MANY, 0, [0, 1, 2, 3, 4], 2, 0) == ((7, 8), (0, 1, 2, 3, 4, 9))
+
+
+def test_move_pages_between_blocks_same_block_reorders() -> None:
+    assert move_pages_between_blocks(MANY, 0, [0, 1], 0, 5) == reorder_pages_in_block(MANY, 0, [0, 1], 5)
+
+
+def test_move_pages_to_a_new_block_keeps_the_source_and_relative_order() -> None:
+    assert move_pages_to_new_block(MANY, 0, [3, 1]) == ((0, 2, 4), (7, 8), (9,), (1, 3))
+    assert move_pages_to_new_block(MANY, 1, [1]) == ((0, 1, 2, 3, 4), (7,), (9,), (8,))
+
+
+def test_move_all_pages_to_a_new_block_never_leaves_empty_or_duplicate_blocks() -> None:
+    assert move_pages_to_new_block(((0, 1),), 0, [0, 1]) == ((0, 1),)  # único bloque
+    assert move_pages_to_new_block(MANY, 2, [0]) == MANY  # ya era el último
+    assert move_pages_to_new_block(MANY, 1, [0, 1]) == ((0, 1, 2, 3, 4), (9,), (7, 8))
+    assert move_pages_to_new_block(MANY, 0, []) == MANY
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: reorder_pages_in_block(MANY, 0, [5], 0),
+        lambda: reorder_pages_in_block(MANY, 0, [-1], 0),
+        lambda: reorder_pages_in_block(MANY, 3, [0], 0),
+        lambda: move_pages_between_blocks(MANY, 0, [0, 9], 1, 0),
+        lambda: move_pages_between_blocks(MANY, 0, [0], 1, 3),
+        lambda: move_pages_between_blocks(MANY, 0, [0], 5, 0),
+        lambda: move_pages_to_new_block(MANY, 0, [5]),
+        lambda: move_pages_to_new_block(MANY, 4, [0]),
+    ],
+)
+def test_several_pages_functions_reject_bad_indexes(call: object) -> None:
+    with pytest.raises(IndexError):
+        call()  # type: ignore[operator]
+
+
+@given(_blocks, st.data())
+def test_several_pages_moves_preserve_every_page_and_never_leave_empty_blocks(
+    blocks: list[list[int]], data: st.DataObject
+) -> None:
+    source = data.draw(st.integers(0, len(blocks) - 1))
+    positions = data.draw(st.lists(st.integers(0, len(blocks[source]) - 1), max_size=6))
+    target = data.draw(st.integers(0, len(blocks) - 1))
+    insert = data.draw(st.integers(0, len(blocks[target])))
+    everything = sorted(page for block in blocks for page in block)
+    for result in (
+        move_pages_between_blocks(blocks, source, positions, target, insert),
+        move_pages_to_new_block(blocks, source, positions),
+    ):
+        assert all(result)
+        assert sorted(page for block in result for page in block) == everything

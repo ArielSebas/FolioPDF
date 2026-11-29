@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from pytestqt.qtbot import QtBot
 
 from application.messages_es import MessageCatalog
@@ -27,17 +27,23 @@ from ui.dialogs.range_preview_dialog import (
 from ui.main_window import MainWindow
 from ui.operation_controller import FeedbackServices, OperationController
 from ui.qt_dialogs import QtDialogs
+from ui.widgets import page_reorder
 from ui.widgets.page_reorder import (
     BLOCK_DRAG_MIME,
     PAGE_DRAG_MIME,
     BlocksContainer,
+    PageThumb,
+    build_pages_drag_pixmap,
     compose_drag_pixmap,
     decode_block_payload,
     decode_page_payload,
+    decode_pages_payload,
     encode_block_payload,
     encode_page_payload,
+    pages_drag_hotspot,
     slot_for_point,
 )
+from ui.widgets.reorderable_file_list import drag_layout
 from ui.workers.qt_operation_runner import QtOperationRunner
 
 TEXT = strings_es.RangePreview
@@ -582,3 +588,399 @@ def test_a_simple_click_or_a_single_block_never_starts_a_drag(
     qtbot.mousePress(header.title_label, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
     qtbot.mouseMove(header.title_label, QPoint(80, 40))
     assert started == []
+
+
+# -- Selección múltiple ----------------------------------------------------------------------------------
+
+CTRL = Qt.KeyboardModifier.ControlModifier
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+def _click(dialog: RangePreviewDialog, qtbot: QtBot, block: int, position: int, mods: Any = None) -> None:
+    thumb = dialog.group_frames[block].thumbs[position]
+    qtbot.mouseClick(thumb, Qt.MouseButton.LeftButton, mods or Qt.KeyboardModifier.NoModifier)
+
+
+def test_plain_click_selects_only_that_page(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    _click(dialog, qtbot, 0, 1)
+    assert container.selection() == (0, (1,))
+    _click(dialog, qtbot, 0, 3)
+    assert container.selection() == (0, (3,))
+    assert [t.is_selected() for t in dialog.group_frames[0].thumbs] == [False, False, False, True]
+
+
+def test_ctrl_click_adds_and_removes_single_pages(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3, 4]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    _click(dialog, qtbot, 0, 0)
+    _click(dialog, qtbot, 0, 3, CTRL)
+    _click(dialog, qtbot, 0, 1, CTRL)
+    assert container.selection() == (0, (0, 1, 3))
+    _click(dialog, qtbot, 0, 3, CTRL)
+    assert container.selection() == (0, (0, 1))
+
+
+def test_shift_click_selects_a_contiguous_range_from_the_anchor(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3, 4, 5]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    _click(dialog, qtbot, 0, 1)
+    _click(dialog, qtbot, 0, 4, SHIFT)
+    assert container.selection() == (0, (1, 2, 3, 4))
+    _click(dialog, qtbot, 0, 0, SHIFT)  # hacia atrás, desde la misma ancla
+    assert container.selection() == (0, (0, 1))
+    _click(dialog, qtbot, 0, 5, SHIFT)
+    assert container.selection() == (0, (1, 2, 3, 4, 5))
+
+
+def test_clicking_a_selected_page_without_keys_keeps_the_selection_until_release(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    _click(dialog, qtbot, 0, 0)
+    _click(dialog, qtbot, 0, 2, CTRL)
+    thumb = dialog.group_frames[0].thumbs[2]
+    qtbot.mousePress(thumb, Qt.MouseButton.LeftButton)
+    assert container.selection() == (0, (0, 2))  # aún puede ser el inicio de un arrastre
+    qtbot.mouseRelease(thumb, Qt.MouseButton.LeftButton)
+    assert container.selection() == (0, (2,))  # fue un clic: queda solo esa
+
+
+def _empty_point(dialog: RangePreviewDialog, block: int) -> QPoint:
+    frame = dialog.group_frames[block]
+    rects = frame.thumb_rects()
+    return QPoint(frame.width() - 12, rects[0].center().y())
+
+
+def test_rubber_band_from_empty_space_selects_the_pages_it_touches(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    frame = dialog.group_frames[0]
+    rects = frame.thumb_rects()
+    start = _empty_point(dialog, 0)
+    assert all(not rect.contains(start) for rect in rects)
+    qtbot.mousePress(frame, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(frame, QPoint(rects[1].left() + 10, rects[1].center().y()))
+    qtbot.mouseRelease(frame, Qt.MouseButton.LeftButton, pos=QPoint(rects[1].left() + 10, rects[1].center().y()))
+    assert container.selection() == (0, (1, 2, 3))
+
+
+def test_rubber_band_with_ctrl_adds_and_a_plain_click_on_empty_space_clears(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    frame = dialog.group_frames[0]
+    rects = frame.thumb_rects()
+    _click(dialog, qtbot, 0, 0)
+    start = _empty_point(dialog, 0)
+    end = QPoint(rects[2].center().x(), rects[2].center().y())
+    qtbot.mousePress(frame, Qt.MouseButton.LeftButton, CTRL, pos=start)
+    qtbot.mouseMove(frame, end)
+    qtbot.mouseRelease(frame, Qt.MouseButton.LeftButton, CTRL, pos=end)
+    assert container.selection() == (0, (0, 2, 3))
+    qtbot.mouseClick(frame, Qt.MouseButton.LeftButton, pos=start)
+    assert container.selection() is None
+
+
+def test_rubber_band_does_not_start_from_a_thumbnail_or_the_header(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1], [2, 3]], PreviewMode.SPLIT)
+    container = _container(dialog)
+    frame = dialog.group_frames[0]
+    inside_thumb = frame.thumb_rects()[0].center()
+    qtbot.mousePress(frame, Qt.MouseButton.LeftButton, pos=frame.header.geometry().center())
+    qtbot.mouseMove(frame, inside_thumb)
+    qtbot.mouseRelease(frame, Qt.MouseButton.LeftButton, pos=inside_thumb)
+    assert container.selection() is None
+
+
+def test_split_selection_belongs_to_one_block_at_a_time(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2], [4, 5]], PreviewMode.SPLIT)
+    container = _container(dialog)
+    _click(dialog, qtbot, 0, 0)
+    _click(dialog, qtbot, 0, 2, CTRL)
+    assert container.selection() == (0, (0, 2))
+    _click(dialog, qtbot, 1, 1, CTRL)  # otro bloque: la selección anterior se limpia
+    assert container.selection() == (1, (1,))
+    assert not any(t.is_selected() for t in dialog.group_frames[0].thumbs)
+    _click(dialog, qtbot, 0, 1, SHIFT)  # sin ancla en ese bloque: solo esa página
+    assert container.selection() == (0, (1,))
+
+
+def test_overflow_summary_is_not_selectable(qtbot: QtBot) -> None:
+    pages = list(range(MAX_REORDERABLE_THUMBNAILS + 3))
+    dialog = _dialog(qtbot, [pages], PreviewMode.EXTRACT)
+    container = _container(dialog)
+    container.select(0, [MAX_REORDERABLE_THUMBNAILS, MAX_REORDERABLE_THUMBNAILS + 1])
+    assert container.selection() is None
+    container.select(0, [0, MAX_REORDERABLE_THUMBNAILS])
+    assert container.selection() == (0, (0,))
+
+
+def test_selection_is_cleared_after_the_blocks_are_rebuilt(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2]], PreviewMode.EXTRACT)
+    _click(dialog, qtbot, 0, 1)
+    dialog.move_pages(0, [1], 0, 0)
+    assert _container(dialog).selection() is None
+
+
+def test_single_page_and_delete_mode_have_no_selection(qtbot: QtBot) -> None:
+    single = _dialog(qtbot, [[3]], PreviewMode.EXTRACT)
+    qtbot.mouseClick(single.group_frames[0].thumbs[0], Qt.MouseButton.LeftButton)
+    assert _container(single).selection() is None
+    delete = RangePreviewDialog(None, Path("d.pdf"), [[1, 2]], PreviewMode.DELETE, total_pages=5)
+    qtbot.addWidget(delete)
+    delete.show()
+    qtbot.mouseClick(delete.group_frames[0].thumbs[0], Qt.MouseButton.LeftButton)
+    assert _container(delete).selection() is None
+
+
+# -- Arrastre de varias páginas ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
+def test_stacked_drag_pixmap_keeps_the_device_pixel_ratio(qtbot: QtBot, dpr: float) -> None:
+    card = QPixmap(round(104 * dpr), round(136 * dpr))
+    card.setDevicePixelRatio(dpr)
+    card.fill(Qt.GlobalColor.white)
+    logical = card.deviceIndependentSize().toSize()
+    for count in (2, 3, 7):
+        stacked = build_pages_drag_pixmap(card, count)
+        layout = drag_layout(logical, count)
+        assert stacked.devicePixelRatio() == dpr
+        assert stacked.deviceIndependentSize().toSize() == layout.canvas
+        assert pages_drag_hotspot(logical, count, QPoint(10, 20)) == layout.card.topLeft() + QPoint(10, 20)
+        assert layout.badge is not None and layout.card.contains(layout.badge.center())
+    single = build_pages_drag_pixmap(card, 1)
+    assert single.devicePixelRatio() == dpr and single.deviceIndependentSize().toSize() == logical
+
+
+def test_dragging_a_selected_page_carries_the_whole_selection_with_the_first_in_front(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3, 4]], PreviewMode.EXTRACT)
+    captured: list[tuple[Any, str, bytes, QPixmap, QPoint]] = []
+
+    def fake(source: Any, mime_type: str, payload: Any, pixmap: QPixmap, hotspot: QPoint) -> None:
+        captured.append((source, mime_type, bytes(payload.data()), pixmap, hotspot))
+
+    monkeypatch.setattr(page_reorder, "_start_drag", fake)
+    _click(dialog, qtbot, 0, 3)
+    _click(dialog, qtbot, 0, 1, CTRL)
+    _click(dialog, qtbot, 0, 4, CTRL)
+    thumbs = dialog.group_frames[0].thumbs
+    thumbs[4].begin_drag(QPoint(12, 20))  # arrastre iniciado desde cualquier página elegida
+    source, mime_type, payload, pixmap, hotspot = captured[0]
+    assert source is thumbs[1]  # al frente, la primera por orden visual
+    assert mime_type == PAGE_DRAG_MIME and decode_pages_payload(payload) == (0, (1, 3, 4))
+    logical = thumbs[1].grab().deviceIndependentSize().toSize()
+    assert pixmap.deviceIndependentSize().toSize() == drag_layout(logical, 3).canvas
+    assert hotspot == pages_drag_hotspot(logical, 3, QPoint(12, 20))
+    thumbs[0].begin_drag(QPoint(5, 5))  # una página fuera de la selección viaja sola
+    assert decode_pages_payload(captured[1][2]) == (0, (0,))
+    assert captured[1][3].deviceIndependentSize().toSize() == logical
+
+
+def test_drop_of_several_pages_inside_a_block_keeps_their_relative_order(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3, 4]], PreviewMode.EXTRACT)
+    _drop(_container(dialog), _mime("page", 0, 0, 2, 3), _slot_pos(dialog, 0, 5))
+    _wait_groups(qtbot, dialog, [[1, 4, 0, 2, 3]])
+
+
+def test_drop_of_several_pages_on_another_block_removes_the_emptied_one(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2], [4, 5], [7]], PreviewMode.SPLIT)
+    _drop(_container(dialog), _mime("page", 1, 0, 1), _slot_pos(dialog, 2, 0))
+    _wait_groups(qtbot, dialog, [[0, 1, 2], [4, 5, 7]])
+    assert _titles(dialog) == ["PDF 1 · Páginas 1–3", "PDF 2 · Páginas 5–6, 8"]
+    assert dialog.header_label.text() == "Se crearán 2 archivos PDF separados en una carpeta"
+
+
+# -- Zona «Crear nuevo PDF» ----------------------------------------------------------------------------------
+
+
+def _zone_pos(dialog: RangePreviewDialog) -> QPoint:
+    zone = dialog.new_block_zone
+    assert zone is not None
+    return zone.geometry().center()
+
+
+def test_new_pdf_zone_only_exists_when_splitting(qtbot: QtBot) -> None:
+    split = _dialog(qtbot, [[0, 1], [2]], PreviewMode.SPLIT)
+    extract = _dialog(qtbot, [[0, 1]], PreviewMode.EXTRACT)
+    assert split.new_block_zone is not None
+    assert split.new_block_zone.label.text() == "+ Suelta páginas aquí para crear un nuevo PDF"
+    assert extract.new_block_zone is None and _container(extract).new_zone is None
+    assert split.new_block_zone.geometry().top() > split.group_frames[-1].geometry().bottom()
+
+
+def test_dropping_one_page_on_the_new_pdf_zone_creates_a_block(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2], [4, 5]], PreviewMode.SPLIT)
+    _drop(_container(dialog), _mime("page", 0, 1), _zone_pos(dialog))
+    _wait_groups(qtbot, dialog, [[0, 2], [4, 5], [1]])
+    assert _titles(dialog) == ["PDF 1 · Páginas 1, 3", "PDF 2 · Páginas 5–6", "PDF 3 · Página 2"]
+    assert dialog.header_label.text() == "Se crearán 3 archivos PDF separados en una carpeta"
+    assert dialog.new_block_zone is not None
+    ups = [b.isEnabled() for b in dialog.move_up_buttons if b]
+    downs = [b.isEnabled() for b in dialog.move_down_buttons if b]
+    assert ups == [False, True, True] and downs == [True, True, False]
+
+
+def test_dropping_several_pages_on_the_new_pdf_zone_keeps_their_order(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.SPLIT)
+    assert dialog.move_up_buttons == [None]
+    _drop(_container(dialog), _mime("page", 0, 0, 2), _zone_pos(dialog))
+    _wait_groups(qtbot, dialog, [[1, 3], [0, 2]])
+    assert dialog.header_label.text() == "Se crearán 2 archivos PDF separados en una carpeta"
+    assert [b.isEnabled() for b in dialog.move_down_buttons if b] == [True, False]
+
+
+def test_dropping_every_page_of_the_only_block_on_the_zone_changes_nothing(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2]], PreviewMode.SPLIT)
+    _drop(_container(dialog), _mime("page", 0, 0, 1, 2), _zone_pos(dialog))
+    QApplication.processEvents()
+    qtbot.wait(50)
+    assert dialog.groups == [[0, 1, 2]] and len(dialog.group_frames) == 1
+    dialog.move_pages_to_new_group(0, [0, 1, 2])
+    assert dialog.final_groups() == ((0, 1, 2),)
+
+
+def test_dropping_a_whole_non_last_block_on_the_zone_moves_it_to_the_end_without_gaps(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0], [1, 2], [3]], PreviewMode.SPLIT)
+    _drop(_container(dialog), _mime("page", 0, 0), _zone_pos(dialog))
+    _wait_groups(qtbot, dialog, [[1, 2], [3], [0]])
+    assert all(dialog.groups)
+
+
+def test_the_new_pdf_zone_rejects_whole_blocks(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0], [1], [2]], PreviewMode.SPLIT)
+    container = _container(dialog)
+    mime = _mime("block", 0)  # el evento no es dueño del QMimeData
+    event = QDropEvent(
+        QPointF(_zone_pos(dialog)),
+        Qt.DropAction.MoveAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    over = QDragMoveEvent(
+        _zone_pos(dialog), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    )
+    container.dragMoveEvent(over)
+    assert not over.isAccepted()
+    event.accept()
+    container.dropEvent(event)
+    assert not event.isAccepted()
+    QApplication.processEvents()
+    qtbot.wait(50)
+    assert dialog.groups == [[0], [1], [2]]
+
+
+def test_dragging_pages_over_the_zone_highlights_it_without_a_block_indicator(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1], [2]], PreviewMode.SPLIT)
+    container = _container(dialog)
+    zone = dialog.new_block_zone
+    assert zone is not None
+    mime = _mime("page", 0, 0, 1)
+    over = QDragMoveEvent(
+        _zone_pos(dialog), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    )
+    container.dragMoveEvent(over)
+    assert over.isAccepted() and zone.property("dropTarget") is True
+    assert all(frame.drop_slot() is None for frame in dialog.group_frames)
+    container.dragMoveEvent(
+        QDragMoveEvent(
+            _slot_pos(dialog, 1, 0), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+        )
+    )
+    assert not zone.property("dropTarget") and dialog.group_frames[1].property("dropTarget") is True
+    container.dragLeaveEvent(QDragLeaveEvent())
+    assert not dialog.group_frames[1].property("dropTarget")
+
+
+# -- Margen cómodo para el recuadro de selección ---------------------------------------------------------
+
+
+def _assert_empty_background(frame: Any, point: QPoint) -> None:
+    """El punto no cae sobre ninguna miniatura y el cursor ahí es la flecha, no la mano."""
+    assert all(not rect.contains(point) for rect in frame.thumb_rects())
+    assert not isinstance(frame.childAt(point), PageThumb | QLabel) or frame.childAt(point).objectName() != "previewThumb"
+    widget = frame.childAt(point) or frame
+    while widget is not frame and not widget.testAttribute(Qt.WidgetAttribute.WA_SetCursor):
+        widget = widget.parentWidget()
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def _band_from(
+    qtbot: QtBot, dialog: RangePreviewDialog, start: QPoint, drags: list[str], target: QPoint
+) -> None:
+    frame = dialog.group_frames[0]
+    qtbot.mousePress(frame, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(frame, target)
+    qtbot.mouseRelease(frame, Qt.MouseButton.LeftButton, pos=target)
+    assert drags == []
+
+
+@pytest.mark.parametrize("mode", [PreviewMode.EXTRACT, PreviewMode.SPLIT])
+def test_full_row_keeps_comfortable_empty_margins_that_start_the_band(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, mode: PreviewMode
+) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3, 4, 5]], mode)  # una fila llena
+    drags: list[str] = []
+    monkeypatch.setattr(PageThumb, "begin_drag", lambda self, press: drags.append("page"))
+    frame = dialog.group_frames[0]
+    rects = frame.thumb_rects()
+    first, last = rects[0], rects[-1]
+    assert first.left() >= 14 and frame.width() - last.right() >= 14  # padding lateral
+    assert frame.height() - max(r.bottom() for r in rects) >= 20  # padding inferior
+    below = QPoint(first.center().x(), first.bottom() + 12)
+    side = QPoint(first.left() - 8, first.center().y())
+    for start in (below, side):
+        _assert_empty_background(frame, start)
+        container = _container(dialog)
+        container.clear_selection()
+        target = QPoint(rects[2].center().x(), rects[2].center().y())
+        _band_from(qtbot, dialog, start, drags, target)
+        assert container.selection() is not None and 2 in container.selection()[1]  # type: ignore[index]
+
+
+def test_gaps_between_thumbnails_are_not_drag_handles(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2]], PreviewMode.EXTRACT)
+    frame = dialog.group_frames[0]
+    rects = frame.thumb_rects()
+    gap = QPoint((rects[0].right() + rects[1].left()) // 2, rects[0].center().y())
+    _assert_empty_background(frame, gap)
+    assert all(t.cursor().shape() == Qt.CursorShape.OpenHandCursor for t in frame.thumbs)
+
+
+def test_extract_card_fills_the_visible_height_and_the_bottom_area_starts_the_band(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _dialog(qtbot, [[0, 1, 2, 3]], PreviewMode.EXTRACT)
+    drags: list[str] = []
+    monkeypatch.setattr(PageThumb, "begin_drag", lambda self, press: drags.append("page"))
+    frame = dialog.group_frames[0]
+    viewport = dialog.scroll_area.viewport()
+    assert frame.geometry().bottom() >= viewport.height() - 20  # sin hueco muerto debajo
+    assert not dialog.scroll_area.verticalScrollBar().isVisible()
+    rects = frame.thumb_rects()
+    far_below = QPoint(frame.width() // 2, frame.height() - 12)
+    assert far_below.y() > rects[0].bottom() + 60
+    _assert_empty_background(frame, far_below)
+    target = rects[1].center()
+    qtbot.mousePress(frame, Qt.MouseButton.LeftButton, pos=far_below)
+    qtbot.mouseMove(frame, target)
+    qtbot.mouseRelease(frame, Qt.MouseButton.LeftButton, pos=target)
+    selection = _container(dialog).selection()
+    assert selection is not None and 1 in selection[1] and drags == []
+
+
+def test_extract_with_many_rows_still_scrolls(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [list(range(48))], PreviewMode.EXTRACT)
+    bar = dialog.scroll_area.verticalScrollBar()
+    assert bar.maximum() > 0
+    assert dialog.group_frames[0].height() > dialog.scroll_area.viewport().height()
+
+
+def test_split_cards_stay_compact_so_several_blocks_fit(qtbot: QtBot) -> None:
+    dialog = _dialog(qtbot, [[0, 1], [2, 3], [4]], PreviewMode.SPLIT)
+    heights = [frame.height() for frame in dialog.group_frames]
+    assert max(heights) <= 210  # cabecera + una fila + márgenes: no ocupan el alto visible
+    assert dialog.group_frames[1].geometry().bottom() < dialog.scroll_area.viewport().height()

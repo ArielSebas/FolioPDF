@@ -1,24 +1,28 @@
 """Piezas visuales para reordenar páginas y bloques arrastrando (vista previa de Cortar y Extraer).
 
-- ``PageThumb``: miniatura arrastrable con el número de página original debajo.
+- ``PageThumb``: miniatura seleccionable y arrastrable con el número de página original debajo.
 - ``BlockHeader``: cabecera de un bloque (un PDF de salida); se arrastra para reordenar los
   bloques y ofrece los botones ↑ / ↓ como alternativa precisa.
 - ``BlockFrame``: tarjeta de un bloque con su cabecera y su cuadrícula de miniaturas; dibuja
-  la barra de inserción y se resalta cuando es el destino de una página de otro bloque.
-- ``BlocksContainer``: único destino de los arrastres. Distingue el arrastre de una página
-  (``PAGE_DRAG_MIME``) del de un bloque (``BLOCK_DRAG_MIME``) para que nunca se confundan, y
-  avisa del resultado con señales; no modifica ningún dato.
+  la barra de inserción, se resalta como destino y ofrece un recuadro de selección desde su
+  espacio vacío.
+- ``NewBlockZone``: zona al final de la lista donde se sueltan páginas para crear un PDF nuevo.
+- ``BlocksContainer``: único destino de los arrastres y dueño de la selección (siempre de un
+  solo bloque a la vez). Distingue el arrastre de páginas (``PAGE_DRAG_MIME``) del de un bloque
+  (``BLOCK_DRAG_MIME``) para que nunca se confundan, y avisa del resultado con señales; no
+  modifica ningún dato.
 
-Las cargas de arrastre solo contienen números enteros (bloque y posición): nunca rutas ni
+Las cargas de arrastre solo contienen números enteros (bloque y posiciones): nunca rutas ni
 contenido. La vista previa del arrastre se compone con el ``devicePixelRatio`` de la captura y
-se mide en píxeles lógicos, igual que en ``reorderable_file_list``.
+se mide en píxeles lógicos, igual que en ``reorderable_file_list`` (de donde se reutiliza la
+pila con insignia para varias páginas).
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Final
+from typing import Final, NamedTuple
 
-from PySide6.QtCore import QByteArray, QMimeData, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QByteArray, QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QDrag,
@@ -38,10 +42,14 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QRubberBand,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+from ui.widgets.reorderable_file_list import compose_drag_pixmap as compose_stack_pixmap
+from ui.widgets.reorderable_file_list import drag_layout
 
 PAGE_DRAG_MIME: Final = "application/x-foliopdf-page"
 BLOCK_DRAG_MIME: Final = "application/x-foliopdf-block"
@@ -49,11 +57,17 @@ BLOCK_DRAG_MIME: Final = "application/x-foliopdf-block"
 INDICATOR_WIDTH_PX: Final = 3
 INDICATOR_GAP_PX: Final = 5
 BLOCK_GAP_PX: Final = 10
+FRAME_MARGINS_PX: Final = (14, 10, 14, 22)
+"""Izquierda, arriba, derecha y abajo: fondo vacío que sirve para iniciar el recuadro."""
+GRID_SPACING_PX: Final = 10
 DRAG_OPACITY: Final = 0.9
 AUTOSCROLL_MARGIN_PX: Final = 28
 AUTOSCROLL_STEP_PX: Final = 18
 _ACCENT: Final = QColor("#1D4ED8")
 _CARD_BG: Final = QColor("#FFFFFF")
+
+_CTRL: Final = Qt.KeyboardModifier.ControlModifier
+_SHIFT: Final = Qt.KeyboardModifier.ShiftModifier
 
 
 # -- Cargas de arrastre y geometría (funciones puras) ----------------------------------------
@@ -63,16 +77,25 @@ def _raw(data: QByteArray | bytes) -> bytes:
     return bytes(data.data()) if isinstance(data, QByteArray) else data
 
 
-def encode_page_payload(block: int, position: int) -> QByteArray:
-    return QByteArray(f"{block},{position}".encode("ascii"))
+def encode_page_payload(block: int, *positions: int) -> QByteArray:
+    """Bloque de origen y una o más posiciones de página dentro de él."""
+    return QByteArray(",".join(str(number) for number in (block, *positions)).encode("ascii"))
+
+
+def decode_pages_payload(data: QByteArray | bytes) -> tuple[int, tuple[int, ...]] | None:
+    """``(bloque, posiciones)`` con al menos una posición, o ``None`` si no es válida."""
+    parts = _raw(data).split(b",")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        return None
+    return int(parts[0]), tuple(int(part) for part in parts[1:])
 
 
 def decode_page_payload(data: QByteArray | bytes) -> tuple[int, int] | None:
-    """``(bloque, posición)`` o ``None`` si la carga no es válida (nunca lanza)."""
-    parts = _raw(data).split(b",")
-    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+    """``(bloque, posición)`` de una carga de una sola página, o ``None``."""
+    decoded = decode_pages_payload(data)
+    if decoded is None or len(decoded[1]) != 1:
         return None
-    return int(parts[0]), int(parts[1])
+    return decoded[0], decoded[1][0]
 
 
 def encode_block_payload(block: int) -> QByteArray:
@@ -128,8 +151,19 @@ def block_slot_for_y(rects: Sequence[QRect], y: int) -> int:
     return len(rects)
 
 
+def positions_in_rect(rects: Sequence[QRect], area: QRect) -> tuple[int, ...]:
+    """Posiciones de las miniaturas que toca el recuadro de selección ``area``."""
+    return tuple(index for index, rect in enumerate(rects) if rect.intersects(area))
+
+
+def range_positions(anchor: int, position: int, count: int) -> tuple[int, ...]:
+    """Posiciones contiguas entre ``anchor`` y ``position`` (ambas incluidas) dentro de ``count``."""
+    low, high = sorted((anchor, position))
+    return tuple(range(max(0, low), min(count - 1, high) + 1))
+
+
 def compose_drag_pixmap(card: QPixmap) -> QPixmap:
-    """Vista previa del arrastre a partir de una captura (con su ``devicePixelRatio``).
+    """Vista previa del arrastre de una página a partir de una captura (con su ``devicePixelRatio``).
 
     El lienzo se crea en píxeles físicos (lógico × dpr) con el mismo dpr que la captura y se
     pinta en coordenadas lógicas; así, al 125 %, 150 % o 200 % de Windows el tamaño lógico es el
@@ -151,16 +185,40 @@ def compose_drag_pixmap(card: QPixmap) -> QPixmap:
     return canvas
 
 
-def _start_drag(source: QWidget, mime_type: str, payload: QByteArray, press: QPoint, card: QPixmap) -> None:
+def build_pages_drag_pixmap(card: QPixmap, count: int) -> QPixmap:
+    """Una página: su tarjeta. Varias: pila compacta con insignia azul con ``count``, con la
+    misma composición (y el mismo ``devicePixelRatio``) que el arrastre de archivos."""
+    if count <= 1:
+        return compose_drag_pixmap(card)
+    return compose_stack_pixmap(card, count)
+
+
+def pages_drag_hotspot(card_size: QSize, count: int, press: QPoint) -> QPoint:
+    """Punto de agarre (píxeles lógicos): el clic dentro de la tarjeta frontal, que en la pila
+    está desplazada para dejar sitio a la insignia."""
+    return drag_layout(card_size, count).card.topLeft() + press
+
+
+def _start_drag(
+    source: QWidget, mime_type: str, payload: QByteArray, pixmap: QPixmap, hotspot: QPoint
+) -> None:
     mime = QMimeData()
     mime.setData(mime_type, payload)
     # El arrastre cuelga de la ventana (que sigue viva) y no del widget de origen: la vista
     # previa reconstruye los widgets al soltar y el origen puede destruirse.
     drag = QDrag(source.window())
     drag.setMimeData(mime)
-    drag.setPixmap(compose_drag_pixmap(card))
-    drag.setHotSpot(press)  # píxeles lógicos, en el mismo sistema que la captura
+    drag.setPixmap(pixmap)
+    drag.setHotSpot(hotspot)  # píxeles lógicos, en el mismo sistema que la captura
     drag.exec(Qt.DropAction.MoveAction)
+
+
+def _set_drop_target(widget: QWidget, active: bool) -> None:
+    """Propiedad ``dropTarget`` para el estilo QSS."""
+    if bool(widget.property("dropTarget")) != active:
+        widget.setProperty("dropTarget", active)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
 
 
 class _DragSource(QWidget):
@@ -208,6 +266,10 @@ class _DragSource(QWidget):
 class PageThumb(_DragSource):
     """Miniatura de una página con su número original debajo."""
 
+    pressed = Signal(int, int, object)  # (bloque, posición, modificadores) al pulsar
+    clicked = Signal(int, int, object)  # igual, al soltar sin haber arrastrado
+    drag_started = Signal(int, int, QPoint)  # (bloque, posición, punto pulsado en la miniatura)
+
     def __init__(
         self,
         block: int,
@@ -222,6 +284,7 @@ class PageThumb(_DragSource):
         self.block = block
         self.position = position
         self.page = page
+        self._selected = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -239,10 +302,31 @@ class PageThumb(_DragSource):
     def has_pixmap(self) -> bool:
         return not self.image_label.pixmap().isNull()
 
+    def is_selected(self) -> bool:
+        return self._selected
+
+    def set_selected(self, selected: bool) -> None:
+        """Marca la miniatura como elegida (propiedad ``selected`` para el estilo QSS)."""
+        if selected != self._selected:
+            self._selected = selected
+            self.image_label.setProperty("selected", selected)
+            style = self.image_label.style()
+            style.unpolish(self.image_label)
+            style.polish(self.image_label)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.is_draggable() and event.button() == Qt.MouseButton.LeftButton:
+            self.pressed.emit(self.block, self.position, event.modifiers())
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        was_click = self._press is not None and event.button() == Qt.MouseButton.LeftButton
+        super().mouseReleaseEvent(event)
+        if was_click:
+            self.clicked.emit(self.block, self.position, event.modifiers())
+
     def begin_drag(self, press: QPoint) -> None:
-        _start_drag(
-            self, PAGE_DRAG_MIME, encode_page_payload(self.block, self.position), press, self.grab()
-        )
+        self.drag_started.emit(self.block, self.position, press)
 
 
 class BlockHeader(_DragSource):
@@ -295,30 +379,61 @@ class BlockHeader(_DragSource):
         return button
 
     def begin_drag(self, press: QPoint) -> None:
-        _start_drag(self, BLOCK_DRAG_MIME, encode_block_payload(self.block), press, self.grab())
+        card = self.grab()
+        _start_drag(
+            self, BLOCK_DRAG_MIME, encode_block_payload(self.block), compose_drag_pixmap(card), press
+        )
 
 
 class BlockFrame(QFrame):
-    """Tarjeta de un bloque: cabecera, cuadrícula de miniaturas y barra de inserción."""
+    """Tarjeta de un bloque: cabecera, cuadrícula de miniaturas y barra de inserción.
 
-    def __init__(self, object_name: str, header: BlockHeader, parent: QWidget | None = None) -> None:
+    Pulsar y arrastrar desde su espacio vacío dibuja un recuadro de selección.
+    """
+
+    band_started = Signal(int, bool)  # (bloque, ¿se suma a la selección? con Ctrl)
+    band_changed = Signal(int, object)  # (bloque, posiciones tocadas por el recuadro)
+    background_clicked = Signal(int, bool)  # clic sin arrastre en el espacio vacío
+
+    def __init__(
+        self,
+        object_name: str,
+        header: BlockHeader,
+        block: int = 0,
+        parent: QWidget | None = None,
+        *,
+        comfortable: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName(object_name)
         self.header = header
+        self.block = block
         self.thumbs: list[PageThumb] = []
         self._slot: int | None = None
+        self._selectable = False
+        self._band_origin: QPoint | None = None
+        self._band_additive = False
+        self._band: QRubberBand | None = None
         layout = QVBoxLayout(self)
+        spacing = GRID_SPACING_PX if comfortable else 8
+        if comfortable:
+            layout.setContentsMargins(*FRAME_MARGINS_PX)
+            layout.setSpacing(spacing)
         layout.addWidget(header)
         self.grid_host = QWidget()
         self.grid = QGridLayout(self.grid_host)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(8)
-        self.grid.setVerticalSpacing(8)
+        self.grid.setHorizontalSpacing(spacing)
+        self.grid.setVerticalSpacing(spacing)
         layout.addWidget(self.grid_host)
+        layout.addStretch(1)  # si la tarjeta crece, el vacío queda debajo de las miniaturas
 
     def add_thumb(self, thumb: PageThumb, row: int, column: int) -> None:
         self.thumbs.append(thumb)
         self.grid.addWidget(thumb, row, column)
+
+    def set_selectable(self, selectable: bool) -> None:
+        self._selectable = selectable
 
     def thumb_rects(self) -> list[QRect]:
         """Rectángulos de las miniaturas en coordenadas de la tarjeta."""
@@ -337,10 +452,49 @@ class BlockFrame(QFrame):
 
     def set_drop_target(self, active: bool) -> None:
         """Resalta la tarjeta como destino (propiedad ``dropTarget`` para el estilo QSS)."""
-        if bool(self.property("dropTarget")) != active:
-            self.setProperty("dropTarget", active)
-            self.style().unpolish(self)
-            self.style().polish(self)
+        _set_drop_target(self, active)
+
+    # -- recuadro de selección --------------------------------------------------------------
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        point = event.position().toPoint()
+        if (
+            self._selectable
+            and event.button() == Qt.MouseButton.LeftButton
+            and not self.header.geometry().contains(point)
+        ):
+            self._band_origin = point
+            self._band_additive = bool(event.modifiers() & _CTRL)
+            self.band_started.emit(self.block, self._band_additive)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        origin = self._band_origin
+        if origin is None:
+            super().mouseMoveEvent(event)
+            return
+        point = event.position().toPoint()
+        if self._band is None and (point - origin).manhattanLength() < QApplication.startDragDistance():
+            return
+        if self._band is None:
+            self._band = QRubberBand(QRubberBand.Shape.Rectangle, self)
+        area = QRect(origin, point).normalized().intersected(self.rect())
+        self._band.setGeometry(area)
+        self._band.show()
+        self.band_changed.emit(self.block, positions_in_rect(self.thumb_rects(), area))
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._band_origin is None:
+            super().mouseReleaseEvent(event)
+            return
+        if self._band is None:
+            self.background_clicked.emit(self.block, self._band_additive)
+        else:
+            self._band.hide()
+            self._band.deleteLater()
+            self._band = None
+        self._band_origin = None
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
@@ -356,25 +510,152 @@ class BlockFrame(QFrame):
         painter.end()
 
 
-class BlocksContainer(QWidget):
-    """Contenedor de las tarjetas y único destino de arrastre.
+class NewBlockZone(QFrame):
+    """Zona discreta al final de la lista: soltar páginas aquí crea un PDF nuevo."""
 
-    ``page_dropped(bloque_origen, posición, bloque_destino, insertar_antes)`` y
-    ``block_dropped(bloque, insertar_antes)`` solo informan; quien los recibe decide.
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("previewNewBlockZone")
+        layout = QVBoxLayout(self)
+        self.label = QLabel(text)
+        self.label.setObjectName("previewNewBlockText")
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.label)
+
+    def set_drop_target(self, active: bool) -> None:
+        _set_drop_target(self, active)
+
+
+class _Target(NamedTuple):
+    """Destino de un arrastre. ``kind``: ``page`` (``index`` = tarjeta, ``slot`` = posición
+    dentro de ella), ``new`` (zona de PDF nuevo) o ``block`` (``slot`` = posición entre
+    tarjetas). ``source`` es el bloque de origen y ``positions`` las páginas arrastradas."""
+
+    kind: str
+    source: int
+    positions: tuple[int, ...]
+    frame: int
+    slot: int
+
+
+class BlocksContainer(QWidget):
+    """Contenedor de las tarjetas, único destino de arrastre y dueño de la selección.
+
+    ``pages_dropped(origen, posiciones, bloque_destino, insertar_antes)``,
+    ``new_block_dropped(origen, posiciones)`` y ``block_dropped(bloque, insertar_antes)`` solo
+    informan; quien los recibe decide.
     """
 
-    page_dropped = Signal(int, int, int, int)
+    pages_dropped = Signal(int, object, int, int)
+    new_block_dropped = Signal(int, object)
     block_dropped = Signal(int, int)
+    selection_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.frames: list[BlockFrame] = []
+        self.new_zone: NewBlockZone | None = None
         self.autoscroll: Callable[[int], None] | None = None
         self._block_slot: int | None = None
+        self._sel_block: int | None = None
+        self._sel: tuple[int, ...] = ()
+        self._anchor: int | None = None
+        self._band_base: frozenset[int] = frozenset()
 
     def set_reorder_enabled(self, enabled: bool) -> None:
         self.setAcceptDrops(enabled)
+
+    def set_frames(self, frames: Sequence[BlockFrame], selectable: bool = False) -> None:
+        """Usa las tarjetas nuevas (las anteriores se destruyen) y limpia la selección."""
+        self.frames = list(frames)
+        self._sel_block, self._sel, self._anchor = None, (), None
+        for frame in self.frames:
+            frame.set_selectable(selectable)
+            frame.band_started.connect(self._on_band_started)
+            frame.band_changed.connect(self._on_band_changed)
+            frame.background_clicked.connect(self._on_background_clicked)
+            for thumb in frame.thumbs:
+                thumb.pressed.connect(self._on_thumb_pressed)
+                thumb.clicked.connect(self._on_thumb_clicked)
+                thumb.drag_started.connect(self._begin_page_drag)
+        self.selection_changed.emit()
+
+    # -- selección (siempre dentro de un solo bloque) -------------------------------------------
+    def selection(self) -> tuple[int, tuple[int, ...]] | None:
+        """``(bloque, posiciones ordenadas)`` de las páginas elegidas, o ``None``."""
+        if self._sel_block is None or not self._sel:
+            return None
+        return self._sel_block, self._sel
+
+    def clear_selection(self) -> None:
+        self.select(None, ())
+
+    def select(self, block: int | None, positions: Sequence[int], anchor: int | None = None) -> None:
+        """Elige ``positions`` de ``block``; elegir en otro bloque limpia la selección anterior."""
+        count = len(self.frames[block].thumbs) if block is not None and block < len(self.frames) else 0
+        chosen = tuple(sorted({p for p in positions if 0 <= p < count}))
+        self._sel_block = block if chosen else None
+        self._sel = chosen
+        if anchor is not None:
+            self._anchor = anchor
+        elif not chosen:
+            self._anchor = None
+        marked = set(chosen)
+        for index, frame in enumerate(self.frames):
+            for position, thumb in enumerate(frame.thumbs):
+                thumb.set_selected(index == self._sel_block and position in marked)
+        self.selection_changed.emit()
+
+    def _on_thumb_pressed(self, block: int, position: int, modifiers: object) -> None:
+        mods = Qt.KeyboardModifier(modifiers) if not isinstance(modifiers, Qt.KeyboardModifier) else modifiers
+        same = self._sel_block == block
+        if mods & _SHIFT and same and self._anchor is not None:
+            count = len(self.frames[block].thumbs)
+            self.select(block, range_positions(self._anchor, position, count))
+        elif mods & _CTRL:
+            current = set(self._sel) if same else set()
+            current.symmetric_difference_update({position})
+            self.select(block, sorted(current), anchor=position)
+        elif not (same and position in self._sel):
+            self.select(block, [position], anchor=position)
+        # Pulsar sin teclas una página ya elegida espera al soltar: puede ser un arrastre.
+
+    def _on_thumb_clicked(self, block: int, position: int, modifiers: object) -> None:
+        mods = Qt.KeyboardModifier(modifiers) if not isinstance(modifiers, Qt.KeyboardModifier) else modifiers
+        if not mods & (_CTRL | _SHIFT) and self._sel_block == block and len(self._sel) > 1:
+            self.select(block, [position], anchor=position)
+
+    def _on_band_started(self, block: int, additive: bool) -> None:
+        self._band_base = frozenset(self._sel) if additive and self._sel_block == block else frozenset()
+
+    def _on_band_changed(self, block: int, positions: object) -> None:
+        touched = set(positions) if isinstance(positions, tuple) else set()
+        self.select(block, sorted(self._band_base | touched))
+
+    def _on_background_clicked(self, block: int, additive: bool) -> None:
+        if not additive:
+            self.clear_selection()
+
+    def drag_positions(self, block: int, position: int) -> tuple[int, ...]:
+        """Páginas que viajan al arrastrar ``position``: toda la selección si la incluye."""
+        if self._sel_block == block and position in self._sel:
+            return self._sel
+        return (position,)
+
+    def _begin_page_drag(self, block: int, position: int, press: QPoint) -> None:
+        positions = self.drag_positions(block, position)
+        frame = self.frames[block]
+        front = frame.thumbs[min(positions)]  # al frente, la primera por orden visual
+        card = front.grab()
+        count = len(positions)
+        _start_drag(
+            front,
+            PAGE_DRAG_MIME,
+            encode_page_payload(block, *positions),
+            build_pages_drag_pixmap(card, count),
+            pages_drag_hotspot(card.deviceIndependentSize().toSize(), count, press),
+        )
 
     # -- geometría -------------------------------------------------------------------------
     def _frame_index_at(self, y: int) -> int | None:
@@ -382,6 +663,10 @@ class BlocksContainer(QWidget):
             if y <= frame.geometry().bottom():
                 return index
         return len(self.frames) - 1 if self.frames else None
+
+    def _over_new_zone(self, y: int) -> bool:
+        zone = self.new_zone
+        return zone is not None and y >= zone.geometry().top() - BLOCK_GAP_PX // 2
 
     def block_slot_at(self, y: int) -> int:
         return block_slot_for_y([frame.geometry() for frame in self.frames], y)
@@ -401,24 +686,29 @@ class BlocksContainer(QWidget):
         for frame in self.frames:
             frame.set_drop_slot(None)
             frame.set_drop_target(False)
+        if self.new_zone is not None:
+            self.new_zone.set_drop_target(False)
         if self._block_slot is not None:
             self._block_slot = None
             self.update()
 
-    def _target(self, mime: QMimeData, point: QPoint) -> tuple[int, int, int] | tuple[int, int] | None:
-        """``(origen, bloque, posición)`` para una página; ``(origen, posición)`` para un bloque."""
+    def _target(self, mime: QMimeData, point: QPoint) -> _Target | None:
         if mime.hasFormat(PAGE_DRAG_MIME):
-            payload = decode_page_payload(mime.data(PAGE_DRAG_MIME))
+            payload = decode_pages_payload(mime.data(PAGE_DRAG_MIME))
+            if payload is None or not self.frames:
+                return None
+            if self._over_new_zone(point.y()):
+                return _Target("new", payload[0], payload[1], -1, -1)
             index = self._frame_index_at(point.y())
-            if payload is None or index is None:
+            if index is None:
                 return None
             frame = self.frames[index]
-            return payload[0], index, frame.slot_at(frame.mapFrom(self, point))
+            return _Target("page", payload[0], payload[1], index, frame.slot_at(frame.mapFrom(self, point)))
         if mime.hasFormat(BLOCK_DRAG_MIME):
             block = decode_block_payload(mime.data(BLOCK_DRAG_MIME))
-            if block is None or not self.frames:
-                return None
-            return block, self.block_slot_at(point.y())
+            if block is None or not self.frames or self._over_new_zone(point.y()):
+                return None  # la zona de PDF nuevo solo acepta páginas
+            return _Target("block", block, (), -1, self.block_slot_at(point.y()))
         return None
 
     def _show_target(self, mime: QMimeData, point: QPoint) -> bool:
@@ -426,21 +716,16 @@ class BlocksContainer(QWidget):
         if target is None:
             self.clear_indicators()
             return False
-        if len(target) == 3:
-            source, index, slot = target
-            for position, frame in enumerate(self.frames):
-                frame.set_drop_slot(slot if position == index else None)
-                frame.set_drop_target(position == index and position != source)
-            if self._block_slot is not None:
-                self._block_slot = None
-                self.update()
-        else:
-            for frame in self.frames:
-                frame.set_drop_slot(None)
-                frame.set_drop_target(False)
-            if self._block_slot != target[1]:
-                self._block_slot = target[1]
-                self.update()
+        for position, frame in enumerate(self.frames):
+            here = target.kind == "page" and position == target.frame
+            frame.set_drop_slot(target.slot if here else None)
+            frame.set_drop_target(here and position != target.source)
+        if self.new_zone is not None:
+            self.new_zone.set_drop_target(target.kind == "new")
+        block_slot = target.slot if target.kind == "block" else None
+        if self._block_slot != block_slot:
+            self._block_slot = block_slot
+            self.update()
         if self.autoscroll is not None:
             self.autoscroll(point.y())
         return True
@@ -468,14 +753,12 @@ class BlocksContainer(QWidget):
         if target is None:
             event.ignore()
             return
-        if len(target) == 3:
-            source = decode_page_payload(event.mimeData().data(PAGE_DRAG_MIME))
-            if source is None:
-                event.ignore()
-                return
-            self.page_dropped.emit(source[0], source[1], target[1], target[2])
+        if target.kind == "page":
+            self.pages_dropped.emit(target.source, target.positions, target.frame, target.slot)
+        elif target.kind == "new":
+            self.new_block_dropped.emit(target.source, target.positions)
         else:
-            self.block_dropped.emit(target[0], target[1])
+            self.block_dropped.emit(target.source, target.slot)
         event.setDropAction(Qt.DropAction.MoveAction)
         event.accept()
 
