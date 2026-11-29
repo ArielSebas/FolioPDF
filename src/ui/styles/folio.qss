@@ -457,6 +457,13 @@ QLabel#confirmationTitle {
 QLabel#confirmationPath {
     color: #374151;
 }
+QLabel#estimateText {
+    color: #1e293b;
+    font-weight: 600;
+}
+QLabel#estimateText[state="error"] {
+    color: #b42318;
+}
 QLabel#confirmationSummary {
     font-weight: 600;
     color: #1e293b;

@@ -398,6 +398,13 @@ class InMemoryFileStore:
         self.files[path] = b""
         return InMemoryPendingTemp(self, path)
 
+    def make_scratch_temp(self, suffix: str) -> PendingTemp:
+        self.log.add("store.make_scratch_temp")
+        self._counter += 1
+        path = self.ocr_temp_dir / f"estimate-{self._counter}{suffix}"
+        self.files[path] = b""
+        return InMemoryPendingTemp(self, path)
+
     def cleanup_orphans(self, budget_s: float) -> CleanupReport:
         self.log.add("store.cleanup_orphans")
         removed = 0

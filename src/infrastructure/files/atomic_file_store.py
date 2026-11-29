@@ -25,7 +25,8 @@ from domain.file_policy import InputProblem
 
 TEMP_PREFIX = ".foliopdf-"
 OCR_PREFIX = "ocr-"
-OWN_PREFIXES = (TEMP_PREFIX, OCR_PREFIX)
+SCRATCH_PREFIX = "estimate-"
+OWN_PREFIXES = (TEMP_PREFIX, OCR_PREFIX, SCRATCH_PREFIX)
 _WINERROR_DISK_FULL = 112
 
 
@@ -181,6 +182,12 @@ class AtomicFileStore:
     def make_ocr_temp(self, suffix: str) -> PendingTemp:
         self._tmp_dir.mkdir(parents=True, exist_ok=True)
         path = self._tmp_dir / f"{OCR_PREFIX}{uuid.uuid4().hex}{suffix}"
+        self._register(path)
+        return _FsPendingTemp(self, path)
+
+    def make_scratch_temp(self, suffix: str) -> PendingTemp:
+        self._tmp_dir.mkdir(parents=True, exist_ok=True)
+        path = self._tmp_dir / f"{SCRATCH_PREFIX}{uuid.uuid4().hex}{suffix}"
         self._register(path)
         return _FsPendingTemp(self, path)
 

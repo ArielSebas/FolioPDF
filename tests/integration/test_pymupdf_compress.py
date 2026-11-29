@@ -442,3 +442,58 @@ def test_custom_strength_is_validated_before_writing(env: RealEnv) -> None:
             )
     assert not (env.work / "x.pdf").exists()
     env.assert_clean()
+
+
+# --- estimación real (sin temporales) -----------------------------------------------------------
+
+
+def test_the_estimate_matches_the_real_compression_and_leaves_no_temporaries(env: RealEnv) -> None:
+    from application.use_cases.estimate_compression import EstimateRequest
+
+    source = make_mixed_pdf(env.work / "mixto.pdf")
+    listing = env.listing()
+    for level in CompressionLevel:
+        estimate = env.estimate.execute(EstimateRequest(source, level), env.token())
+        real = run(env, source, level, f"real-{level.value}.pdf")
+        assert estimate.original_bytes == real.original_bytes == source.stat().st_size
+        assert abs(estimate.estimated_bytes - real.final_bytes) <= 64  # mismo trabajo, mismo peso
+        assert estimate.reduced == real.was_reduced
+        env.assert_clean()
+    forced = env.estimate.execute(EstimateRequest(source, custom_strength=100), env.token())
+    assert abs(forced.estimated_bytes - custom(env, source, 100, "real-c.pdf").final_bytes) <= 64
+    assert sha256(source) == listing["mixto.pdf"]
+    env.assert_clean()
+
+
+def test_estimates_after_cancel_and_after_error_leave_nothing(
+    env: RealEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from application.use_cases.estimate_compression import EstimateRequest
+    from domain.errors import UnexpectedError
+    from tests.support.fakes import CountdownToken
+
+    source = make_photo_pdf(env.work / "fotos.pdf", pages=2)
+    for k in (1, 3, 6):
+        with pytest.raises(OperationCancelledError):
+            env.estimate.execute(EstimateRequest(source), CountdownToken(k))
+        env.assert_clean()
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("fallo")
+
+    monkeypatch.setattr(env.engine, "compress", boom)
+    with pytest.raises(UnexpectedError):
+        env.estimate.execute(EstimateRequest(source), env.token())
+    env.assert_clean()
+
+
+def test_many_slider_positions_accumulate_no_files(env: RealEnv) -> None:
+    from application.use_cases.estimate_compression import EstimateRequest
+
+    source = make_photo_pdf(env.work / "fotos.pdf", pages=1)
+    sizes = [
+        env.estimate.execute(EstimateRequest(source, custom_strength=s), env.token()).estimated_bytes
+        for s in range(10, 101, 15)
+    ]
+    assert sizes == sorted(sizes, reverse=True)
+    env.assert_clean()

@@ -13,8 +13,7 @@ from application.use_cases.validate_input import ValidateInputFile
 from domain.compression import (
     DEFAULT_COMPRESSION_LEVEL,
     CompressionResult,
-    parse_compression_level,
-    parse_custom_strength,
+    resolve_choice,
 )
 from domain.config import AppConfig
 
@@ -55,10 +54,7 @@ class CompressPdfUseCase:
     def execute(
         self, request: CompressRequest, progress: ProgressCallback, token: CancellationToken
     ) -> CompressionResult:
-        strength = (
-            None if request.custom_strength is None else parse_custom_strength(request.custom_strength)
-        )
-        level = parse_compression_level(request.level) if strength is None else DEFAULT_COMPRESSION_LEVEL
+        level, strength = resolve_choice(request.level, request.custom_strength)
         info = self._validator.execute(request.source)
         check_destination(
             self._files,

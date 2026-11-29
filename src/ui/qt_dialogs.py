@@ -6,8 +6,14 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
+from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfEnginePort
+from application.use_cases.estimate_compression import (
+    EstimatePdfCompressionUseCase,
+    EstimateRequest,
+)
+from domain.compression import CompressionEstimate
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
@@ -26,6 +32,7 @@ from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
+from ui.workers.estimate_runner import CompressionEstimator
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
 
 
@@ -49,7 +56,9 @@ class QtDialogs:
         pdf_engine: PdfEnginePort | None = None,
         selected_pages: Callable[[], Sequence[int]] | None = None,
         document_path: Callable[[], Path | None] | None = None,
+        estimate_compression: EstimatePdfCompressionUseCase | None = None,
     ) -> None:
+        self._estimate_compression = estimate_compression
         self._parent = parent
         self._selected_pages = selected_pages
         self._document_path = document_path
@@ -169,7 +178,17 @@ class QtDialogs:
     def compress_options(
         self, source: Path, total_pages: int, size_bytes: int
     ) -> CompressChoice | None:
-        dialog = CompressOptionsDialog(source.name, total_pages, size_bytes, self._parent)
+        use_case = self._estimate_compression
+        estimator: CompressionEstimator | None = None
+        if use_case is not None:
+
+            def estimator(choice: CompressChoice, token: CancellationToken) -> CompressionEstimate:
+                request = EstimateRequest(source, choice.level, choice.custom_strength)
+                return use_case.execute(request, token)
+
+        dialog = CompressOptionsDialog(
+            source.name, total_pages, size_bytes, self._parent, estimator=estimator
+        )
         try:
             return dialog.choice() if dialog.exec() else None
         finally:

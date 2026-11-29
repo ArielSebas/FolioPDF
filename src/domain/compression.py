@@ -128,6 +128,16 @@ def custom_profile(strength: object) -> CompressionProfile:
     )
 
 
+def resolve_choice(
+    level: object, custom_strength: object | None = None
+) -> tuple[CompressionLevel, int | None]:
+    """Valida lo elegido. Con intensidad personalizada el nivel se ignora (queda el
+    predeterminado); sin ella se valida el nivel. Devuelve ``(nivel, intensidad o None)``."""
+    if custom_strength is not None:
+        return DEFAULT_COMPRESSION_LEVEL, parse_custom_strength(custom_strength)
+    return parse_compression_level(level), None
+
+
 def resolve_profile(
     level: CompressionLevel, custom_strength: object | None = None
 ) -> CompressionProfile:
@@ -168,6 +178,35 @@ def reduction_percent(original_bytes: int, final_bytes: int) -> float:
     if original_bytes == 0 or final_bytes >= original_bytes:
         return 0.0
     return (original_bytes - final_bytes) * 100.0 / original_bytes
+
+
+AUTO_ESTIMATE_MAX_BYTES = 25 * 1024 * 1024
+"""Hasta este tamaño el peso estimado se calcula solo; con PDFs mayores, bajo demanda."""
+
+
+@dataclass(frozen=True)
+class CompressionEstimate:
+    """Peso que tendría el PDF con la opción elegida, medido comprimiendo de verdad.
+    No contiene rutas."""
+
+    original_bytes: int
+    estimated_bytes: int
+
+    def __post_init__(self) -> None:
+        if self.original_bytes < 0 or self.estimated_bytes < 0:
+            raise ValueError("los tamaños no pueden ser negativos")
+
+    @property
+    def saved_bytes(self) -> int:
+        return max(0, self.original_bytes - self.estimated_bytes)
+
+    @property
+    def reduction_percent(self) -> float:
+        return reduction_percent(self.original_bytes, self.estimated_bytes)
+
+    @property
+    def reduced(self) -> bool:
+        return self.estimated_bytes < self.original_bytes
 
 
 @dataclass(frozen=True)

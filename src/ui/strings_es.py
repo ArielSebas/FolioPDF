@@ -464,6 +464,18 @@ class CompressDialog:
     CUSTOM_EXTREME: Final = "Extrema"
     CUSTOM_STRENGTH: Final = "Intensidad: {value} %"
     CUSTOM_SLIDER_TOOLTIP: Final = "A la derecha: archivo más liviano y menos calidad en imágenes"
+    ESTIMATE_CALCULATING: Final = "Calculando peso estimado…"
+    ESTIMATE_RELEASE: Final = "Suelta para calcular el peso…"
+    ESTIMATE_MANUAL_HINT: Final = "Este PDF es grande: el peso estimado se calcula solo si lo pides."
+    ESTIMATE_REDUCED: Final = "Peso estimado: {size} (-{percent} % · ahorro de {saved})"
+    ESTIMATE_TINY: Final = "Peso estimado: {size} (menos de 1 % · ahorro de {saved})"
+    ESTIMATE_SAME: Final = "Peso estimado: {size} (no se reduciría más)"
+    ESTIMATE_FAILED: Final = (
+        "No se pudo calcular el peso estimado. Puedes comprimir igualmente."
+    )
+    ESTIMATE_BUTTON: Final = ToolText(
+        "Calcular peso", "Calcula el peso que tendría el PDF con la opción elegida"
+    )
     CUSTOM_WARNING: Final = (
         "Advertencia: la compresión forzada puede hacer que fotos y escaneos se vean "
         "borrosos o con baja calidad. Úsala bajo tu responsabilidad y revisa el resultado."
@@ -473,7 +485,7 @@ class CompressDialog:
         "Tu PDF original no cambia."
     )
     COMPRESS: Final = "Comprimir"
-    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM)
+    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM, ESTIMATE_BUTTON)
     # Resumen al terminar (panel de confirmación)
     SUMMARY_REDUCED: Final = "{original} → {final} (-{percent} %)"
     SUMMARY_TINY: Final = "{original} → {final} (menos de 1 %)"

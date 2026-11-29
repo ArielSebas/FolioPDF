@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from domain.compression import CompressionResult
+from domain.compression import CompressionEstimate, CompressionResult
 from ui import strings_es
 
 _KIB: Final = 1024
@@ -37,9 +37,23 @@ def format_file_info(name: str, pages: int, size_bytes: int) -> str:
     return text.FILE_INFO.format(name=name, pages=page_text, size=format_file_size(size_bytes))
 
 
-def _percent_text(result: CompressionResult) -> str:
-    rounded = round(result.reduction_percent)
-    if result.final_bytes > 0:
+def estimate_text(estimate: CompressionEstimate) -> str:
+    """Línea del diálogo: ``Peso estimado: 727 KB (-73 % · ahorro de 1,9 MB)``, o aviso de que
+    esa opción no reduciría más el archivo."""
+    text = strings_es.CompressDialog
+    size = format_file_size(estimate.estimated_bytes)
+    if not estimate.reduced:
+        return text.ESTIMATE_SAME.format(size=size)
+    saved = format_file_size(estimate.saved_bytes)
+    if estimate.reduction_percent < 1.0:
+        return text.ESTIMATE_TINY.format(size=size, saved=saved)
+    percent = _percent_text(estimate.reduction_percent, estimate.estimated_bytes)
+    return text.ESTIMATE_REDUCED.format(size=size, percent=percent, saved=saved)
+
+
+def _percent_text(percent: float, final_bytes: int) -> str:
+    rounded = round(percent)
+    if final_bytes > 0:
         rounded = min(rounded, 99)  # solo un archivo vacío llegaría al 100 %
     return str(rounded)
 
@@ -56,7 +70,9 @@ def compression_summary(result: CompressionResult) -> str:
         headline = text.SUMMARY_TINY.format(original=original, final=final)
     else:
         headline = text.SUMMARY_REDUCED.format(
-            original=original, final=final, percent=_percent_text(result)
+            original=original,
+            final=final,
+            percent=_percent_text(result.reduction_percent, result.final_bytes),
         )
     saved = text.SUMMARY_SAVED.format(saved=format_file_size(result.bytes_saved))
     return f"{headline}\n{saved}"

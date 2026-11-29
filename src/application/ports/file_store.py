@@ -70,4 +70,9 @@ class FileStorePort(Protocol):
 
     def make_ocr_temp(self, suffix: str) -> PendingTemp: ...
 
+    def make_scratch_temp(self, suffix: str) -> PendingTemp:
+        """Temporal efímero propio (p. ej. para estimar un resultado): se borra al salir del
+        ``with`` y, si la aplicación muriera antes, lo limpia el arranque siguiente."""
+        ...
+
     def cleanup_orphans(self, budget_s: float) -> CleanupReport: ...

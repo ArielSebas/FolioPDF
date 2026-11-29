@@ -15,6 +15,7 @@ from application.ports.file_store import FileStorePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.system import UrlOpenerPort
+from application.use_cases.estimate_compression import EstimatePdfCompressionUseCase
 from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.recent_files import RecentFiles
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
@@ -55,6 +56,8 @@ class UiContainer(UseCases, Protocol):
     def feedback(self) -> FeedbackPort: ...
     @property
     def url_opener(self) -> UrlOpenerPort: ...
+    @property
+    def estimate_compression(self) -> EstimatePdfCompressionUseCase: ...
     @property
     def validate_input(self) -> ValidateInputFile: ...
     @property
@@ -105,6 +108,7 @@ def build_main_window(
             pdf_engine=container.pdf_engine,
             selected_pages=window.selected_thumbnail_pages,
             document_path=lambda: window.document_path,
+            estimate_compression=container.estimate_compression,
         )
     )
     controller = OperationController(
