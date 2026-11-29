@@ -345,13 +345,14 @@ class PyMuPdfAdapter:
         level: CompressionLevel,
         progress: ProgressCallback,
         token: CancellationToken,
+        custom_strength: int | None = None,
     ) -> None:
         """Optimiza ``source`` en ``dest`` sin rasterizar páginas (ver ``pymupdf_compression``).
 
         Abre su propio documento: no usa ni modifica ningún manejador abierto.
         """
         with _translated(source.name):
-            compress_document(source, dest, level, progress, token)
+            compress_document(source, dest, level, progress, token, custom_strength)
 
     # --- Búsqueda e índice -------------------------------------------------------------
 

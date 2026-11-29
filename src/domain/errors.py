@@ -26,6 +26,7 @@ class ErrorCode(StrEnum):
     INVALID_IMAGE_COUNT = "INVALID_IMAGE_COUNT"
     INVALID_PAGE_INPUT = "INVALID_PAGE_INPUT"
     INVALID_COMPRESSION_LEVEL = "INVALID_COMPRESSION_LEVEL"
+    INVALID_COMPRESSION_STRENGTH = "INVALID_COMPRESSION_STRENGTH"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
     FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
@@ -311,6 +312,15 @@ class InvalidCompressionLevelError(DomainError):
         self.value = value
         super().__init__(
             ErrorCode.INVALID_COMPRESSION_LEVEL, {"value": repr(value)[:_MAX_ANGLE_REPR_CHARS]}
+        )
+
+
+class InvalidCompressionStrengthError(DomainError):
+    def __init__(self, value: object) -> None:
+        """``value`` es la intensidad rechazada (debe ser un entero de 1 a 100)."""
+        self.value = value
+        super().__init__(
+            ErrorCode.INVALID_COMPRESSION_STRENGTH, {"value": repr(value)[:_MAX_ANGLE_REPR_CHARS]}
         )
 
 

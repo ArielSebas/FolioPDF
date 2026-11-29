@@ -14,6 +14,7 @@ from domain.compression import (
     DEFAULT_COMPRESSION_LEVEL,
     CompressionResult,
     parse_compression_level,
+    parse_custom_strength,
 )
 from domain.config import AppConfig
 
@@ -27,6 +28,9 @@ class CompressRequest:
     destination: Path
     level: object = DEFAULT_COMPRESSION_LEVEL
     overwrite: bool = False
+    custom_strength: object | None = None
+    """Intensidad 1 a 100 de la opción personalizada; si se indica, ``level`` se ignora.
+    Se valida en el dominio."""
 
 
 class CompressPdfUseCase:
@@ -51,7 +55,10 @@ class CompressPdfUseCase:
     def execute(
         self, request: CompressRequest, progress: ProgressCallback, token: CancellationToken
     ) -> CompressionResult:
-        level = parse_compression_level(request.level)
+        strength = (
+            None if request.custom_strength is None else parse_custom_strength(request.custom_strength)
+        )
+        level = parse_compression_level(request.level) if strength is None else DEFAULT_COMPRESSION_LEVEL
         info = self._validator.execute(request.source)
         check_destination(
             self._files,
@@ -63,7 +70,9 @@ class CompressPdfUseCase:
         with controlled_errors():
             original_bytes = self._files.stat_input(request.source).size_bytes
             with self._files.begin_write(request.destination, original_bytes) as pending:
-                self._engine.compress(request.source, pending.temp_path, level, progress, token)
+                self._engine.compress(
+                    request.source, pending.temp_path, level, progress, token, strength
+                )
                 final_bytes = self._files.stat_input(pending.temp_path).size_bytes
                 final = pending.commit(token)
         return CompressionResult(

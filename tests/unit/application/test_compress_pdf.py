@@ -116,3 +116,24 @@ def test_progress_is_reported_from_the_engine() -> None:
     env.compress.execute(CompressRequest(SRC, OUT), updates.append, env.token)
     assert [u.stage for u in updates] == ["Analizando imágenes", "Optimizando imágenes", "Guardando"]
     assert updates[-1].percent == 100
+
+
+def test_the_custom_strength_reaches_the_engine_and_ignores_the_level() -> None:
+    env = make_env()
+    result = env.compress.execute(
+        CompressRequest(SRC, OUT, "ni-siquiera-valido", custom_strength=90), noop_progress, env.token
+    )
+    assert env.log.names("pdf.compress") == ["pdf.compress:CUSTOM", "pdf.compress.strength:90"]
+    assert result.was_reduced
+
+
+@pytest.mark.parametrize("value", [0, 101, "50", True])
+def test_an_invalid_custom_strength_fails_before_touching_any_file(value: object) -> None:
+    from domain.errors import InvalidCompressionStrengthError
+
+    env = make_env()
+    before = env.snapshot()
+    with pytest.raises(InvalidCompressionStrengthError):
+        env.compress.execute(CompressRequest(SRC, OUT, custom_strength=value), noop_progress, env.token)
+    assert not env.began_write()
+    env.assert_nothing_left(before)

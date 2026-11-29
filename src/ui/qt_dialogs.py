@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfEnginePort
-from domain.compression import CompressionLevel
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
 from ui import strings_es
+from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.compress_options_dialog import CompressOptionsDialog
 from ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog, LockedChoice, LockedDialog
 from ui.dialogs.feedback_dialog import FeedbackDialog
@@ -168,10 +168,10 @@ class QtDialogs:
 
     def compress_options(
         self, source: Path, total_pages: int, size_bytes: int
-    ) -> CompressionLevel | None:
+    ) -> CompressChoice | None:
         dialog = CompressOptionsDialog(source.name, total_pages, size_bytes, self._parent)
         try:
-            return dialog.level() if dialog.exec() else None
+            return dialog.choice() if dialog.exec() else None
         finally:
             _dispose(dialog)
 

@@ -300,3 +300,145 @@ def test_the_level_can_be_given_by_name_and_invalid_levels_are_rejected(env: Rea
         run(env, source, "ULTRA", "otro.pdf")
     assert not (env.work / "otro.pdf").exists()
     env.assert_clean()
+
+
+# --- compresión personalizada (forzada) ------------------------------------------------------------
+
+
+def flat_graphic_png(size: tuple[int, int] = (1600, 1200)) -> bytes:
+    """Captura de pantalla sintética: fondo blanco con bloques de color y líneas (gráfico plano)."""
+    from PIL import ImageDraw
+
+    rng = random.Random(7)
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    for _ in range(500):
+        x, y = rng.randrange(size[0] - 60), rng.randrange(size[1] - 40)
+        color = (rng.randrange(256), rng.randrange(256), rng.randrange(256))
+        draw.rectangle((x, y, x + rng.randrange(8, 60), y + rng.randrange(4, 40)), fill=color)
+    for line in range(0, size[1], 24):
+        draw.line((0, line, size[0], line), fill=(30, 30, 30), width=1)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def make_mixed_pdf(path: Path) -> Path:
+    """Foto + captura plana, con texto seleccionable e índice."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 40), "TEXTO-SELECCIONABLE-01", fontsize=14)
+    page.insert_image(pymupdf.Rect(40, 60, 540, 335), stream=photo_jpeg(seed=3))
+    page.insert_image(pymupdf.Rect(40, 360, 540, 735), stream=flat_graphic_png())
+    second = doc.new_page(width=595, height=842)
+    second.insert_text((72, 40), "TEXTO-SELECCIONABLE-02", fontsize=14)
+    doc.set_toc([[1, "Capítulo uno", 1], [1, "Capítulo dos", 2]])
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def custom(env: RealEnv, source: Path, strength: int, name: str) -> CompressionResult:
+    request = CompressRequest(source, env.work / name, custom_strength=strength)
+    return env.compress.execute(request, ProgressRecorder(), env.token())
+
+
+def test_extreme_custom_also_shrinks_flat_graphics_and_beats_high(env: RealEnv) -> None:
+    source = make_mixed_pdf(env.work / "mixto.pdf")
+    high = run(env, source, CompressionLevel.HIGH, "maxima.pdf")
+    extreme = custom(env, source, 100, "extrema.pdf")
+    assert extreme.was_reduced
+    assert extreme.final_bytes <= high.final_bytes
+    assert extreme.final_bytes < high.final_bytes  # la captura plana solo la toca el modo forzado
+    assert (1600, 1200) in image_sizes(high.output_path)  # HIGH deja el gráfico plano como estaba
+    assert all(w < 1600 for w, _h in image_sizes(extreme.output_path))
+    with pymupdf.open(str(source)) as before, pymupdf.open(str(extreme.output_path)) as after:
+        assert after.page_count == 2
+        assert after.get_toc() == before.get_toc()
+        for index in range(2):
+            assert after[index].get_text().strip() == before[index].get_text().strip()
+        assert "TEXTO-SELECCIONABLE-01" in after[0].get_text()
+
+
+def test_a_soft_custom_strength_does_not_force_flat_graphics(env: RealEnv) -> None:
+    source = make_mixed_pdf(env.work / "mixto.pdf")
+    soft = custom(env, source, 20, "suave.pdf")
+    assert (1600, 1200) in image_sizes(soft.output_path)  # por debajo del umbral agresivo
+
+
+def test_custom_quality_gets_lower_as_strength_goes_up(env: RealEnv) -> None:
+    source = make_photo_pdf(env.work / "fotos.pdf", pages=1)
+    sizes = [custom(env, source, s, f"c{s}.pdf").final_bytes for s in (10, 50, 100)]
+    assert sizes[0] >= sizes[1] >= sizes[2] and sizes[0] > sizes[2]
+
+
+def test_custom_never_makes_a_text_only_pdf_heavier(env: RealEnv) -> None:
+    source = make_text_pdf(env.work / "texto.pdf", pages=2)
+    first = custom(env, source, 100, "primera.pdf")
+    second = custom(env, first.output_path, 100, "segunda.pdf")
+    assert first.final_bytes <= first.original_bytes
+    assert not second.was_reduced and second.output_path.read_bytes() == first.output_path.read_bytes()
+    with pymupdf.open(str(second.output_path)) as out:
+        assert "PAGINA-01" in out[0].get_text()
+    env.assert_clean()
+
+
+def test_forced_mode_converts_cmyk_images_to_rgb_and_normal_levels_leave_them(env: RealEnv) -> None:
+    path = env.work / "cmyk.pdf"
+    buffer = io.BytesIO()
+    Image.open(io.BytesIO(photo_jpeg())).convert("CMYK").save(buffer, format="JPEG", quality=95)
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_image(PHOTO_RECT, stream=buffer.getvalue())
+    doc.save(str(path))
+    doc.close()
+    forced = custom(env, path, 100, "forzada.pdf")
+    assert forced.was_reduced
+    with pymupdf.open(str(forced.output_path)) as out:
+        xref = out[0].get_images(full=True)[0][0]
+        assert pymupdf.Pixmap(out, xref).n == 3  # ahora es RGB
+        assert out[0].get_images(full=True)[0][5] == "DeviceRGB"
+    assert mean_abs_diff(render(path), render(forced.output_path)) < 40.0
+    normal = run(env, path, CompressionLevel.HIGH, "normal.pdf")
+    with pymupdf.open(str(normal.output_path)) as out:
+        assert pymupdf.Pixmap(out, out[0].get_images(full=True)[0][0]).n == 4  # CMYK intacto
+
+
+def test_forced_mode_keeps_the_mask_and_never_paints_black_backgrounds(env: RealEnv) -> None:
+    path = env.work / "sello.pdf"
+    base = Image.open(io.BytesIO(photo_jpeg(size=(1200, 900)))).convert("RGBA")
+    alpha = Image.new("L", base.size, 0)
+    alpha.paste(255, (200, 150, 1000, 750))
+    base.putalpha(alpha)
+    buffer = io.BytesIO()
+    base.save(buffer, format="PNG")
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(page.rect, color=None, fill=(1, 1, 0.6))
+    page.insert_image(pymupdf.Rect(40, 60, 340, 285), stream=buffer.getvalue())
+    doc.save(str(path))
+    doc.close()
+    result = custom(env, path, 100, "sello-comprimido.pdf")
+    with pymupdf.open(str(result.output_path)) as out:
+        item = out[0].get_images(full=True)[0]
+        assert item[1] != 0  # la máscara sigue ahí
+        assert (item[2], item[3]) == (1200, 900)  # y las dimensiones no cambian
+    corner = render(result.output_path, dpi=72).pixel(45, 65)
+    assert corner[0] > 200 and corner[1] > 200 and corner[2] < 200  # se ve el fondo amarillo
+    assert mean_abs_diff(render(path), render(result.output_path)) < 12.0
+    assert result.final_bytes <= result.original_bytes
+
+
+def test_custom_strength_is_validated_before_writing(env: RealEnv) -> None:
+    from domain.errors import InvalidCompressionStrengthError
+
+    source = make_photo_pdf(env.work / "fotos.pdf", pages=1)
+    for bad in (0, 101, "50"):
+        with pytest.raises(InvalidCompressionStrengthError):
+            env.compress.execute(
+                CompressRequest(source, env.work / "x.pdf", custom_strength=bad),
+                ProgressRecorder(),
+                env.token(),
+            )
+    assert not (env.work / "x.pdf").exists()
+    env.assert_clean()

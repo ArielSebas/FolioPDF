@@ -16,6 +16,7 @@ from application.use_cases.compress_pdf import CompressRequest
 from domain.compression import CompressionLevel, CompressionResult
 from ui import strings_es
 from ui.compression_text import compression_summary, format_file_info, format_file_size
+from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.compress_options_dialog import CompressOptionsDialog
 from ui.main_window import MAX_MIN_WINDOW_WIDTH, MIN_WINDOW_WIDTH, MainWindow
 from ui.operation_controller import FeedbackServices, OperationController
@@ -264,13 +265,17 @@ class _Opener:
 
 
 class _Dialogs:
-    def __init__(self, level: CompressionLevel | None, destination: Path | None = Path("C:/out/r.pdf")) -> None:
-        self.level = level
+    def __init__(
+        self,
+        level: CompressionLevel | CompressChoice | None,
+        destination: Path | None = Path("C:/out/r.pdf"),
+    ) -> None:
+        self.level = CompressChoice(level) if isinstance(level, CompressionLevel) else level
         self.destination = destination
         self.asked: list[tuple[Path, int, int]] = []
         self.suggested: list[Path] = []
 
-    def compress_options(self, source: Path, total_pages: int, size_bytes: int) -> CompressionLevel | None:
+    def compress_options(self, source: Path, total_pages: int, size_bytes: int) -> CompressChoice | None:
         self.asked.append((source, total_pages, size_bytes))
         return self.level
 

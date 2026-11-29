@@ -34,7 +34,7 @@ from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
 from application.use_cases.rotate_pages import RotatePages, RotateRequest
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.split_pdf import SplitPdf, SplitRequest
-from domain.compression import CompressionLevel, CompressionResult
+from domain.compression import CompressionResult
 from domain.errors import ErrorCode, FolioError
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
@@ -43,6 +43,7 @@ from domain.page_range import parse_page_ranges
 from domain.paths import alternative_name, ensure_extension
 from ui import strings_es
 from ui.compression_text import compression_summary
+from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
 from ui.dialogs.searchable_choice import SearchableChoice
@@ -108,7 +109,7 @@ class Dialogs(Protocol):
     def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None: ...
     def compress_options(
         self, source: Path, total_pages: int, size_bytes: int
-    ) -> CompressionLevel | None: ...
+    ) -> CompressChoice | None: ...
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
     def locked(self, message: str) -> LockedChoice: ...
     def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback: ...
@@ -462,8 +463,8 @@ class OperationController(QObject):
         if source is None:
             return
         size = self._files.stat_input(source).size_bytes
-        level = self._dialogs.compress_options(source, self._window.total_pages, size)
-        if level is None:
+        choice = self._dialogs.compress_options(source, self._window.total_pages, size)
+        if choice is None:
             return
         destination = self._ask_pdf_destination(
             source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_COMPRESSED}{_PDF}")
@@ -474,7 +475,12 @@ class OperationController(QObject):
         self._start(
             _Pending(
                 OperationKind.COMPRESS,
-                CompressRequest(source=source, destination=destination, level=level),
+                CompressRequest(
+                    source=source,
+                    destination=destination,
+                    level=choice.level,
+                    custom_strength=choice.custom_strength,
+                ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )

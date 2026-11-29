@@ -268,6 +268,10 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.INVALID_COMPRESSION_LEVEL: _constant(
         "El nivel de compresión elegido no es válido. Elige Ligera, Equilibrada o Máxima."
     ),
+    ErrorCode.INVALID_COMPRESSION_STRENGTH: _constant(
+        "La intensidad de compresión debe estar entre 1 y 100. "
+        "Mueve el deslizador e inténtalo de nuevo."
+    ),
     ErrorCode.CLIPBOARD_FAILED: _constant(
         "No se pudo copiar el mensaje al portapapeles. Inténtalo de nuevo o escríbelo a mano."
     ),

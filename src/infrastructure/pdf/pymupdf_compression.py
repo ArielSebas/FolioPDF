@@ -13,6 +13,10 @@ No se tocan las imágenes con máscara o transparencia, con ``/Decode``, de 1 bi
 espacio de color que gris o RGB, ni los gráficos planos (capturas, logotipos) que ya
 comprimen muy bien sin pérdida: convertirlos a JPEG dejaría rastros visibles.
 
+En el modo agresivo de la opción personalizada se relajan esas exclusiones: también se
+recomprimen gráficos planos, se pasan a RGB las imágenes indexadas y CMYK, y se recodifica el
+color de las imágenes con máscara suave sin tocar la máscara ni sus dimensiones.
+
 Si el archivo final no pesa menos que el original (o no se puede abrir), se entrega una copia
 fiel del original. Los registros no incluyen rutas ni nombres de archivo.
 """
@@ -35,7 +39,7 @@ from domain.compression import (
     CompressionLevel,
     CompressionProfile,
     plan_image_scale,
-    profile_for,
+    resolve_profile,
 )
 from domain.errors import PasswordProtectedError
 from domain.progress import ProgressUpdate
@@ -86,6 +90,7 @@ class _ImageUse:
     colorspace: str
     filter_name: str
     has_smask: bool
+    smask_xref: int
     components: int
     effective_dpi: float | None = None
 
@@ -96,9 +101,12 @@ def compress_document(
     level: CompressionLevel,
     progress: ProgressCallback,
     token: CancellationToken,
+    custom_strength: int | None = None,
 ) -> None:
-    """Escribe en ``dest`` el PDF optimizado, o una copia del original si no baja de peso."""
-    profile = profile_for(level)
+    """Escribe en ``dest`` el PDF optimizado, o una copia del original si no baja de peso.
+
+    Con ``custom_strength`` se usa el perfil personalizado (y ``level`` se ignora)."""
+    profile = resolve_profile(level, custom_strength)
     original_bytes = source.stat().st_size
     with pymupdf.open(str(source)) as doc:
         if doc.needs_pass:
@@ -124,7 +132,7 @@ def compress_document(
         shutil.copyfile(source, dest)
     LOGGER.info(
         "compresión nivel=%s imágenes=%d reemplazadas=%d se_conserva_original=%s",
-        level.value,
+        profile.level.value if profile.level is not None else f"personalizada-{custom_strength}",
         len(images),
         replaced,
         keep_original,
@@ -163,6 +171,7 @@ def _collect_images(
                     colorspace=str(item[5]),
                     filter_name=str(item[8]),
                     has_smask=int(item[1]) != 0,
+                    smask_xref=int(item[1]),
                     components=1 if "Gray" in str(item[5]) else 3,
                 )
         for info in page.get_image_info(xrefs=True):
@@ -207,7 +216,7 @@ def _optimize_images(
     replaced = 0
     for number, use in enumerate(ordered, start=1):
         token.raise_if_cancelled()
-        if _is_candidate(use):
+        if _is_candidate(use, profile):
             try:
                 if _recompress(doc, use, profile):
                     replaced += 1
@@ -219,8 +228,17 @@ def _optimize_images(
     return replaced
 
 
-def _is_candidate(use: _ImageUse) -> bool:
-    if use.has_smask or use.bpc != 8 or use.colorspace not in _OK_COLORSPACES:
+def _is_candidate(use: _ImageUse, profile: CompressionProfile) -> bool:
+    """Los niveles normales solo tocan gris/RGB de 8 bits sin máscara. El modo agresivo
+    admite además imágenes indexadas o CMYK (se pasan a RGB) y imágenes con máscara suave
+    (la máscara no se toca; ver ``_recompress``)."""
+    aggressive = profile.aggressive_images
+    if use.has_smask and not aggressive:
+        return False
+    bits_ok = use.bpc == 8 or (aggressive and use.colorspace == "Indexed" and use.bpc in (2, 4, 8))
+    if not bits_ok:
+        return False
+    if not aggressive and use.colorspace not in _OK_COLORSPACES:
         return False
     if use.filter_name not in _LOSSY_OK_FILTERS | _LOSSLESS_OK_FILTERS:
         return False
@@ -242,9 +260,18 @@ def _baseline_size(raw: bytes, use: _ImageUse) -> int:
 def _recompress(doc: pymupdf.Document, use: _ImageUse, profile: CompressionProfile) -> bool:
     """Reemplaza la imagen por una versión JPEG más liviana. ``True`` si la reemplazó."""
     xref = use.xref
-    if any(_has_key(doc, xref, key) for key in ("Mask", "SMask", "Decode", "ImageMask")):
+    aggressive = profile.aggressive_images
+    blocking = ("Mask", "ImageMask") if aggressive else ("Mask", "SMask", "Decode", "ImageMask")
+    if any(_has_key(doc, xref, key) for key in blocking):
         return False
+    # /Decode (p. ej. CMYK de Adobe invertido) solo se admite en el modo agresivo y solo en
+    # CMYK: MuPDF ya lo aplica al decodificar y, al pasar a RGB, se elimina.
+    has_decode = _has_key(doc, xref, "Decode")
+    if use.has_smask and _has_key(doc, use.smask_xref, "Matte"):
+        return False  # máscara con color premultiplicado: recodificar el color la dañaría
     scale = plan_image_scale(profile, use.effective_dpi)
+    if use.has_smask:
+        scale = 1.0  # con máscara solo cambia la calidad: las dimensiones quedan como estaban
     if scale >= 1.0 and not profile.recompress_within_dpi:
         return False
     raw = doc.xref_stream_raw(xref)
@@ -252,12 +279,23 @@ def _recompress(doc: pymupdf.Document, use: _ImageUse, profile: CompressionProfi
         return False
     baseline = _baseline_size(raw, use)
     lossless = use.filter_name not in _LOSSY_OK_FILTERS
-    if lossless and baseline < GRAPHIC_RATIO * use.width * use.height * use.components:
+    if (
+        lossless
+        and not aggressive
+        and baseline < GRAPHIC_RATIO * use.width * use.height * use.components
+    ):
         return False  # gráfico plano: ya comprime muy bien sin pérdida
     pixmap = pymupdf.Pixmap(doc, xref)
-    if pixmap.alpha or pixmap.n not in (1, 3) or pixmap.colorspace is None:
+    if pixmap.alpha or pixmap.colorspace is None or pixmap.colorspace.n != pixmap.n:
         return False
-    if pixmap.colorspace.n != pixmap.n:
+    retag = use.colorspace not in _OK_COLORSPACES  # p. ej. indexada: el color pasa a ser directo
+    was_cmyk = pixmap.n == 4
+    if was_cmyk:
+        if not aggressive:
+            return False
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)  # CMYK -> RGB
+        retag = True
+    if pixmap.n not in (1, 3) or (has_decode and not was_cmyk):
         return False
     mode = "L" if pixmap.n == 1 else "RGB"
     image = _to_pillow(pixmap, mode)
@@ -276,6 +314,10 @@ def _recompress(doc: pymupdf.Document, use: _ImageUse, profile: CompressionProfi
     doc.xref_set_key(xref, "BitsPerComponent", "8")
     doc.xref_set_key(xref, "Filter", "/DCTDecode")
     doc.xref_set_key(xref, "DecodeParms", "null")
+    if has_decode:
+        doc.xref_set_key(xref, "Decode", "null")
+    if retag:
+        doc.xref_set_key(xref, "ColorSpace", "/DeviceGray" if mode == "L" else "/DeviceRGB")
     return True
 
 

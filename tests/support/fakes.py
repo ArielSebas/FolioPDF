@@ -639,10 +639,15 @@ class FakePdfEngine:
         level: CompressionLevel,
         progress: ProgressCallback,
         token: CancellationToken,
+        custom_strength: int | None = None,
     ) -> None:
         """Escribe ``dest`` con una fracción del tamaño según el nivel; con ``compress_keeps_original``
         entrega una copia exacta (PDF que no se puede reducir)."""
-        self.log.add(f"pdf.compress:{level.value}")
+        if custom_strength is not None:
+            self.log.add("pdf.compress:CUSTOM")
+            self.log.add(f"pdf.compress.strength:{custom_strength}")
+        else:
+            self.log.add(f"pdf.compress:{level.value}")
         data = self.files.files[source]
         for done, stage in enumerate(("Analizando imágenes", "Optimizando imágenes", "Guardando"), start=1):
             token.raise_if_cancelled()
@@ -651,7 +656,8 @@ class FakePdfEngine:
             self.files.write(dest, data)
         else:
             keep = {CompressionLevel.LOW: 0.8, CompressionLevel.MEDIUM: 0.5, CompressionLevel.HIGH: 0.25}
-            self.files.write(dest, data[: max(1, int(len(data) * keep[level]))])
+            factor = 0.1 if custom_strength is not None else keep[level]
+            self.files.write(dest, data[: max(1, int(len(data) * factor))])
 
 
 class _Guard:

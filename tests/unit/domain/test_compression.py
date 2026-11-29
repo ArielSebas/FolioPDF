@@ -151,3 +151,71 @@ def test_result_is_immutable() -> None:
     r = result(10, 5)
     with pytest.raises(dataclasses.FrozenInstanceError):
         r.final_bytes = 1  # type: ignore[misc]
+
+
+# --- compresión personalizada ------------------------------------------------------------------
+
+from domain.compression import (  # noqa: E402
+    AGGRESSIVE_FROM_STRENGTH,
+    DEFAULT_CUSTOM_STRENGTH,
+    HIGH_RISK_FROM_STRENGTH,
+    custom_profile,
+    map_custom_strength,
+    parse_custom_strength,
+    resolve_profile,
+)
+from domain.errors import InvalidCompressionStrengthError  # noqa: E402
+
+
+def test_custom_mapping_at_the_extremes() -> None:
+    soft, extreme = map_custom_strength(1), map_custom_strength(100)
+    assert (soft.max_dpi, soft.jpeg_quality) == (220, 85)
+    assert (extreme.max_dpi, extreme.jpeg_quality) == (72, 25)
+    assert not soft.aggressive_images and not soft.is_high_risk
+    assert extreme.aggressive_images and extreme.is_high_risk
+    assert DEFAULT_CUSTOM_STRENGTH == 75 and map_custom_strength(75).aggressive_images
+
+
+def test_custom_thresholds() -> None:
+    assert not map_custom_strength(AGGRESSIVE_FROM_STRENGTH - 1).aggressive_images
+    assert map_custom_strength(AGGRESSIVE_FROM_STRENGTH).aggressive_images
+    assert not map_custom_strength(HIGH_RISK_FROM_STRENGTH - 1).is_high_risk
+    assert map_custom_strength(HIGH_RISK_FROM_STRENGTH).is_high_risk
+
+
+def test_custom_mapping_is_monotonic_over_the_whole_range() -> None:
+    settings = [map_custom_strength(value) for value in range(1, 101)]
+    dpis = [s.max_dpi for s in settings]
+    qualities = [s.jpeg_quality for s in settings]
+    assert all(a >= b for a, b in zip(dpis, dpis[1:], strict=False)) and dpis[0] > dpis[-1]
+    assert all(a >= b for a, b in zip(qualities, qualities[1:], strict=False))
+    flags = [s.aggressive_images for s in settings]
+    assert flags == sorted(flags)  # una vez activo, sigue activo
+
+
+def test_the_extreme_custom_profile_is_stronger_than_high() -> None:
+    high, extreme = profile_for(CompressionLevel.HIGH), custom_profile(100)
+    assert extreme.target_dpi < high.target_dpi and extreme.jpeg_quality < high.jpeg_quality
+    assert extreme.aggressive_images and extreme.level is None
+    assert all(not profile_for(level).aggressive_images for level in CompressionLevel)
+
+
+@pytest.mark.parametrize("value", [0, -1, 101, 1000, 50.5, "75", None, True, False, [50]])
+def test_custom_strength_outside_1_to_100_or_not_an_int_is_rejected(value: object) -> None:
+    with pytest.raises(InvalidCompressionStrengthError) as info:
+        map_custom_strength(value)
+    assert info.value.code is ErrorCode.INVALID_COMPRESSION_STRENGTH
+    with pytest.raises(InvalidCompressionStrengthError):
+        parse_custom_strength(value)
+
+
+@given(st.integers(1, 100))
+def test_property_every_valid_strength_gives_a_valid_profile(value: int) -> None:
+    settings = map_custom_strength(value)
+    assert 72 <= settings.max_dpi <= 220 and 25 <= settings.jpeg_quality <= 85
+    assert custom_profile(value).target_dpi == settings.max_dpi
+
+
+def test_resolve_profile_prefers_the_custom_strength() -> None:
+    assert resolve_profile(CompressionLevel.LOW) is profile_for(CompressionLevel.LOW)
+    assert resolve_profile(CompressionLevel.LOW, 100).aggressive_images

@@ -456,12 +456,24 @@ class CompressDialog:
         "Máxima — menor peso",
         "El menor peso; las fotos pierden algo de calidad. Ideal si hay un límite.",
     )
+    LEVEL_CUSTOM: Final = ToolText(
+        "Personalizada — forzar compresión",
+        "Tú eliges la intensidad. Puede bajar mucho la calidad de fotos y escaneos.",
+    )
+    CUSTOM_SOFT: Final = "Suave"
+    CUSTOM_EXTREME: Final = "Extrema"
+    CUSTOM_STRENGTH: Final = "Intensidad: {value} %"
+    CUSTOM_SLIDER_TOOLTIP: Final = "A la derecha: archivo más liviano y menos calidad en imágenes"
+    CUSTOM_WARNING: Final = (
+        "Advertencia: la compresión forzada puede hacer que fotos y escaneos se vean "
+        "borrosos o con baja calidad. Úsala bajo tu responsabilidad y revisa el resultado."
+    )
     NOTE: Final = (
         "Se conserva el texto seleccionable y el índice del documento. "
         "Tu PDF original no cambia."
     )
     COMPRESS: Final = "Comprimir"
-    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH)
+    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM)
     # Resumen al terminar (panel de confirmación)
     SUMMARY_REDUCED: Final = "{original} → {final} (-{percent} %)"
     SUMMARY_TINY: Final = "{original} → {final} (menos de 1 %)"

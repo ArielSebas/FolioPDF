@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from domain.errors import InvalidCompressionLevelError
+from domain.errors import InvalidCompressionLevelError, InvalidCompressionStrengthError
 
 RESAMPLE_TOLERANCE = 1.1
 """Una imagen solo se reduce si su DPI efectivo supera el objetivo en más de este factor."""
@@ -38,12 +38,16 @@ class CompressionProfile:
     ``target_dpi``: resolución efectiva máxima que se conserva. ``jpeg_quality``: calidad al
     volver a codificar. ``recompress_within_dpi``: si también se recodifican las imágenes que
     ya están por debajo de ``target_dpi`` (sin cambiar su tamaño en píxeles).
+    ``aggressive_images``: modo forzado de la opción personalizada; también se recomprimen
+    gráficos planos y se convierten imágenes indexadas o CMYK a RGB. ``level`` es ``None`` en
+    los perfiles personalizados.
     """
 
-    level: CompressionLevel
+    level: CompressionLevel | None
     target_dpi: int
     jpeg_quality: int
     recompress_within_dpi: bool
+    aggressive_images: bool = False
 
     def __post_init__(self) -> None:
         if self.target_dpi < 1:
@@ -61,6 +65,76 @@ _PROFILES: dict[CompressionLevel, CompressionProfile] = {
 
 def profile_for(level: CompressionLevel) -> CompressionProfile:
     return _PROFILES[level]
+
+
+# --- Compresión personalizada (deslizador de intensidad) ---------------------------------
+
+MIN_CUSTOM_STRENGTH = 1
+MAX_CUSTOM_STRENGTH = 100
+DEFAULT_CUSTOM_STRENGTH = 75
+AGGRESSIVE_FROM_STRENGTH = 60
+HIGH_RISK_FROM_STRENGTH = 85
+_CUSTOM_DPI_SOFT, _CUSTOM_DPI_EXTREME = 220, 72
+_CUSTOM_QUALITY_SOFT, _CUSTOM_QUALITY_EXTREME = 85, 25
+
+
+@dataclass(frozen=True)
+class CustomSettings:
+    """Parámetros derivados de la intensidad del deslizador."""
+
+    max_dpi: int
+    jpeg_quality: int
+    aggressive_images: bool
+    is_high_risk: bool
+
+
+def parse_custom_strength(value: object) -> int:
+    """Intensidad válida: entero (no booleano) entre 1 y 100; otra cosa se rechaza."""
+    if (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and MIN_CUSTOM_STRENGTH <= value <= MAX_CUSTOM_STRENGTH
+    ):
+        return value
+    raise InvalidCompressionStrengthError(value)
+
+
+def map_custom_strength(strength: object) -> CustomSettings:
+    """Función pura: intensidad 1..100 -> ``(max_dpi, jpeg_quality, aggressive_images,
+    is_high_risk)``. Al subir la intensidad bajan el DPI (220 a 72) y la calidad JPEG (85 a
+    25) de forma lineal y monótona. El modo agresivo empieza en 60 y el riesgo alto en 85."""
+    value = parse_custom_strength(strength)
+    fraction = (value - MIN_CUSTOM_STRENGTH) / (MAX_CUSTOM_STRENGTH - MIN_CUSTOM_STRENGTH)
+    dpi = round(_CUSTOM_DPI_SOFT + (_CUSTOM_DPI_EXTREME - _CUSTOM_DPI_SOFT) * fraction)
+    quality = round(
+        _CUSTOM_QUALITY_SOFT + (_CUSTOM_QUALITY_EXTREME - _CUSTOM_QUALITY_SOFT) * fraction
+    )
+    return CustomSettings(
+        max_dpi=dpi,
+        jpeg_quality=quality,
+        aggressive_images=value >= AGGRESSIVE_FROM_STRENGTH,
+        is_high_risk=value >= HIGH_RISK_FROM_STRENGTH,
+    )
+
+
+def custom_profile(strength: object) -> CompressionProfile:
+    settings = map_custom_strength(strength)
+    return CompressionProfile(
+        level=None,
+        target_dpi=settings.max_dpi,
+        jpeg_quality=settings.jpeg_quality,
+        recompress_within_dpi=True,
+        aggressive_images=settings.aggressive_images,
+    )
+
+
+def resolve_profile(
+    level: CompressionLevel, custom_strength: object | None = None
+) -> CompressionProfile:
+    """Perfil a aplicar: el personalizado si se indicó una intensidad, si no el del nivel."""
+    if custom_strength is not None:
+        return custom_profile(custom_strength)
+    return profile_for(level)
 
 
 def parse_compression_level(value: object) -> CompressionLevel:

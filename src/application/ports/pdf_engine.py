@@ -114,12 +114,14 @@ class PdfEnginePort(Protocol):
         level: CompressionLevel,
         progress: ProgressCallback,
         token: CancellationToken,
+        custom_strength: int | None = None,
     ) -> None:
         """Escribe en ``dest`` una versión optimizada de ``source`` sin rasterizar páginas.
 
         Conserva texto, enlaces e índice. Si el resultado no pesara menos que el original,
         deja en ``dest`` una copia fiel del original: nunca entrega un archivo más pesado.
-        Comprueba ``token`` entre pasos y nunca modifica ``source``.
+        Comprueba ``token`` entre pasos y nunca modifica ``source``. Con ``custom_strength``
+        (1 a 100) se aplica la compresión personalizada y ``level`` se ignora.
         """
         ...
 
