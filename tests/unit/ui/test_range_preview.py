@@ -205,5 +205,5 @@ def test_fake_dialogs_without_preview_keep_working(qtbot: QtBot) -> None:
 
 def test_searchable_tooltip_is_clear_and_short() -> None:
     tooltip = strings_es.Ribbon.MAKE_SEARCHABLE.tooltip
-    assert tooltip == "Añade texto seleccionable y buscable (Ctrl+F) a PDFs escaneados"
+    assert tooltip == "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF"
     assert len(tooltip) <= strings_es.RIBBON_TOOLTIP_MAX_CHARS

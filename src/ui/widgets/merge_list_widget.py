@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QKeyEvent
-from PySide6.QtWidgets import QAbstractItemView, QWidget
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QWidget
 
 from domain.operations import MAX_MERGE_FILES, MIN_MERGE_FILES
 from ui import strings_es
@@ -18,7 +18,6 @@ MERGE_CARD: Final = CardStyle(width=108, height=84, icon=QSize(36, 36), wrapping
 MERGE_LIST_HEIGHT: Final = MERGE_CARD.height + 26  # tarjeta + barra horizontal + margen
 
 
-_DELETE_KEYS: Final = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
 
 
 class MergeListWidget(ReorderableFileList):
@@ -36,15 +35,6 @@ class MergeListWidget(ReorderableFileList):
         self.setToolTip(strings_es.Ribbon.MERGE_LIST_HINT)
         self.setFixedHeight(MERGE_LIST_HEIGHT)
         self._pdf_icon = make_icon("pdf_document")
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Supr y Retroceso quitan de la cola los PDFs seleccionados (no borran archivos)."""
-        if event.key() in _DELETE_KEYS:
-            self.remove_selected()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def icon_for(self, path: Path) -> QIcon | None:
         return self._pdf_icon

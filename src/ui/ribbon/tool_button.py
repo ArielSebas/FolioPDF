@@ -33,6 +33,8 @@ class RibbonToolButton(QToolButton):
         super().__init__(parent)
         self.tool = tool
         self._blocked_reason: str | None = None
+        self._label_lines = 1  # líneas de etiqueta reservadas (ver ``reserve_label_lines``)
+        self._label_lines = 1  # líneas de etiqueta reservadas (ver ``reserve_label_lines``)
         self.setObjectName("ribbonButton")
         self.setText(tool.label)
         # Sin mínimo explícito: el layout usa ``minimumSizeHint`` (etiqueta entera).
@@ -42,21 +44,41 @@ class RibbonToolButton(QToolButton):
             self.setIcon(make_icon(icon))
             self.setIconSize(QSize(32, 32))
         self.setToolTip(tool.tooltip_with_shortcut())
-        self.setAccessibleName(tool.label)
+        self.setAccessibleName(tool.label.replace("\n", " "))  # el lector de pantalla, en 1 línea
 
     def _label_width(self) -> int:
         """Ancho que deja ver la etiqueta entera con la fuente vigente (ya aplicada por el QSS)."""
         if self.toolButtonStyle() is not Qt.ToolButtonStyle.ToolButtonTextUnderIcon:
             return 0
-        text_width = self.fontMetrics().horizontalAdvance(self.text()) + _LABEL_PADDING
-        return max(DEFAULT_MIN_WIDTH, text_width)
+        metrics = self.fontMetrics()
+        widest = max(metrics.horizontalAdvance(line) for line in self.text().split("\n"))
+        return max(DEFAULT_MIN_WIDTH, widest + _LABEL_PADDING)
+
+    def reserve_label_lines(self, lines: int) -> None:
+        """Reserva alto para ``lines`` líneas de etiqueta aunque la propia tenga menos.
+
+        Con la etiqueta bajo el icono, Qt dibuja el icono arriba del contenido y centra el texto
+        en el espacio restante. Si todos los botones de un grupo tienen la misma altura, sus
+        iconos quedan a la misma altura aunque alguna etiqueta ocupe 2 líneas.
+        """
+        self._label_lines = max(1, lines)
+        self.updateGeometry()
+
+    def _extra_label_height(self) -> int:
+        if self.toolButtonStyle() is not Qt.ToolButtonStyle.ToolButtonTextUnderIcon:
+            return 0
+        missing = self._label_lines - (self.text().count("\n") + 1)
+        return max(0, missing) * self.fontMetrics().lineSpacing()
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
-        return QSize(max(hint.width(), self._label_width()), hint.height())
+        return QSize(
+            max(hint.width(), self._label_width()), hint.height() + self._extra_label_height()
+        )
 
     def minimumSizeHint(self) -> QSize:
-        # Sin esto Qt recortaría la etiqueta con "…" al estrechar la ventana.
+        # Sin esto Qt recortaría la etiqueta con "…" al estrechar la ventana. El alto reservado
+        # no se suma aquí: QToolButton.minimumSizeHint ya llama a ``sizeHint`` (virtual).
         hint = super().minimumSizeHint()
         return QSize(max(hint.width(), self._label_width()), hint.height())
 

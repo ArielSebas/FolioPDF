@@ -9,25 +9,34 @@ from application.ports.file_store import FileStorePort
 from application.ports.ocr_engine import OcrEnginePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.progress import ProgressCallback
-from application.use_cases.common import OperationResult, check_destination, controlled_errors
+from application.use_cases.common import (
+    OperationResult,
+    check_destination,
+    controlled_errors,
+    range_errors_with_total,
+)
 from application.use_cases.ocr_pipeline import OcrPipeline, PipelineProgress
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.errors import NoScannedPagesError
 from domain.ocr_selection import OcrMode, select_pages_for_ocr
+from domain.page_range import parse_page_ranges
 
 STAGE_WRITE = "Creando PDF buscable"
 
 
 @dataclass(frozen=True)
 class SearchableRequest:
-    """``continue_without_scanned=True`` es el "Continuar" del aviso de documento sin
+    """``range_text=None`` revisa todo el documento; con un rango solo esas páginas pasan por
+    OCR y el resto se conserva tal cual (el PDF final mantiene todas las páginas y su orden).
+    ``continue_without_scanned=True`` es el "Continuar" del aviso de documento sin
     páginas escaneadas: se genera una copia con todas las páginas sin cambios."""
 
     source: Path
     destination: Path
     continue_without_scanned: bool = False
     overwrite: bool = False
+    range_text: str | None = None
 
 
 class MakeSearchablePdf:
@@ -59,7 +68,12 @@ class MakeSearchablePdf:
             self._config.max_path_length,
             overwrite=request.overwrite,
         )
-        indices = list(range(info.page_count))
+        with range_errors_with_total(info.page_count):
+            indices = (
+                list(range(info.page_count))
+                if request.range_text is None
+                else parse_page_ranges(request.range_text, info.page_count)
+            )
         tracker = PipelineProgress(progress, len(indices), 0)
         size = self._files.stat_input(request.source).size_bytes
         with controlled_errors():

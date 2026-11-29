@@ -75,7 +75,8 @@ class Ribbon:
 
     TO_WORD: Final = ToolText("PDF a Word", "Convierte el PDF en un documento de Word")
     MAKE_SEARCHABLE: Final = ToolText(
-        "PDF buscable", "Añade texto seleccionable y buscable (Ctrl+F) a PDFs escaneados"
+        "Detectar texto\n(escaneados)",  # 2 líneas en la cinta; el diálogo usa una sola
+        "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF",
     )
     TO_IMAGES: Final = ToolText("PDF a imágenes", "Guarda cada página como imagen PNG o JPG")
     FROM_IMAGES: Final = ToolText("Imágenes a PDF", "Crea un PDF a partir de imágenes PNG o JPG")
@@ -139,7 +140,7 @@ class Shortcuts:
     GROUP_VIEWER: Final = "Visor y zoom"
     GROUP_SEARCH: Final = "Búsqueda"
     GROUP_THUMBNAILS: Final = "Miniaturas y selección"
-    GROUP_MERGE: Final = "Unir PDFs"
+    GROUP_MERGE: Final = "Unir e Imágenes a PDF"
     GROUPS: Final = (
         (
             GROUP_VIEWER,
@@ -148,6 +149,7 @@ class Shortcuts:
                 ("Ctrl++  (o Ctrl+=)", "Acercar"),
                 ("Ctrl+-", "Alejar"),
                 ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
+                ("Clic central + mover", "Desplazamiento rápido en el visor"),
             ),
         ),
         (
@@ -169,11 +171,11 @@ class Shortcuts:
         (
             GROUP_MERGE,
             (
-                ("Ctrl + clic", "Seleccionar o quitar PDFs sueltos de la lista"),
-                ("Shift + clic", "Seleccionar un rango de PDFs"),
-                ("Arrastrar desde el fondo", "Seleccionar varios PDFs con un recuadro"),
-                ("Arrastrar una tarjeta", "Cambiar el orden de los PDFs"),
-                ("Supr  /  Backspace", "Quitar de la lista los PDFs seleccionados"),
+                ("Ctrl + clic", "Seleccionar o quitar archivos sueltos de la lista"),
+                ("Shift + clic", "Seleccionar un rango de archivos"),
+                ("Arrastrar desde el fondo", "Seleccionar varios archivos con un recuadro"),
+                ("Arrastrar una tarjeta", "Cambiar el orden de los archivos"),
+                ("Supr  /  Backspace", "Quitar de la lista los archivos seleccionados"),
             ),
         ),
     )
@@ -355,6 +357,28 @@ class WordDialog:
     CONVERT: Final = "Convertir"
 
 
+class PagePicker:
+    """Selector visual de páginas (cuadrícula de miniaturas) junto al campo «Páginas»."""
+    HINT: Final = "Haz clic en las páginas que quieras. Con Mayús + clic marcas un rango."
+    ALL: Final = ToolText("Todas", "Marca todas las páginas")
+    CLEAR: Final = ToolText("Limpiar", "Quita la selección (sin selección se usan todas)")
+    COUNT_NONE: Final = "Sin selección: se usarán todas las páginas"
+    COUNT: Final = "{count} de {total} páginas elegidas"
+    ITEM_TOOLTIP: Final = "Clic: elegir o quitar. Mayús + clic: marcar un rango"
+    CAPTION: Final = "{page}"
+class SearchableDialog:
+    TITLE: Final = "Detectar texto (escaneados)"
+    EXPLANATION: Final = (
+        "Convierte páginas escaneadas (imágenes) en un PDF donde puedes copiar y buscar "
+        "texto, sin cambiar su aspecto."
+    )
+    RANGE_LABEL: Final = "Páginas (vacío = todas):"
+    RANGE_NOTE: Final = (
+        "Si eliges páginas concretas, el resto del documento se conserva intacto en el PDF final."
+    )
+    CREATE: Final = "Crear PDF"
+
+
 class ImageExportDialog:
     TITLE: Final = "PDF a imágenes"
     FORMAT_LABEL: Final = "Formato:"
@@ -399,6 +423,9 @@ class ImagesToPdfDialog:
     TITLE: Final = "Imágenes a PDF"
     ADD: Final = "Agregar imágenes"
     REMOVE: Final = "Quitar"
+    REMOVE_TOOLTIP: Final = "Quita de la lista las imágenes seleccionadas (Supr)"
+    REMOVE_ALL: Final = "Quitar todo"
+    REMOVE_ALL_TOOLTIP: Final = "Vacía la lista de imágenes"
     CREATE: Final = "Crear PDF"
     PICK_TITLE: Final = "Elegir imágenes"
     PICK_FILTER: Final = "Imágenes (*.png *.jpg *.jpeg)"
@@ -416,7 +443,7 @@ class FileDialogs:
     SUFFIX_EXTRACTED: Final = "extraído"
     SUFFIX_DELETED: Final = "editado"
     SUFFIX_ROTATED: Final = "girado"
-    SUFFIX_SEARCHABLE: Final = "buscable"
+    SUFFIX_SEARCHABLE: Final = "copiable"
     IMAGES_PDF_NAME: Final = "imágenes"
 
 

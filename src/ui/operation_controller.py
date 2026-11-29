@@ -42,6 +42,7 @@ from domain.paths import alternative_name, ensure_extension
 from ui import strings_es
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.range_preview_dialog import PreviewMode
+from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.word_choice import WordChoice
 from ui.main_window import MainWindow
 from ui.workers.operation_signals import ErrorInfo
@@ -99,6 +100,7 @@ class Dialogs(Protocol):
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> WordChoice | None: ...
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
+    def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None: ...
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
     def locked(self, message: str) -> LockedChoice: ...
     def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback: ...
@@ -374,6 +376,9 @@ class OperationController(QObject):
         source = self._window.document_path
         if source is None:
             return
+        choice = self._dialogs.searchable_options(source, self._window.total_pages)
+        if choice is None:
+            return
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_SEARCHABLE)
         )
@@ -383,7 +388,9 @@ class OperationController(QObject):
         self._start(
             _Pending(
                 OperationKind.MAKE_SEARCHABLE,
-                SearchableRequest(source=source, destination=destination),
+                SearchableRequest(
+                    source=source, destination=destination, range_text=choice.range_text
+                ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )

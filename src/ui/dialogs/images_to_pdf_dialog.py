@@ -46,6 +46,9 @@ class ImagesToPdfDialog(QDialog):
         self.list_widget = ImageListWidget(max_images)
         self.add_button = QPushButton(text.ADD)
         self.remove_button = QPushButton(text.REMOVE)
+        self.remove_button.setToolTip(text.REMOVE_TOOLTIP)
+        self.remove_all_button = QPushButton(text.REMOVE_ALL)
+        self.remove_all_button.setToolTip(text.REMOVE_ALL_TOOLTIP)
         self.create_button = QPushButton(text.CREATE)
         self.create_button.setObjectName("primaryButton")
         self.cancel_button = QPushButton(strings_es.Dialogs.CANCEL)
@@ -56,6 +59,7 @@ class ImagesToPdfDialog(QDialog):
         side = QHBoxLayout()
         side.addWidget(self.add_button)
         side.addWidget(self.remove_button)
+        side.addWidget(self.remove_all_button)
         side.addStretch(1)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -72,6 +76,7 @@ class ImagesToPdfDialog(QDialog):
 
         self.add_button.clicked.connect(self._on_add)
         self.remove_button.clicked.connect(self.list_widget.remove_selected)
+        self.remove_all_button.clicked.connect(self.list_widget.clear_items)
         self.create_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
         self.list_widget.order_changed.connect(self._refresh)
@@ -107,6 +112,7 @@ class ImagesToPdfDialog(QDialog):
     def _refresh(self) -> None:
         self.create_button.setEnabled(self.list_widget.has_enough())
         self.remove_button.setEnabled(bool(self.list_widget.selectedItems()))
+        self.remove_all_button.setEnabled(self.list_widget.count() > 0)
         if self.list_widget.has_enough() and self.list_widget.count() < self._max_images:
             self.message_label.clear()
 

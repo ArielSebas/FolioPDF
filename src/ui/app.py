@@ -103,6 +103,8 @@ def build_main_window(
             max_image_side_px=config.max_image_side_px,
             max_images=config.max_images,
             pdf_engine=container.pdf_engine,
+            selected_pages=window.selected_thumbnail_pages,
+            document_path=lambda: window.document_path,
         )
     )
     controller = OperationController(

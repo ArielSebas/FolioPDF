@@ -124,6 +124,7 @@ def test_listed_shortcuts_are_exactly_the_ones_registered_in_the_window(qtbot: Q
         "Ctrl++  (o Ctrl+=)",
         "Ctrl+-",
         "Ctrl + rueda del ratón",
+        "Clic central + mover",
         "Ctrl+F",
         "F3  /  Shift+F3",
         "Esc",

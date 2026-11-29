@@ -5,13 +5,18 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QFocusEvent,
+    QHideEvent,
     QImage,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPen,
+    QPolygonF,
     QResizeEvent,
     QWheelEvent,
 )
@@ -52,10 +57,37 @@ _MATCH_FILL: Final = QColor(255, 226, 61, 170)  # amarillo suave; con Multiply n
 _MATCH_ACTIVE_FILL: Final = QColor(255, 140, 20, 210)  # ámbar vivo para la coincidencia activa
 
 
+AUTOSCROLL_DEAD_ZONE_PX: Final = 9
+"""Radio central (px) donde el desplazamiento rápido no se mueve: permite detenerse sin salir."""
+AUTOSCROLL_INTERVAL_MS: Final = 16
+AUTOSCROLL_GAIN: Final = 0.16
+"""Parte lineal: píxeles por tick por cada píxel fuera de la zona muerta (control fino cerca)."""
+AUTOSCROLL_ACCEL: Final = 0.0018
+"""Parte cuadrática: domina al alejarse mucho, para recorrer documentos largos rápido."""
+AUTOSCROLL_MAX_STEP_PX: Final = 240
+AUTOSCROLL_RADIUS_PX: Final = 16
+_AUTO_FILL: Final = QColor(255, 255, 255, 215)
+_AUTO_BORDER: Final = QColor(29, 78, 216, 230)
 MAX_HIDPI_RENDER_CENTI: Final = 30_000
 """Tope del refuerzo por pantalla HiDPI: escala de render 3,0 (300 %)."""
 MAX_RENDER_SIDE_PX: Final = 4096
 """Tope del refuerzo por lado de la página más grande, para no disparar la memoria."""
+
+
+def autoscroll_velocity(distance: int) -> float:
+    """Píxeles por tick para una distancia (con signo) al punto de origen.
+
+    Cero dentro de la zona muerta. Fuera crece de forma progresiva: casi lineal y suave cerca
+    del origen, y cada vez más rápido al alejarse (término cuadrático), con un tope.
+    """
+    excess = abs(distance) - AUTOSCROLL_DEAD_ZONE_PX
+    if excess <= 0:
+        return 0.0
+    speed = min(
+        excess * AUTOSCROLL_GAIN + excess * excess * AUTOSCROLL_ACCEL,
+        float(AUTOSCROLL_MAX_STEP_PX),
+    )
+    return speed if distance > 0 else -speed
 
 
 def render_zoom_key(
@@ -98,6 +130,7 @@ class ViewerWidget(QAbstractScrollArea):
     document_closed = Signal()
     rotation_preview_changed = Signal(bool)  # True mientras haya una vista previa de giro
 
+
     def __init__(
         self,
         engine: PdfEnginePort,
@@ -127,6 +160,14 @@ class ViewerWidget(QAbstractScrollArea):
         self._zoom_locked = False
         self._pan_origin: QPoint | None = None
         self._pan_scroll = (0, 0)
+        self._auto_origin: QPoint | None = None  # desplazamiento rápido (botón central)
+        self._auto_pos = QPoint()
+        self._auto_held = False
+        self._auto_moved = False
+        self._auto_rest = QPointF(0.0, 0.0)
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(AUTOSCROLL_INTERVAL_MS)
+        self._auto_timer.timeout.connect(self.autoscroll_step)
         self._match_rects: dict[int, list[BoundingBox]] = {}  # página (base 0) -> rectángulos
         self._active_match: tuple[int, int] | None = None  # (página base 0, posición en ella)
 
@@ -201,6 +242,7 @@ class ViewerWidget(QAbstractScrollArea):
         self._scheduler.shutdown()
 
     def _reset_state(self) -> None:
+        self.stop_autoscroll()
         self._cache.clear()
         self._render_key = 0
         self._sizes_pt = []
@@ -333,6 +375,15 @@ class ViewerWidget(QAbstractScrollArea):
             self.viewport().unsetCursor()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._auto_origin is not None:  # cualquier clic detiene el desplazamiento rápido
+            self.stop_autoscroll()
+            event.accept()
+            return
+        if event.button() is Qt.MouseButton.MiddleButton and self._layout is not None:
+            self.start_autoscroll(event.position().toPoint())
+            self._auto_held = True
+            event.accept()
+            return
         if event.button() is Qt.MouseButton.LeftButton and self.can_pan():
             self._pan_origin = event.position().toPoint()
             self._pan_scroll = (
@@ -345,6 +396,14 @@ class ViewerWidget(QAbstractScrollArea):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._auto_origin is not None:
+            self._auto_pos = event.position().toPoint()
+            delta = self._auto_pos - self._auto_origin
+            if self._auto_held and max(abs(delta.x()), abs(delta.y())) > AUTOSCROLL_DEAD_ZONE_PX:
+                self._auto_moved = True
+            self.viewport().update()
+            event.accept()
+            return
         origin = self._pan_origin
         if origin is not None:
             offset = event.position().toPoint() - origin
@@ -356,12 +415,109 @@ class ViewerWidget(QAbstractScrollArea):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() is Qt.MouseButton.MiddleButton and self._auto_origin is not None:
+            # Clic corto: sigue activo (se detiene con otro clic). Mantenido y movido: al soltar.
+            self._auto_held = False
+            if self._auto_moved:
+                self.stop_autoscroll()
+            event.accept()
+            return
         if event.button() is Qt.MouseButton.LeftButton and self._pan_origin is not None:
             self._pan_origin = None
             self._refresh_cursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    # -- desplazamiento rápido con el botón central --------------------------------------------
+    @property
+    def autoscroll_active(self) -> bool:
+        return self._auto_origin is not None
+
+    def start_autoscroll(self, origin: QPoint) -> None:
+        """Fija el origen en `origin` (coordenadas del viewport) y empieza a desplazar."""
+        self._auto_origin = origin
+        self._auto_pos = origin
+        self._auto_held = False
+        self._auto_moved = False
+        self._auto_rest = QPointF(0.0, 0.0)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)  # para recibir Esc
+        self.viewport().setCursor(Qt.CursorShape.SizeAllCursor)
+        self._auto_timer.start()
+        self.viewport().update()
+
+    def stop_autoscroll(self) -> None:
+        if self._auto_origin is None:
+            return
+        self._auto_origin = None
+        self._auto_held = False
+        self._auto_moved = False
+        self._auto_timer.stop()
+        self._refresh_cursor()
+        self.viewport().update()
+
+    def autoscroll_step(self) -> None:
+        """Un paso del temporizador: mueve el scroll según la distancia al origen."""
+        origin = self._auto_origin
+        if origin is None:
+            return
+        delta = self._auto_pos - origin
+        for bar, distance, vertical in (
+            (self.verticalScrollBar(), delta.y(), True),
+            (self.horizontalScrollBar(), delta.x(), False),
+        ):
+            speed = autoscroll_velocity(distance)
+            if speed == 0.0 or bar.maximum() <= 0:
+                continue
+            rest = (self._auto_rest.y() if vertical else self._auto_rest.x()) + speed
+            whole = int(rest)  # trunca hacia 0: conserva el resto fraccionario
+            rest -= whole
+            if vertical:
+                self._auto_rest.setY(rest)
+            else:
+                self._auto_rest.setX(rest)
+            if whole:
+                bar.setValue(bar.value() + whole)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self._auto_origin is not None and event.key() == Qt.Key.Key_Escape:
+            self.stop_autoscroll()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        # También cubre perder el foco la ventana (ActiveWindowFocusReason).
+        self.stop_autoscroll()
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self.stop_autoscroll()
+        super().hideEvent(event)
+
+    def _paint_autoscroll(self, painter: QPainter) -> None:
+        origin = self._auto_origin
+        if origin is None:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(_AUTO_BORDER, 1.5))
+        painter.setBrush(_AUTO_FILL)
+        painter.drawEllipse(origin, AUTOSCROLL_RADIUS_PX, AUTOSCROLL_RADIUS_PX)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_AUTO_BORDER)
+        c = QPointF(origin)
+        reach, half = 11.0, 4.0
+        directions = [(0.0, -1.0), (0.0, 1.0)]
+        if self.horizontalScrollBar().maximum() > 0:
+            directions += [(-1.0, 0.0), (1.0, 0.0)]
+        for dx, dy in directions:
+            tip = QPointF(c.x() + dx * reach, c.y() + dy * reach)
+            base = QPointF(c.x() + dx * (reach - 5.0), c.y() + dy * (reach - 5.0))
+            side = QPointF(-dy * half, dx * half)
+            painter.drawPolygon(QPolygonF([tip, base + side, base - side]))
+        painter.drawEllipse(origin, 2, 2)
+        painter.restore()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -655,6 +811,7 @@ class ViewerWidget(QAbstractScrollArea):
             x = left_pad + (width - page_w) // 2 - scroll_x
             y = MARGIN_PX + layout.tops[page] - scroll_y
             self._paint_page(painter, page, QRect(x, y, page_w, page_h))
+        self._paint_autoscroll(painter)
         painter.end()
 
     def _paint_page(self, painter: QPainter, page: int, target: QRect) -> None:

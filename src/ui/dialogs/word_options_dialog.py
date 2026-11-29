@@ -1,6 +1,6 @@
 """Opciones de conversión a Word: qué hacer con las páginas escaneadas y rango opcional.
 
-Sin páginas escaneadas solo se pide el rango. Con páginas escaneadas se ofrecen dos caminos
+Siempre hay un selector visual de páginas junto al campo de rango. Sin páginas escaneadas solo se pide el rango. Con páginas escaneadas se ofrecen dos caminos
 claros (convertir a texto con OCR o dejarlas como imagen) y, si se elige OCR, una cuadrícula de
 miniaturas para destildar las páginas que deben quedar como imagen (cédulas, fotos, capturas).
 "Forzar OCR en todas las páginas" vive en "Opciones avanzadas", colapsado por defecto.
@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -28,11 +29,16 @@ from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfEnginePort
 from domain.errors import FolioError
 from domain.ocr_selection import OcrMode
-from domain.page_range import parse_page_ranges
+from domain.page_range import format_page_selection, parse_page_ranges
 from ui import strings_es
 from ui.validators import page_range_validator
 from ui.dialogs.word_choice import WordChoice
+from ui.widgets.page_picker_widget import PagePickerWidget, initial_selection
 from ui.widgets.scanned_pages_picker import ScannedPagesPicker
+
+
+SCANNED_LIST_MIN_HEIGHT = 110
+SCREEN_MARGIN_PX = 80
 
 
 class WordOptionsDialog(QDialog):
@@ -47,6 +53,7 @@ class WordOptionsDialog(QDialog):
         *,
         engine: PdfEnginePort | None = None,
         source: Path | None = None,
+        initial_pages: Sequence[int] = (),
         catalog: MessageCatalog | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -54,11 +61,10 @@ class WordOptionsDialog(QDialog):
         text = strings_es.WordDialog
         self._total = total_pages
         self._scanned = sorted(set(scanned_pages))
-        self._ready = False
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
-        self.setMinimumWidth(560 if self._scanned else 420)
+        self.setMinimumWidth(520)
 
         layout = QVBoxLayout(self)
 
@@ -71,6 +77,13 @@ class WordOptionsDialog(QDialog):
         hint = QLabel(strings_es.RangeDialog.TOTAL_HINT.format(total=total_pages))
         hint.setObjectName("hintText")
         layout.addWidget(hint)
+        chosen = initial_selection(initial_pages, total_pages)
+        if chosen:
+            self.range_edit.setText(format_page_selection(chosen, total_pages))
+        # Único elemento que crece al estirar el diálogo: el resto queda compacto y agrupado.
+        self.page_picker = PagePickerWidget(total_pages, engine, source, chosen)
+        self.page_picker.bind_line_edit(self.range_edit)
+        layout.addWidget(self.page_picker, 1)
         self.error_label = QLabel()
         self.error_label.setObjectName("errorText")
         self.error_label.setWordWrap(True)
@@ -95,10 +108,8 @@ class WordOptionsDialog(QDialog):
             layout.addWidget(self.ocr_radio)
             layout.addWidget(self.keep_radio)
             self.picker = ScannedPagesPicker(engine, source, self._scanned)
-            layout.addWidget(self.picker, 1)
-            # Sin selector visible, el hueco sobrante lo absorbe este espaciador (stretch 0 solo
-            # recibe espacio cuando el selector, con stretch 1, está oculto).
-            layout.addStretch(0)
+            self.picker.list.setMinimumHeight(SCANNED_LIST_MIN_HEIGHT)
+            layout.addWidget(self.picker)
             self._group.buttonToggled.connect(lambda *_: self._refresh_state())
             self.range_edit.textChanged.connect(lambda _text: self._on_range_changed())
 
@@ -137,8 +148,9 @@ class WordOptionsDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
         self.force_check.toggled.connect(lambda _checked: self._refresh_state())
+        self._on_range_changed()
         self._refresh_state()
-        self._ready = True  # a partir de aquí, cambiar de opción reajusta la altura
+        self._fit_to_screen()
 
     # -- resultado ----------------------------------------------------------------------------
 
@@ -188,12 +200,12 @@ class WordOptionsDialog(QDialog):
         super().done(result)
 
     def _stop_thumbnails(self) -> None:
+        self.page_picker.shutdown()
         if self.picker is not None:
             self.picker.shutdown()
 
     def _toggle_advanced(self, expanded: bool) -> None:
         self.advanced_box.setVisible(expanded)
-        self._fit_height()
         self.advanced_toggle.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
@@ -222,13 +234,13 @@ class WordOptionsDialog(QDialog):
         self.keep_radio.setEnabled(not forced)
         self.picker.setEnabled(not forced)
         self.picker.setVisible(self.ocr_radio.isChecked())
-        self._fit_height()
 
-    def _fit_height(self) -> None:
-        """Encoge o agranda la ventana a su contenido (sin huecos al ocultar el selector)."""
-        if not self._ready:
+    def _fit_to_screen(self) -> None:
+        """Abre con el tamaño natural, sin pasar del alto disponible de la pantalla."""
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
             return
-        layout = self.layout()
-        if layout is not None:
-            layout.activate()
-        self.resize(self.width(), self.sizeHint().height())
+        limit = screen.availableGeometry().height() - SCREEN_MARGIN_PX
+        hint = self.sizeHint()
+        if hint.height() > limit:
+            self.resize(hint.width(), max(self.minimumSizeHint().height(), limit))

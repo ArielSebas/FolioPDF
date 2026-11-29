@@ -869,3 +869,28 @@ QLabel#shortcutKey {
 QLabel#shortcutAction {
     color: #334155;
 }
+
+QListWidget#pagePicker {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    outline: none;
+}
+
+QListWidget#pagePicker::item {
+    margin: 1px;
+    padding: 3px;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    color: #334155;
+}
+
+QListWidget#pagePicker::item:hover {
+    background-color: #e2e8f0;
+}
+
+QListWidget#pagePicker::item:selected {
+    background-color: #ffffff;
+    border: 2px solid #1d4ed8;
+    color: #1d4ed8;
+}

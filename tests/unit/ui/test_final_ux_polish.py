@@ -81,17 +81,17 @@ def test_shortcut_categories_are_headings_and_keys_are_badges(qtbot: QtBot) -> N
         "Visor y zoom",
         "Búsqueda",
         "Miniaturas y selección",
-        "Unir PDFs",
+        "Unir e Imágenes a PDF",
     ]
     assert all(label.objectName() == "shortcutGroup" for label in dialog.group_labels)
     assert all(label.objectName() == "shortcutKey" for label in dialog.key_labels)
     assert all(row.objectName() == "shortcutRow" for row in dialog.rows)
     assert len(dialog.rows) == len(dialog.key_labels) == len(dialog.action_labels)
-    merge = dict(strings_es.Shortcuts.GROUPS)["Unir PDFs"]
+    merge = dict(strings_es.Shortcuts.GROUPS)["Unir e Imágenes a PDF"]
     keys = [k for k, _action in merge]
     assert {"Ctrl + clic", "Shift + clic", "Supr  /  Backspace"} <= set(keys)
     text = "\n".join(label.text() for label in dialog.action_labels)
-    assert "Quitar de la lista los PDFs seleccionados" in text
+    assert "Quitar de la lista los archivos seleccionados" in text
 
 
 def test_stylesheet_styles_shortcut_headings_rows_and_keys() -> None:
@@ -340,7 +340,7 @@ def test_reordering_cards_still_works_with_multi_selection(qtbot: QtBot) -> None
     assert widget.target_row_for(QPoint(rect.right() - 2, rect.center().y())) == 1
 
 
-def test_internal_drop_moves_the_pressed_card_even_with_several_selected(qtbot: QtBot) -> None:
+def test_internal_drop_moves_every_selected_card_as_a_block(qtbot: QtBot) -> None:
     tab = _tab(qtbot, 4)
     widget = tab.list_widget
     widget.item(0).setSelected(True)
@@ -349,7 +349,7 @@ def test_internal_drop_moves_the_pressed_card_even_with_several_selected(qtbot: 
     assert widget.currentRow() == 0
     target = widget.visualItemRect(widget.item(3))
     widget._drop_internal(_internal_drop(QPoint(target.right() - 2, target.center().y())))
-    assert _names(widget) == ["b.pdf", "c.pdf", "d.pdf", "a.pdf"]
+    assert _names(widget) == ["c.pdf", "d.pdf", "a.pdf", "b.pdf"]
 
 
 def _internal_drop(position: QPoint) -> QDropEvent:

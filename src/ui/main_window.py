@@ -389,6 +389,8 @@ class MainWindow(QMainWindow):
         if isinstance(entries, tuple):
             toc = [entry for entry in entries if isinstance(entry, TocEntry)]
             self.side_panels.toc_panel.set_entries(toc)
+            if self.viewer is not None and self.viewer.has_document():
+                self.side_panels.toc_panel.highlight_page(self.viewer.current_page)
 
     def _on_document_loaded(self, total: int, sizes: list[tuple[float, float]]) -> None:
         if self.text_service is not None and self._document_path is not None:
@@ -404,6 +406,10 @@ class MainWindow(QMainWindow):
             self.splitter.restore()
         if self.viewer is not None:
             self.viewer.go_to_page(page)
+
+    def selected_thumbnail_pages(self) -> list[int]:
+        """Páginas (base 0) marcadas en el panel de miniaturas del visor."""
+        return self.thumbnails.selected_rows() if self.thumbnails is not None else []
 
     def _on_thumbnail_selection(self, rows: list[int]) -> None:
         """Escribe en «Páginas:» la selección de miniaturas, en forma compacta ("1-3, 5-6")."""
@@ -430,6 +436,8 @@ class MainWindow(QMainWindow):
             self.home_tab.set_page_state(page, self.viewer.total_pages)
         if self.thumbnails is not None:
             self.thumbnails.set_current_page(page)
+        # Solo resalta la entrada del índice: no navega, así que no hay bucle con page_requested.
+        self.side_panels.toc_panel.highlight_page(page)
 
     def _on_viewer_failed(self, error: object) -> None:
         folio_error = error if isinstance(error, FolioError) else UnexpectedError()

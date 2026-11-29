@@ -126,3 +126,18 @@ def move_item[T](items: Sequence[T], from_index: int, to_index: int) -> list[T]:
     result = list(items)
     result.insert(to_index, result.pop(from_index))
     return result
+
+def move_block[T](items: Sequence[T], rows: Sequence[int], insert_before: int) -> list[T]:
+    """Mueve juntos los elementos de ``rows`` (en su orden relativo original) para que queden
+    donde estaba la posición ``insert_before`` de la lista original (0 a ``len(items)``).
+    Devuelve una permutación nueva; ``rows`` vacío la deja igual."""
+    size = len(items)
+    chosen = sorted(set(rows))
+    if any(not 0 <= row < size for row in chosen):
+        raise IndexError(f"filas fuera de rango: {chosen}")
+    if not 0 <= insert_before <= size:
+        raise IndexError(f"insert_before fuera de rango: {insert_before}")
+    moved = [items[row] for row in chosen]
+    rest = [item for index, item in enumerate(items) if index not in set(chosen)]
+    position = insert_before - sum(1 for row in chosen if row < insert_before)
+    return rest[:position] + moved + rest[position:]

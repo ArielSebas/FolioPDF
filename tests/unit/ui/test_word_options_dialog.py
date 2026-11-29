@@ -333,7 +333,8 @@ def test_changing_the_range_renders_only_what_is_missing(qtbot: QtBot) -> None:
     engine = _Engine()
     dialog = make(qtbot, engine=engine)
     picker = picker_of(dialog)
-    assert picker.wait_for_thumbnails()
+    qtbot.wait(300)  # el selector general también pide sus miniaturas, una sola vez
+    assert picker.wait_for_thumbnails() and dialog.page_picker.wait_for_thumbnails()
     before = len(engine.rendered)
     dialog.range_edit.setText("1-3")
     qtbot.wait(300)

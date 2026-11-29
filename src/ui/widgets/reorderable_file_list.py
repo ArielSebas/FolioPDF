@@ -6,12 +6,14 @@ actualiza solo al reordenar.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import (
+    QItemSelectionModel,
+    QMimeData,
     QModelIndex,
     QPersistentModelIndex,
     QPoint,
@@ -21,7 +23,18 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QIcon, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QDrag,
+    QDragEnterEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QIcon,
+    QKeyEvent,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QListView,
@@ -33,9 +46,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from domain.operations import move_item
+from domain.operations import move_block, move_item
 
 PATH_ROLE: Final = Qt.ItemDataRole.UserRole
+_DELETE_KEYS: Final = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+DRAG_MIME: Final = "application/x-foliopdf-rows"
+STACK_OFFSET_PX: Final = 5
+DRAG_BADGE_PX: Final = 24
 
 _CARD_BG: Final = QColor("#FFFFFF")
 _CARD_BORDER: Final = QColor("#CBD5E1")
@@ -123,6 +140,86 @@ class CardDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+@dataclass(frozen=True)
+class DragLayout:
+    """Geometría de la vista previa del arrastre, en píxeles lógicos.
+
+    Todo comparte un único sistema de coordenadas: la tarjeta frontal, las capas traseras (unos
+    px detrás), la insignia con N (centrada en la esquina superior derecha visible de la tarjeta
+    frontal) y el hotspot (centro de la tarjeta frontal, bajo el cursor).
+    """
+
+    canvas: QSize
+    card: QRect
+    layers: tuple[QRect, ...]
+    badge: QRect | None
+    hotspot: QPoint
+
+
+_CARD_INSET: Final = 4  # margen que deja ``CardDelegate`` alrededor del borde de la tarjeta
+
+
+def drag_layout(card: QSize, count: int) -> DragLayout:
+    """Geometría para ``count`` elementos con una tarjeta de tamaño lógico ``card``."""
+    if count <= 1:
+        rect = QRect(QPoint(0, 0), card)
+        return DragLayout(card, rect, (), None, rect.center())
+    half = DRAG_BADGE_PX // 2
+    front = QRect(0, half, card.width(), card.height())
+    depth = min(count, 3) - 1
+    layers = tuple(
+        front.translated(STACK_OFFSET_PX * layer, STACK_OFFSET_PX * layer)
+        for layer in range(depth, 0, -1)  # de la más lejana a la más cercana
+    )
+    corner = QPoint(front.right() - _CARD_INSET + 1, front.top() + _CARD_INSET)
+    badge = QRect(corner.x() - half, corner.y() - half, DRAG_BADGE_PX, DRAG_BADGE_PX)
+    right = max(front.right() + STACK_OFFSET_PX * depth, badge.right())
+    bottom = front.bottom() + STACK_OFFSET_PX * depth
+    canvas = QSize(right + 1, bottom + 1)
+    return DragLayout(canvas, front, layers, badge, front.center())
+
+
+def _logical_size(pixmap: QPixmap) -> QSize:
+    return pixmap.deviceIndependentSize().toSize()
+
+
+def compose_drag_pixmap(card: QPixmap, count: int) -> QPixmap:
+    """Vista previa del arrastre a partir de la tarjeta capturada (con su ``devicePixelRatio``).
+
+    El lienzo se crea en píxeles físicos (lógico × dpr) con el mismo dpr que la tarjeta y se
+    pinta en coordenadas lógicas, así al 125 %, 150 % o 200 % la tarjeta frontal, la pila y la
+    insignia quedan en su sitio (antes la tarjeta salía más pequeña y la insignia flotaba lejos).
+    """
+    if count <= 1:
+        return card
+    dpr = card.devicePixelRatio()
+    layout = drag_layout(_logical_size(card), count)
+    canvas = QPixmap(
+        max(1, round(layout.canvas.width() * dpr)), max(1, round(layout.canvas.height() * dpr))
+    )
+    canvas.setDevicePixelRatio(dpr)
+    canvas.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setOpacity(0.92)
+    painter.setPen(QPen(_CARD_BORDER, 1))
+    painter.setBrush(_CARD_BG)
+    for rect in layout.layers:
+        inset = _CARD_INSET
+        painter.drawRoundedRect(QRectF(rect.adjusted(inset, inset, -inset, -inset)), 6, 6)
+    painter.drawPixmap(layout.card, card)  # destino lógico: respeta el dpr de la tarjeta
+    painter.setOpacity(1.0)
+    if layout.badge is not None:
+        painter.setPen(QPen(_BADGE_TEXT, 2))
+        painter.setBrush(_ACCENT)
+        painter.drawEllipse(QRectF(layout.badge).adjusted(1, 1, -1, -1))
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(layout.badge, Qt.AlignmentFlag.AlignCenter, str(count))
+    painter.end()
+    return canvas
+
 class ReorderableFileList(QListWidget):
     """El orden de la lista es el orden de la operación.
 
@@ -147,9 +244,10 @@ class ReorderableFileList(QListWidget):
         self.min_items = min_items
         self.max_items = max_items
         self._cards = cards
+        self._drag_rows: list[int] = []
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         if cards is not None:
@@ -227,6 +325,14 @@ class ReorderableFileList(QListWidget):
             self.order_changed.emit()
         return len(rows)
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Supr y Retroceso quitan de la cola los elementos seleccionados (no borran archivos)."""
+        if event.key() in _DELETE_KEYS:
+            self.remove_selected()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def clear_items(self) -> None:
         self.clear()
         self.order_changed.emit()
@@ -250,7 +356,74 @@ class ReorderableFileList(QListWidget):
         self.viewport().update()
         self.order_changed.emit()
 
+    def move_rows(self, rows: Sequence[int], insert_before: int) -> None:
+        """Mueve juntos los elementos de ``rows`` a la posición ``insert_before`` (de la lista
+        original), conservando su orden relativo (``domain.operations.move_block``). Los
+        elementos movidos quedan seleccionados y se renumeran las insignias."""
+        chosen = sorted({row for row in rows if 0 <= row < self.count()})
+        if not chosen:
+            return
+        items = [self.item(row) for row in range(self.count())]
+        moved = [items[row] for row in chosen]
+        ordered = move_block(items, chosen, max(0, min(insert_before, len(items))))
+        if ordered == items:
+            return
+        self.blockSignals(True)
+        while self.count():
+            self.takeItem(0)
+        for item in ordered:
+            self.addItem(item)
+        self.clearSelection()
+        for item in moved:
+            item.setSelected(True)
+        self.setCurrentItem(moved[0], QItemSelectionModel.SelectionFlag.NoUpdate)
+        self.blockSignals(False)
+        self.viewport().update()
+        self.itemSelectionChanged.emit()
+        self.order_changed.emit()
+
     # -- arrastrar y soltar --------------------------------------------------------------------
+    def drag_rows(self) -> list[int]:
+        """Filas que viajan en un arrastre: la selección (o, si no hay, la fila actual)."""
+        rows = sorted(self.row(item) for item in self.selectedItems())
+        if not rows and self.currentRow() >= 0:
+            rows = [self.currentRow()]
+        return rows
+
+    def build_drag_pixmap(self, rows: Sequence[int]) -> QPixmap:
+        """Vista previa compacta del arrastre: una tarjeta, o varias apiladas con un número.
+
+        Con una sola fila es la tarjeta tal cual. Con N > 1 se dibuja la primera tarjeta
+        seleccionada (menor índice) sobre
+        dos capas desplazadas y una insignia circular azul con N; así no aparecen huecos entre
+        tarjetas separadas aunque la selección no sea contigua.
+        """
+        count = len(rows)
+        if count == 0:
+            return QPixmap()
+        # Al frente va siempre el primero de la selección según el orden de la lista, aunque
+        # el arrastre empiece desde otra tarjeta: así la pila coincide con el bloque que cae.
+        main_row = min(rows)
+        card = self.viewport().grab(self.visualRect(self.indexFromItem(self.item(main_row))))
+        return compose_drag_pixmap(card, count)
+
+    def startDrag(self, supportedActions: Qt.DropAction) -> None:
+        rows = self.drag_rows()
+        if not rows:
+            return
+        self._drag_rows = rows
+        pixmap = self.build_drag_pixmap(rows)
+        mime = QMimeData()
+        mime.setData(DRAG_MIME, b",".join(str(row).encode() for row in rows))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(pixmap)
+        # El hotspot va en píxeles lógicos (independientes del escalado de Windows), en el centro
+        # de la tarjeta frontal.
+        card = self.visualRect(self.indexFromItem(self.item(min(rows)))).size()
+        drag.setHotSpot(drag_layout(card, len(rows)).hotspot)
+        drag.exec(Qt.DropAction.MoveAction)
+        self._drag_rows = []
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls() or event.source() is self:
@@ -300,13 +473,14 @@ class ReorderableFileList(QListWidget):
         return self.count()
 
     def _drop_internal(self, event: QDropEvent) -> None:
-        source_row = self.currentRow()
-        # Se atiende el movimiento aquí; "ignorar" evita que Qt borre el elemento de origen.
+        # Se atiende el movimiento aquí; "ignorar" evita que Qt borre los elementos de origen.
         event.setDropAction(Qt.DropAction.IgnoreAction)
         event.accept()
-        if source_row < 0 or self.count() == 0:
+        self.drop_selection_at(event.position().toPoint())
+
+    def drop_selection_at(self, position: QPoint) -> None:
+        """Mueve como un bloque los elementos arrastrados a donde se soltó el cursor."""
+        rows = self._drag_rows or self.drag_rows()
+        if not rows or self.count() == 0:
             return
-        insert_before = self.target_row_for(event.position().toPoint())
-        destination = insert_before - 1 if insert_before > source_row else insert_before
-        destination = max(0, min(destination, self.count() - 1))
-        self.move_to(source_row, destination)
+        self.move_rows(rows, self.target_row_for(position))

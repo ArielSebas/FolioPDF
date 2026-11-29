@@ -16,6 +16,7 @@ from domain.errors import (
     DestinationExistsError,
     DestinationIsSourceError,
     EmptyRange,
+    InvertedRange,
     NoScannedPagesError,
     OcrPageError,
     OcrUnavailableError,
@@ -443,6 +444,57 @@ def test_searchable_destination_rules() -> None:
     _search(env, overwrite=True)
     assert PDF_OUT in env.files.files
 
+
+# --- MakeSearchablePdf con rango de páginas ----------------------------------------------------------
+def test_searchable_range_default_is_all_pages() -> None:
+    assert SearchableRequest(SRC, PDF_OUT).range_text is None
+
+
+def test_searchable_with_a_range_runs_ocr_only_on_those_pages_and_keeps_every_page() -> None:
+    env = Env([S, S, S, S, S])
+    result = _search(env, range_text="2-3")
+    pages = env.pages(PDF_OUT)
+    assert env.ocr_pages_calls() == [1, 2]  # índices base 0 del PDF, no posiciones del rango
+    assert [p.label for p in pages] == ["p1", "p2", "p3", "p4", "p5"]  # total y orden originales
+    assert [p.has_text_layer for p in pages] == [False, True, True, False, False]
+    originals = env.pages(SRC)
+    assert [pages[i] for i in (0, 3, 4)] == [originals[i] for i in (0, 3, 4)]  # copiadas tal cual
+    assert result.page_counts == (5,)  # type: ignore[attr-defined]
+    assert env.files.files[SRC] == env.original[SRC]
+    assert env.files.leftover_temps() == []
+
+
+def test_searchable_range_ignores_scanned_pages_outside_it_and_text_pages_inside() -> None:
+    env = Env([S, T, S, S, E])
+    _search(env, range_text="2,4")
+    assert env.ocr_pages_calls() == [3]  # la 2 es de texto; la 1, 3 y 5 quedan fuera del rango
+    assert [p.has_text_layer for p in env.pages(PDF_OUT)] == [False, False, False, True, False]
+
+
+def test_searchable_range_without_scanned_pages_asks_before_doing_anything() -> None:
+    env = Env([S, T, S])
+    with pytest.raises(NoScannedPagesError):
+        _search(env, range_text="2")  # solo hay escaneadas fuera del rango
+    assert env.log.names("ocr.") == []
+    env.no_output(PDF_OUT)
+    _search(env, range_text="2", continue_without_scanned=True)
+    assert env.pages(PDF_OUT) == env.pages(SRC)
+
+
+@pytest.mark.parametrize("range_text", ["4", "0", "1-9", "3-1"])
+def test_searchable_invalid_range_fails_before_ocr_and_writes_nothing(range_text: str) -> None:
+    env = Env([S, S, S])
+    with pytest.raises((PageOutOfBounds, InvertedRange)):
+        _search(env, range_text=range_text)
+    assert env.log.names("ocr.") == []
+    env.no_output(PDF_OUT)
+
+
+def test_searchable_range_only_classifies_and_recognizes_the_chosen_pages() -> None:
+    env = Env([S, S, S, S])
+    _search(env, range_text="3")
+    assert env.ocr_pages_calls() == [2]
+    assert len(env.ocr.page_calls) == 1
 
 # --- Mensajes de aviso ------------------------------------------------------------------------------
 

@@ -124,7 +124,7 @@ def test_shortcuts_dialog_lists_every_shortcut_in_three_groups(qtbot: QtBot) -> 
         "Visor y zoom",
         "Búsqueda",
         "Miniaturas y selección",
-        "Unir PDFs",
+        "Unir e Imágenes a PDF",
     ]
     text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
     expected = [
@@ -132,6 +132,7 @@ def test_shortcuts_dialog_lists_every_shortcut_in_three_groups(qtbot: QtBot) -> 
         "Ctrl++  (o Ctrl+=)",
         "Ctrl+-",
         "Ctrl + rueda del ratón",
+        "Clic central + mover",
         "Ctrl+F",
         "F3  /  Shift+F3",
         "Esc",

@@ -1,13 +1,14 @@
 """Implementación de ``Dialogs`` con los diálogos reales de Qt."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfEnginePort
+from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
 from ui import strings_es
@@ -18,6 +19,8 @@ from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
 from ui.dialogs.range_preview_dialog import PreviewMode, RangePreviewDialog
+from ui.dialogs.searchable_choice import SearchableChoice
+from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
@@ -42,8 +45,12 @@ class QtDialogs:
         max_image_side_px: int | None = None,
         max_images: int = DEFAULT_MAX_IMAGES,
         pdf_engine: PdfEnginePort | None = None,
+        selected_pages: Callable[[], Sequence[int]] | None = None,
+        document_path: Callable[[], Path | None] | None = None,
     ) -> None:
         self._parent = parent
+        self._selected_pages = selected_pages
+        self._document_path = document_path
         self._engine = pdf_engine
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._max_side = max_image_side_px
@@ -106,6 +113,7 @@ class QtDialogs:
             scanned_pages,
             engine=self._engine,
             source=source,
+            initial_pages=self._initial_pages(),
             catalog=self._catalog,
             parent=self._parent,
         )
@@ -115,21 +123,42 @@ class QtDialogs:
             _dispose(dialog)
 
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None:
-        if self._max_side is None:
-            dialog = ImageExportDialog(total_pages, catalog=self._catalog, parent=self._parent)
-        else:
-            dialog = ImageExportDialog(
-                total_pages,
-                max_side_px=self._max_side,
-                catalog=self._catalog,
-                parent=self._parent,
-            )
+        dialog = ImageExportDialog(
+            total_pages,
+            max_side_px=self._max_side if self._max_side is not None else DEFAULT_MAX_IMAGE_SIDE_PX,
+            engine=self._engine,
+            source=self._current_source(),
+            initial_pages=self._initial_pages(),
+            catalog=self._catalog,
+            parent=self._parent,
+        )
         try:
             if not dialog.exec():
                 return None
             return dialog.options(), dialog.range_text() or None
         finally:
             _dispose(dialog)
+
+    def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None:
+        dialog = SearchableOptionsDialog(
+            total_pages,
+            engine=self._engine,
+            source=source,
+            initial_pages=self._initial_pages(),
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        try:
+            return dialog.choice() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def _initial_pages(self) -> Sequence[int]:
+        """Páginas elegidas en el panel de miniaturas al abrir el diálogo (base 0)."""
+        return self._selected_pages() if self._selected_pages is not None else ()
+
+    def _current_source(self) -> Path | None:
+        return self._document_path() if self._document_path is not None else None
 
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice:
         dialog = ConflictDialog(file_name, alternative, self._parent)

@@ -1,7 +1,7 @@
-"""Pestaña "Convertir": Word, imágenes, PDF buscable."""
+"""Pestaña "Convertir": Word, detectar texto (escaneados), imágenes."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from ui import strings_es
@@ -24,13 +24,18 @@ class ConvertTab(QWidget):
         self.from_images_button = RibbonToolButton(ribbon.FROM_IMAGES, "from_images")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
-        for button in (
+        buttons = (
             self.to_word_button,
             self.make_searchable_button,
             self.to_images_button,
             self.from_images_button,
-        ):
-            layout.addWidget(button)
+        )
+        # «Detectar texto (escaneados)» va en 2 líneas: todos reservan el mismo alto para que
+        # los 4 iconos queden nivelados (Qt dibuja el icono arriba y centra el texto debajo).
+        lines = max(button.text().count("\n") + 1 for button in buttons)
+        for button in buttons:
+            button.reserve_label_lines(lines)
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addStretch(1)
 
         self.to_word_button.clicked.connect(self.to_word_requested)

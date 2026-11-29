@@ -1,6 +1,9 @@
 """Opciones de exportación a imágenes: formato, calidad, calidad JPG y rango opcional."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -13,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.messages_es import MessageCatalog
+from application.ports.pdf_engine import PdfEnginePort
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.errors import FolioError
 from domain.images import (
@@ -23,9 +27,10 @@ from domain.images import (
     ImageFormat,
     ImageQuality,
 )
-from domain.page_range import parse_page_ranges
+from domain.page_range import format_page_selection, parse_page_ranges
 from ui import strings_es
 from ui.validators import page_range_validator
+from ui.widgets.page_picker_widget import PagePickerWidget, initial_selection
 
 
 class ImageExportDialog(QDialog):
@@ -36,6 +41,9 @@ class ImageExportDialog(QDialog):
         total_pages: int,
         *,
         max_side_px: int = DEFAULT_MAX_IMAGE_SIDE_PX,
+        engine: PdfEnginePort | None = None,
+        source: Path | None = None,
+        initial_pages: Sequence[int] = (),
         catalog: MessageCatalog | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -46,6 +54,7 @@ class ImageExportDialog(QDialog):
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
+        self.setMinimumWidth(480)
 
         self.format_combo = QComboBox()
         self.format_combo.addItem(text.FORMAT_PNG, ImageFormat.PNG)
@@ -87,6 +96,13 @@ class ImageExportDialog(QDialog):
         hint = QLabel(strings_es.RangeDialog.TOTAL_HINT.format(total=total_pages))
         hint.setObjectName("hintText")
         layout.addWidget(hint)
+        chosen = initial_selection(initial_pages, total_pages)
+        if chosen:
+            self.range_edit.setText(format_page_selection(chosen, total_pages))
+        # Único elemento que crece al estirar el diálogo: los controles quedan agrupados.
+        self.page_picker = PagePickerWidget(total_pages, engine, source, chosen)
+        self.page_picker.bind_line_edit(self.range_edit)
+        layout.addWidget(self.page_picker, 1)
         layout.addWidget(self.error_label)
 
         self.buttons = QDialogButtonBox(
@@ -129,7 +145,12 @@ class ImageExportDialog(QDialog):
                 self.error_label.setText(self._catalog.message_for(error))
                 return
         self.error_label.clear()
+        self.page_picker.shutdown()
         super().accept()
+
+    def done(self, result: int) -> None:
+        self.page_picker.shutdown()
+        super().done(result)
 
     def _refresh_jpg_state(self) -> None:
         is_jpg = self.image_format() is ImageFormat.JPG

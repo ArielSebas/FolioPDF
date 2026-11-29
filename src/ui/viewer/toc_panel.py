@@ -4,7 +4,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final, NamedTuple
 
-from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QModelIndex,
+    QPersistentModelIndex,
+    QRect,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -161,6 +169,7 @@ class TocPanel(QWidget):
         self._stack.addWidget(self.tree)
         self._stack.addWidget(self.empty_label)
         self._stack.setCurrentIndex(_EMPTY_PAGE)
+        self._flat: list[tuple[int, QTreeWidgetItem]] = []  # (página base 1, ítem) en orden del árbol
         self.tree.itemClicked.connect(self._on_item)
         self.tree.itemActivated.connect(self._on_item)
 
@@ -178,6 +187,7 @@ class TocPanel(QWidget):
         self.tree.setUpdatesEnabled(False)
         try:
             self.tree.clear()
+            self._flat = []
             parents: list[QTreeWidgetItem] = []  # parents[n] = último ítem del nivel n + 1
             for entry in entries:
                 item = QTreeWidgetItem([entry.title])
@@ -190,6 +200,7 @@ class TocPanel(QWidget):
                 else:
                     self.tree.addTopLevelItem(item)
                 parents.append(item)
+                self._flat.append((entry.page_index + 1, item))
             self.tree.expandToDepth(0)
         finally:
             self.tree.setUpdatesEnabled(True)
@@ -197,6 +208,44 @@ class TocPanel(QWidget):
 
     def clear(self) -> None:
         self.set_entries(())
+
+    def highlight_page(self, page: int) -> None:
+        """Resalta la última entrada (en orden del árbol) cuya página sea <= ``page`` (base 1).
+
+        Solo marca la selección y desplaza el árbol hasta ella: no emite ``page_requested`` ni
+        mueve el documento, así que el visor puede llamarlo sin provocar bucles. Si la entrada
+        marcada ya tiene la misma página que la candidata se conserva (p. ej. la que se acaba de
+        pulsar). Sin ninguna entrada anterior, quita la selección.
+        """
+        best: QTreeWidgetItem | None = None
+        for entry_page, item in self._flat:
+            if entry_page <= page:
+                best = item
+        current = self.tree.currentItem()
+        if best is not None and current is not None and current is not best:
+            current_page = current.data(0, _PAGE_ROLE)
+            best_page = best.data(0, _PAGE_ROLE)
+            if current_page == best_page and current_page <= page:
+                best = current
+        blocker = QSignalBlocker(self.tree)
+        try:
+            if best is None:
+                self.tree.setCurrentIndex(QModelIndex())
+                self.tree.clearSelection()
+                return
+            ancestor = best.parent()
+            while ancestor is not None:
+                ancestor.setExpanded(True)
+                ancestor = ancestor.parent()
+            self.tree.setCurrentItem(best)
+            self.tree.scrollToItem(best, QAbstractItemView.ScrollHint.EnsureVisible)
+        finally:
+            blocker.unblock()
+
+    def highlighted_title(self) -> str | None:
+        """Título de la entrada resaltada (para pruebas y accesibilidad)."""
+        item = self.tree.currentItem()
+        return item.text(0) if item is not None and item.isSelected() else None
 
     def _on_item(self, item: QTreeWidgetItem, _column: int = 0) -> None:
         page = item.data(0, _PAGE_ROLE)
