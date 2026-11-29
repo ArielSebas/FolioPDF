@@ -21,7 +21,13 @@ def test_ui_marker_is_applied(request: pytest.FixtureRequest) -> None:
 
 
 def test_ribbon_tabs_have_exact_labels_in_order() -> None:
-    assert strings_es.Ribbon.TABS == ("Inicio / Ver", "Unir", "Cortar y Organizar", "Convertir")
+    assert strings_es.Ribbon.TABS == (
+        "Inicio / Ver",
+        "Unir",
+        "Cortar y Organizar",
+        "Convertir",
+        "Herramientas",
+    )
 
 
 @pytest.mark.parametrize("tool", strings_es.Ribbon.TOOLS, ids=lambda tool: tool.label)

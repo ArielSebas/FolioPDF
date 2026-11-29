@@ -265,6 +265,9 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.INVALID_JPG_QUALITY: _invalid_jpg_quality,
     ErrorCode.INVALID_PAGE_INPUT: _invalid_page_input,
     ErrorCode.INVALID_IMAGE_COUNT: _invalid_image_count,
+    ErrorCode.INVALID_COMPRESSION_LEVEL: _constant(
+        "El nivel de compresión elegido no es válido. Elige Ligera, Equilibrada o Máxima."
+    ),
     ErrorCode.CLIPBOARD_FAILED: _constant(
         "No se pudo copiar el mensaje al portapapeles. Inténtalo de nuevo o escríbelo a mano."
     ),

@@ -62,7 +62,7 @@ def test_about_button_emits_and_opens_the_dialog(qtbot: QtBot, monkeypatch: pyte
     assert shown == ["Acerca de FolioPDF"]
 
 
-@pytest.mark.parametrize("index", range(4))
+@pytest.mark.parametrize("index", range(5))
 @pytest.mark.parametrize("with_document", [False, True])
 def test_about_button_does_not_widen_the_window_nor_clip_the_ribbon(
     qtbot: QtBot, index: int, with_document: bool

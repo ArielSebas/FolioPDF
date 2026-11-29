@@ -327,7 +327,7 @@ def test_minimum_width_fits_every_ribbon_label_and_keeps_feedback_visible(
     window.resize(window.minimumSize())
     qtbot.wait(20)
     assert window.minimumWidth() <= MAX_MIN_WINDOW_WIDTH
-    for tab in (window.home_tab, window.merge_tab, window.organize_tab, window.convert_tab):
+    for tab in (window.home_tab, window.merge_tab, window.organize_tab, window.convert_tab, window.tools_tab):
         window.ribbon.setCurrentWidget(tab)
         qtbot.wait(10)
         squeezed = [

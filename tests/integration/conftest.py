@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from application.cancellation import ThreadingCancellationToken
+from application.use_cases.compress_pdf import CompressPdfUseCase
 from application.use_cases.convert_to_word import ConvertToWord
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages
@@ -83,6 +84,7 @@ class RealEnv:
         self.delete = DeletePages(validator, self.engine, self.files, self.config)
         self.split = SplitPdf(validator, self.engine, self.files, self.config)
         self.rotate = RotatePages(validator, self.engine, self.files, self.config)
+        self.compress = CompressPdfUseCase(validator, self.engine, self.files, self.config)
         self.word = ConvertToWord(
             validator, self.engine, self.ocr, self.docx, self.files, self.config
         )

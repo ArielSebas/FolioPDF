@@ -10,6 +10,7 @@ from typing import Protocol
 from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.progress import ProgressCallback
+from domain.compression import CompressionLevel
 from domain.scan_policy import PageMetrics
 from domain.text_search import MAX_SEARCH_MATCHES, SearchResult
 from domain.toc import TocEntry
@@ -105,6 +106,23 @@ class PdfEnginePort(Protocol):
         token: CancellationToken,
         style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None: ...
+
+    def compress(
+        self,
+        source: Path,
+        dest: Path,
+        level: CompressionLevel,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe en ``dest`` una versión optimizada de ``source`` sin rasterizar páginas.
+
+        Conserva texto, enlaces e índice. Si el resultado no pesara menos que el original,
+        deja en ``dest`` una copia fiel del original: nunca entrega un archivo más pesado.
+        Comprueba ``token`` entre pasos y nunca modifica ``source``.
+        """
+        ...
+
     def search_text(
         self,
         doc: PdfDocumentHandle,

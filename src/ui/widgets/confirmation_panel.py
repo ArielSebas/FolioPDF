@@ -57,6 +57,8 @@ class ConfirmationPanel(QFrame):
         self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_button.setAutoRaise(True)
         self.summary_label = QLabel()
+        self.summary_label.setObjectName("confirmationSummary")
+        self.summary_label.setWordWrap(True)
         self.path_caption = QLabel()
         self.path_label = QLabel()
         self.path_label.setObjectName("confirmationPath")
@@ -110,10 +112,14 @@ class ConfirmationPanel(QFrame):
         return self._outputs[0].parent if self._outputs else None
 
     def show_result(
-        self, outputs: Sequence[Path], notices: Sequence[ResultNotice] = ()
+        self,
+        outputs: Sequence[Path],
+        notices: Sequence[ResultNotice] = (),
+        summary: str | None = None,
     ) -> None:
         """Muestra el panel con el resultado: ruta completa del archivo, o de la carpeta si
-        se crearon varios (req. 16.1, 16.2, 16.5)."""
+        se crearon varios (req. 16.1, 16.2, 16.5). ``summary`` (opcional) es un texto breve
+        sobre lo ocurrido, por ejemplo el ahorro al comprimir."""
         if not outputs:
             return
         text = strings_es.Confirmation
@@ -123,14 +129,14 @@ class ConfirmationPanel(QFrame):
         self.open_file_button.setEnabled(single)
         self.open_folder_button.setEnabled(True)
         if single:
-            self.summary_label.clear()
+            self.summary_label.setText(summary or "")
             self.path_caption.setText(text.PATH_LABEL)
             self.path_label.setText(str(self._outputs[0]))
         else:
             self.summary_label.setText(text.FILES_COUNT.format(count=len(self._outputs)))
             self.path_caption.setText(text.FOLDER_LABEL)
             self.path_label.setText(str(self._outputs[0].parent))
-        self.summary_label.setVisible(not single)
+        self.summary_label.setVisible(bool(summary) if single else True)
         self.notices_label.setText("\n".join(self._catalog.notice_message(n) for n in notices))
         self.notices_label.setVisible(bool(notices))
         self.message_label.clear()

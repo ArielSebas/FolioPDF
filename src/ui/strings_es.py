@@ -34,7 +34,8 @@ class Ribbon:
     TAB_MERGE: Final = "Unir"
     TAB_ORGANIZE: Final = "Cortar y Organizar"
     TAB_CONVERT: Final = "Convertir"
-    TABS: Final = (TAB_HOME, TAB_MERGE, TAB_ORGANIZE, TAB_CONVERT)
+    TAB_TOOLS: Final = "Herramientas"
+    TABS: Final = (TAB_HOME, TAB_MERGE, TAB_ORGANIZE, TAB_CONVERT, TAB_TOOLS)
 
     FEEDBACK: Final = ToolText("Sugerencias", "Cuéntanos una idea o un problema")
     ABOUT: Final = ToolText("?", "Acerca de FolioPDF")
@@ -82,6 +83,9 @@ class Ribbon:
     TO_IMAGES: Final = ToolText("PDF a imágenes", "Guarda cada página como imagen PNG o JPG")
     FROM_IMAGES: Final = ToolText("Imágenes a PDF", "Crea un PDF a partir de imágenes PNG o JPG")
 
+    COMPRESS: Final = ToolText(
+        "Comprimir PDF", "Reduce el peso del PDF para enviarlo por correo o WhatsApp"
+    )
     SYMBOL_PREVIOUS: Final = "‹"
     SYMBOL_NEXT: Final = "›"
     SYMBOL_ZOOM_OUT: Final = "−"
@@ -110,6 +114,7 @@ class Ribbon:
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
+        COMPRESS,
         FEEDBACK,
     )  # fmt: skip
 
@@ -430,6 +435,47 @@ class SearchableDialog:
     CREATE: Final = "Crear PDF"
 
 
+class CompressDialog:
+    """Diálogo «Comprimir PDF» y resumen del resultado."""
+
+    TITLE: Final = "Comprimir PDF"
+    INTRO: Final = "Reduce el peso del PDF para enviarlo por correo, WhatsApp o subirlo a un portal."
+    FILE_INFO: Final = "{name} · {pages} · {size}"
+    PAGES_ONE: Final = "1 página"
+    PAGES_MANY: Final = "{count} páginas"
+    LEVEL_LABEL: Final = "Elige cuánto quieres reducirlo:"
+    LEVEL_LOW: Final = ToolText(
+        "Ligera — máxima calidad",
+        "Ahorro moderado. Ideal para imprimir o para texto y gráficos finos.",
+    )
+    LEVEL_MEDIUM: Final = ToolText(
+        "Equilibrada — recomendada",
+        "Buen ahorro con buena calidad. Ideal para correo, WhatsApp o portales.",
+    )
+    LEVEL_HIGH: Final = ToolText(
+        "Máxima — menor peso",
+        "El menor peso; las fotos pierden algo de calidad. Ideal si hay un límite.",
+    )
+    NOTE: Final = (
+        "Se conserva el texto seleccionable y el índice del documento. "
+        "Tu PDF original no cambia."
+    )
+    COMPRESS: Final = "Comprimir"
+    TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH)
+    # Resumen al terminar (panel de confirmación)
+    SUMMARY_REDUCED: Final = "{original} → {final} (-{percent} %)"
+    SUMMARY_TINY: Final = "{original} → {final} (menos de 1 %)"
+    SUMMARY_SAVED: Final = "Ahorro: {saved}"
+    SUMMARY_ALREADY_OPTIMIZED: Final = (
+        "Este PDF ya estaba optimizado y no se pudo reducir más. "
+        "Se guardó una copia con el mismo peso ({size})."
+    )
+    SIZE_BYTES: Final = "{value} bytes"
+    SIZE_KB: Final = "{value} KB"
+    SIZE_MB: Final = "{value} MB"
+    SIZE_GB: Final = "{value} GB"
+
+
 class ImageExportDialog:
     TITLE: Final = "PDF a imágenes"
     FORMAT_LABEL: Final = "Formato:"
@@ -507,6 +553,7 @@ class FileDialogs:
     SUFFIX_DELETED: Final = "editado"
     SUFFIX_ROTATED: Final = "girado"
     SUFFIX_SEARCHABLE: Final = "copiable"
+    SUFFIX_COMPRESSED: Final = "_comprimido"  # <nombre>_comprimido.pdf
     IMAGES_PDF_NAME: Final = "imágenes"
 
 

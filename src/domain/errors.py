@@ -25,6 +25,7 @@ class ErrorCode(StrEnum):
     INVALID_JPG_QUALITY = "INVALID_JPG_QUALITY"
     INVALID_IMAGE_COUNT = "INVALID_IMAGE_COUNT"
     INVALID_PAGE_INPUT = "INVALID_PAGE_INPUT"
+    INVALID_COMPRESSION_LEVEL = "INVALID_COMPRESSION_LEVEL"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
     FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
@@ -301,6 +302,15 @@ class InvalidPageInputError(DomainError):
         self.total = total
         super().__init__(
             ErrorCode.INVALID_PAGE_INPUT, {"minimum": 1, "maximum": total}
+        )
+
+
+class InvalidCompressionLevelError(DomainError):
+    def __init__(self, value: object) -> None:
+        """``value`` es el nivel rechazado (cualquier tipo); solo se conserva un resumen."""
+        self.value = value
+        super().__init__(
+            ErrorCode.INVALID_COMPRESSION_LEVEL, {"value": repr(value)[:_MAX_ANGLE_REPR_CHARS]}
         )
 
 

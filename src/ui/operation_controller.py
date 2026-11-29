@@ -23,6 +23,7 @@ from application.use_cases.analyze_scanned_pages import (
     ScanAnalysisRequest,
 )
 from application.use_cases.common import OperationResult, range_errors_with_total
+from application.use_cases.compress_pdf import CompressPdfUseCase, CompressRequest
 from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages, PageSelectionRequest
@@ -33,6 +34,7 @@ from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
 from application.use_cases.rotate_pages import RotatePages, RotateRequest
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.split_pdf import SplitPdf, SplitRequest
+from domain.compression import CompressionLevel, CompressionResult
 from domain.errors import ErrorCode, FolioError
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
@@ -40,6 +42,7 @@ from domain.operations import build_delete_plan, build_extract_plan, build_split
 from domain.page_range import parse_page_ranges
 from domain.paths import alternative_name, ensure_extension
 from ui import strings_es
+from ui.compression_text import compression_summary
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
 from ui.dialogs.searchable_choice import SearchableChoice
@@ -78,6 +81,8 @@ class UseCases(Protocol):
     def pdf_to_images(self) -> PdfToImages: ...
     @property
     def images_to_pdf(self) -> ImagesToPdf: ...
+    @property
+    def compress(self) -> CompressPdfUseCase: ...
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,9 @@ class Dialogs(Protocol):
     ) -> WordChoice | None: ...
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
     def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None: ...
+    def compress_options(
+        self, source: Path, total_pages: int, size_bytes: int
+    ) -> CompressionLevel | None: ...
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
     def locked(self, message: str) -> LockedChoice: ...
     def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback: ...
@@ -128,7 +136,7 @@ class _Pending:
 
     kind: OperationKind
     request: Any
-    execute: Callable[[Any, ProgressCallback, CancellationToken], OperationResult]
+    execute: Callable[[Any, ProgressCallback, CancellationToken], object]
 
     def changed(self, **changes: object) -> _Pending:
         return _Pending(self.kind, replace(self.request, **changes), self.execute)
@@ -448,6 +456,29 @@ class OperationController(QObject):
             )
         )
 
+    def compress(self) -> None:
+        """Pide el nivel, el destino (``<nombre>_comprimido.pdf``) y comprime en segundo plano."""
+        source = self._window.document_path
+        if source is None:
+            return
+        size = self._files.stat_input(source).size_bytes
+        level = self._dialogs.compress_options(source, self._window.total_pages, size)
+        if level is None:
+            return
+        destination = self._ask_pdf_destination(
+            source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_COMPRESSED}{_PDF}")
+        )
+        if destination is None:
+            return
+        use_case = self._cases.compress
+        self._start(
+            _Pending(
+                OperationKind.COMPRESS,
+                CompressRequest(source=source, destination=destination, level=level),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
     def feedback(self) -> None:
         self._dialogs.feedback(self._feedback)
 
@@ -560,6 +591,8 @@ class OperationController(QObject):
         self._release_ui()
         if isinstance(result, OperationResult):
             self._window.show_result(result.outputs, result.notices)
+        elif isinstance(result, CompressionResult):
+            self._window.show_result((result.output_path,), (), compression_summary(result))
 
     def _on_cancelled(self, handle: OperationHandle) -> None:
         if handle is not self._current:

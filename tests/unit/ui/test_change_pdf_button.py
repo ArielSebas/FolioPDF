@@ -41,7 +41,13 @@ def make(qtbot: QtBot, picker: _Picker | None = None, *, with_document: bool = T
 
 
 def tabs(window: MainWindow) -> list[object]:
-    return [window.home_tab, window.merge_tab, window.organize_tab, window.convert_tab]
+    return [
+        window.home_tab,
+        window.merge_tab,
+        window.organize_tab,
+        window.convert_tab,
+        window.tools_tab,
+    ]
 
 
 def test_button_is_hidden_without_a_document_and_shown_with_one(qtbot: QtBot) -> None:

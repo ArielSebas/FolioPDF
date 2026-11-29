@@ -25,6 +25,7 @@ from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.ports.pdf_engine import PdfDocumentHandle, PdfInfo, RenderedPage, TextLayerStyle
 from application.progress import ProgressCallback
+from domain.compression import CompressionLevel
 from domain.config import DEFAULT_MAX_RENDER_PIXELS
 from domain.errors import (
     FolioError,
@@ -40,6 +41,7 @@ from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
 from domain.text_search import MAX_SEARCH_MATCHES, SearchMatch, SearchResult
 from domain.toc import TocEntry, normalize_toc
+from infrastructure.pdf.pymupdf_compression import compress_document
 
 STAGE_EXTRACT = "Extrayendo páginas"
 STAGE_MERGE = "Uniendo archivos"
@@ -335,6 +337,21 @@ class PyMuPdfAdapter:
                     document.xref_set_key(page.xref, OCR_MARK_KEY, "true")
                 progress(ProgressUpdate.of(done, total, STAGE_OVERLAY))
             _save(document, dest)
+
+    def compress(
+        self,
+        source: Path,
+        dest: Path,
+        level: CompressionLevel,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Optimiza ``source`` en ``dest`` sin rasterizar páginas (ver ``pymupdf_compression``).
+
+        Abre su propio documento: no usa ni modifica ningún manejador abierto.
+        """
+        with _translated(source.name):
+            compress_document(source, dest, level, progress, token)
 
     # --- Búsqueda e índice -------------------------------------------------------------
 

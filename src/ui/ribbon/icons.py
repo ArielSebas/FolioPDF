@@ -249,6 +249,18 @@ def _keyboard(p: QPainter, ink: QColor, accent: QColor) -> None:
     _line(p, 10, 21, 22, 21)
 
 
+def _compress(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja apretada desde arriba y desde abajo por dos flechas: reducir el peso."""
+    _page(p, ink, 7, 3, 18, 26)
+    p.setPen(_pen(ink, 1.6))
+    _line(p, 11, 16, 21, 16)
+    p.setPen(_pen(accent, 2.0))
+    _line(p, 16, 6, 16, 12)
+    _arrow_head(p, 16, 12.5, 0, 1)
+    _line(p, 16, 26, 16, 20)
+    _arrow_head(p, 16, 19.5, 0, -1)
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
     "pdf_document": _pdf_document,
     "save_rotation": _save_rotation,
@@ -270,6 +282,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "search": _search,
     "keyboard": _keyboard,
     "print": _print,
+    "compress": _compress,
 }
 
 ICON_NAMES: Final = frozenset(_DRAWERS)

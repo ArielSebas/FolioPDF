@@ -38,6 +38,7 @@ from application.ports.pdf_engine import (
 )
 from application.ports.process import ProcessHandle, SubprocessRunnerPort
 from application.progress import ProgressCallback
+from domain.compression import CompressionLevel
 from domain.errors import (
     DestinationLockedError,
     FolioError,
@@ -492,6 +493,7 @@ class FakePdfEngine:
         self.log = log if log is not None else self.files.log
         self.info_overrides: dict[Path, PdfInfo] = {}
         self.opened: list[FakeDocumentHandle] = []
+        self.compress_keeps_original = False
         self.overlaps: list[str] = []
         self._lock = threading.Lock()
         self._busy: dict[int, int] = {}
@@ -628,6 +630,28 @@ class FakePdfEngine:
                 out[index] = replace(out[index], has_text_layer=True)  # idempotente
                 progress(ProgressUpdate.of(done, len(layers), "Añadiendo texto"))
         self.files.write(dest, encode_pages(out))
+
+
+    def compress(
+        self,
+        source: Path,
+        dest: Path,
+        level: CompressionLevel,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe ``dest`` con una fracción del tamaño según el nivel; con ``compress_keeps_original``
+        entrega una copia exacta (PDF que no se puede reducir)."""
+        self.log.add(f"pdf.compress:{level.value}")
+        data = self.files.files[source]
+        for done, stage in enumerate(("Analizando imágenes", "Optimizando imágenes", "Guardando"), start=1):
+            token.raise_if_cancelled()
+            progress(ProgressUpdate.of(done, 3, stage))
+        if self.compress_keeps_original:
+            self.files.write(dest, data)
+        else:
+            keep = {CompressionLevel.LOW: 0.8, CompressionLevel.MEDIUM: 0.5, CompressionLevel.HIGH: 0.25}
+            self.files.write(dest, data[: max(1, int(len(data) * keep[level]))])
 
 
 class _Guard:

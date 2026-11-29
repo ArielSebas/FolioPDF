@@ -24,6 +24,7 @@ class OperationKind(StrEnum):
     MAKE_SEARCHABLE = "MAKE_SEARCHABLE"
     TO_IMAGES = "TO_IMAGES"
     FROM_IMAGES = "FROM_IMAGES"
+    COMPRESS = "COMPRESS"
 
 
 class OcrFallback(StrEnum):

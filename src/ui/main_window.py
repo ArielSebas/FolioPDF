@@ -47,6 +47,7 @@ from ui.ribbon.tab_convert import ConvertTab
 from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
+from ui.ribbon.tab_tools import ToolsTab
 from domain.toc import TocEntry
 from ui.viewer.document_text_service import DocumentTextService
 from ui.viewer.search_bar import SearchBar
@@ -78,6 +79,7 @@ class OperationActions(Protocol):
     def rotate(self, range_text: str, angle: int) -> None: ...
     def to_word(self) -> None: ...
     def make_searchable(self) -> None: ...
+    def compress(self) -> None: ...
     def to_images(self) -> None: ...
     def from_images(self, preselected: Sequence[Path] = ()) -> None: ...
     def feedback(self) -> None: ...
@@ -193,7 +195,10 @@ class MainWindow(QMainWindow):
         self.merge_tab = MergeTab()
         self.organize_tab = SplitOrganizeTab()
         self.convert_tab = ConvertTab()
-        self.ribbon = RibbonWidget(self.home_tab, self.merge_tab, self.organize_tab, self.convert_tab)
+        self.tools_tab = ToolsTab()
+        self.ribbon = RibbonWidget(
+            self.home_tab, self.merge_tab, self.organize_tab, self.convert_tab, self.tools_tab
+        )
         self.ribbon.setObjectName("ribbonTabs")
         ribbon_frame = QFrame()
         ribbon_frame.setObjectName("ribbon")
@@ -546,6 +551,7 @@ class MainWindow(QMainWindow):
         convert.make_searchable_requested.connect(actions.make_searchable)
         convert.to_images_requested.connect(actions.to_images)
         convert.from_images_requested.connect(lambda: actions.from_images())
+        self.tools_tab.compress_requested.connect(actions.compress)
         self.word_options_requested.connect(lambda _path: actions.to_word())
         self.images_dropped.connect(actions.from_images)
         self.ribbon.feedback_requested.connect(actions.feedback)
@@ -574,7 +580,7 @@ class MainWindow(QMainWindow):
         return handled
 
     def _minimum_width(self) -> int:
-        tabs = (self.home_tab, self.merge_tab, self.organize_tab, self.convert_tab)
+        tabs = (self.home_tab, self.merge_tab, self.organize_tab, self.convert_tab, self.tools_tab)
         for tab in tabs:
             tab.ensurePolished()  # también los hijos ocultos (p. ej. el aviso de vista previa)
             layout = tab.layout()
@@ -794,6 +800,7 @@ class MainWindow(QMainWindow):
         self.home_tab.set_document_open(is_open)
         self.organize_tab.set_document_open(is_open, total_pages)
         self.convert_tab.set_document_open(is_open)
+        self.tools_tab.set_document_open(is_open)
         if path is None:
             if self.viewer is not None:
                 self.viewer.close_document()
@@ -852,15 +859,18 @@ class MainWindow(QMainWindow):
         self.progress_slot.hide()
 
     def show_result(
-        self, outputs: Sequence[Path], notices: Sequence[ResultNotice] = ()
+        self,
+        outputs: Sequence[Path],
+        notices: Sequence[ResultNotice] = (),
+        summary: str | None = None,
     ) -> None:
-        """Muestra el panel de confirmación con la ruta del resultado."""
+        """Muestra el panel de confirmación con la ruta del resultado y, si se da, un resumen."""
         if self._saving_rotation:
             # El giro ya está en un PDF nuevo: en pantalla vuelve el documento tal como está.
             self.discard_rotation_preview()
         if self.confirmation_panel is None:
             return
-        self.confirmation_panel.show_result(outputs, notices)
+        self.confirmation_panel.show_result(outputs, notices, summary)
         self.confirmation_slot.show()
 
     def show_progress(self, visible: bool) -> None:

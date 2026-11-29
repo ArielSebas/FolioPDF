@@ -75,6 +75,8 @@ def test_use_cases_share_the_same_adapters_and_config(env: dict[str, Path]) -> N
     assert container.images_to_pdf._converter is container.image_converter  # type: ignore[attr-defined]
     assert container.send_feedback._port is container.feedback  # type: ignore[attr-defined]
     assert container.merge._config is container.config  # type: ignore[attr-defined]
+    assert container.compress._engine is container.pdf_engine  # type: ignore[attr-defined]
+    assert container.compress._files is container.files  # type: ignore[attr-defined]
 
 
 def test_data_dir_holds_journal_temps_and_logs(env: dict[str, Path]) -> None:

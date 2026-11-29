@@ -1,4 +1,4 @@
-"""Contenedor del Ribbon: cuatro pestañas y, a la derecha, "Cambiar PDF", "Sugerencias" y "?" (Acerca de)."""
+"""Contenedor del Ribbon: cinco pestañas y, a la derecha, "Cambiar PDF", "Sugerencias" y "?" (Acerca de)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -15,7 +15,7 @@ _ABOUT_BUTTON_PX = 28  # botón compacto "?" (ancho fijo mínimo para no ensanch
 class RibbonWidget(QTabWidget):
     """Las pestañas van en el orden exacto de ``strings_es.Ribbon.TABS``.
 
-    La esquina derecha del ``QTabWidget`` se ve en las cuatro pestañas (req. 14.2) y reúne
+    La esquina derecha del ``QTabWidget`` se ve en las cinco pestañas (req. 14.2) y reúne
     "Cambiar PDF" (solo con un documento abierto) y "Sugerencias". Va dentro de un contenedor
     transparente con márgenes para que se integre sobre la barra clara.
     """
@@ -31,6 +31,7 @@ class RibbonWidget(QTabWidget):
         merge: QWidget,
         organize: QWidget,
         convert: QWidget,
+        tools: QWidget,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -38,7 +39,7 @@ class RibbonWidget(QTabWidget):
         self.setDocumentMode(True)
         self.setUsesScrollButtons(False)
         for page, title in zip(
-            (home, merge, organize, convert), strings_es.Ribbon.TABS, strict=True
+            (home, merge, organize, convert, tools), strings_es.Ribbon.TABS, strict=True
         ):
             self.addTab(page, title)
         self.corner = QWidget()
