@@ -51,6 +51,7 @@ from domain.errors import (
 )
 from domain.file_policy import InputProblem
 from domain.progress import ProgressUpdate
+from infrastructure.pdf.session_passwords import SessionPasswords
 
 LOGGER = logging.getLogger("foliopdf.docx")
 
@@ -77,10 +78,13 @@ def page_settings(
 class Pdf2DocxAdapter:
     """Implementa ``DocxConverterPort``."""
 
-    def __init__(self, batch_size: int = DEFAULT_BATCH_SIZE) -> None:
+    def __init__(
+        self, batch_size: int = DEFAULT_BATCH_SIZE, passwords: SessionPasswords | None = None
+    ) -> None:
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("batch_size debe ser un entero positivo")
         self._batch_size = batch_size
+        self._passwords = passwords if passwords is not None else SessionPasswords()
 
     @property
     def batch_size(self) -> int:
@@ -109,7 +113,11 @@ class Pdf2DocxAdapter:
         token.raise_if_cancelled()
         converter: Converter | None = None
         try:
-            converter = Converter(str(source_pdf))
+            # La contraseña de un PDF abierto en la sesión vive solo en memoria.
+            remembered = self._passwords.lookup(source_pdf)
+            converter = Converter(
+                str(source_pdf), remembered.reveal() if remembered is not None else None
+            )
             self._convert(converter, source_pdf, dest, pages, progress, token, ocr_pages)
         except FolioError:
             raise
@@ -132,7 +140,7 @@ class Pdf2DocxAdapter:
         ocr_pages: frozenset[int],
     ) -> None:
         document = converter.fitz_doc
-        if document.needs_pass:
+        if document.needs_pass and not converter.password:
             raise PasswordProtectedError(source_pdf.name)
         if min(pages) < 0 or max(pages) >= len(document):
             raise UnexpectedError

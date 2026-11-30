@@ -13,8 +13,10 @@ from application.use_cases.images_to_pdf import ImagesToPdf
 from application.use_cases.make_searchable import MakeSearchablePdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
+from application.use_cases.protect_pdf import ProtectPdfUseCase
 from application.use_cases.rotate_pages import RotatePages
 from application.use_cases.split_pdf import SplitPdf
+from application.use_cases.unlock_pdf import UnlockPdfUseCase
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.progress import ProgressUpdate
@@ -56,6 +58,8 @@ class UseCaseEnv:
         self.split = SplitPdf(validator, self.engine, self.files, self.config)
         self.rotate = RotatePages(validator, self.engine, self.files, self.config)
         self.compress = CompressPdfUseCase(validator, self.engine, self.files, self.config)
+        self.protect = ProtectPdfUseCase(validator, self.engine, self.files, self.config)
+        self.unlock = UnlockPdfUseCase(validator, self.engine, self.files, self.config)
         self.estimate = EstimatePdfCompressionUseCase(validator, self.engine, self.files)
         self.find_target = FindTargetStrengthUseCase(validator, self.files, self.estimate)
         self.word = ConvertToWord(

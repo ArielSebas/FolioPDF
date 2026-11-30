@@ -11,9 +11,11 @@ from domain.errors import (
     InputUnreadableError,
     NotAPdfError,
     PasswordProtectedError,
+    WrongPasswordError,
 )
 from domain.file_policy import SIGNATURE_LENGTH, InputProblem, check_limits, check_signature
 from domain.paths import validate_windows_path
+from domain.security import Password
 
 
 class ValidateInputFile:
@@ -25,7 +27,32 @@ class ValidateInputFile:
         self._engine = engine
         self._config = config
 
-    def execute(self, path: Path) -> PdfInfo:
+    def execute(self, path: Path, password: Password | None = None) -> PdfInfo:
+        """Con ``password`` abre un PDF cifrado; si no sirve lanza ``WrongPasswordError``.
+        Sin ella, un PDF cifrado lanza ``PasswordProtectedError`` salvo que la sesión ya
+        recuerde su contraseña (ver ``PdfEnginePort.authenticate``)."""
+        info, size_bytes = self._inspect(path, password)
+        name = path.name
+        with controlled_errors():
+            if info.needs_password:
+                if password is not None:
+                    raise WrongPasswordError
+                raise PasswordProtectedError(name)
+            check_limits(
+                name,
+                size_bytes,
+                info.page_count,
+                self._config.max_file_size_bytes,
+                self._config.max_pages,
+            )
+            return info
+
+    def describe(self, path: Path) -> PdfInfo:
+        """Como ``execute`` sin exigir contraseña ni revisar límites: un PDF cifrado y aún
+        bloqueado se devuelve con ``needs_password=True``. Sirve para decidir qué pedir."""
+        return self._inspect(path, None)[0]
+
+    def _inspect(self, path: Path, password: Password | None) -> tuple[PdfInfo, int]:
         validate_windows_path(str(path), self._config.max_path_length)
         name = path.name
         with controlled_errors():
@@ -40,19 +67,14 @@ class ValidateInputFile:
                 self._files.read_header(path, SIGNATURE_LENGTH) if stat.size_bytes > 0 else b""
             )
             check_signature(name, stat.size_bytes, header)
-            info = self._engine.inspect(path)
+            info = (
+                self._engine.inspect(path)
+                if password is None
+                else self._engine.inspect(path, password)
+            )
             if not info.is_structurally_valid:
                 raise NotAPdfError(name)
-            if info.needs_password:
-                raise PasswordProtectedError(name)
-            check_limits(
-                name,
-                stat.size_bytes,
-                info.page_count,
-                self._config.max_file_size_bytes,
-                self._config.max_pages,
-            )
-            return info
+            return info, stat.size_bytes
 
 
 class OpenDocument:

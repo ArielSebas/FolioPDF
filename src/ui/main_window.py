@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -27,13 +28,15 @@ from application.use_cases.recent_files import RecentFiles
 from application.use_cases.search_document import ReadDocumentToc, SearchDocument
 from domain.config import ZoomConfig
 from application.use_cases.common import range_errors_with_total
-from domain.errors import FolioError, UnexpectedError
+from domain.errors import ErrorCode, FolioError, UnexpectedError
+from domain.security import Password
 from domain.page_range import format_page_selection, parse_page_ranges
 from domain.rotation import normalize_angle
 from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.dialogs.about_dialog import AboutDialog, UrlOpener
 from ui.dialogs.message_box import show_error
+from ui.dialogs.password_dialogs import PdfPasswordDialog
 from ui.dialogs.shortcuts_dialog import ShortcutsDialog
 from ui.dialogs.missing_recent_dialog import (
     MissingChoice,
@@ -66,6 +69,24 @@ PdfPicker = Callable[[], Path | None]
 MessageShower = Callable[[str], None]
 FolderPdfPicker = Callable[[Path | None, str], Path | None]
 MissingRecentPrompt = Callable[[Path], MissingRecentOutcome]
+PasswordPrompt = Callable[[Path, str], Password | None]
+"""Pide la contraseña de un PDF protegido (ruta y, tras un fallo, el motivo); ``None`` = cancelar."""
+PasswordChecker = Callable[[Path, Password], bool]
+"""Comprueba la contraseña y, si sirve, la deja recordada solo en memoria (``True``)."""
+PasswordForgetter = Callable[[Path | None], None]
+
+
+@dataclass(frozen=True)
+class _OpenResult:
+    """Desenlace de abrir un PDF: abierto, fallo con su mensaje o cancelado por la persona
+    (sin mensaje, por ejemplo al cerrar el diálogo de contraseña)."""
+
+    opened: bool = False
+    message: str | None = None
+
+    @property
+    def cancelled(self) -> bool:
+        return not self.opened and self.message is None
 
 
 class OperationActions(Protocol):
@@ -80,6 +101,8 @@ class OperationActions(Protocol):
     def to_word(self) -> None: ...
     def make_searchable(self) -> None: ...
     def compress(self) -> None: ...
+    def protect(self) -> None: ...
+    def unlock(self) -> None: ...
     def to_images(self) -> None: ...
     def from_images(self, preselected: Sequence[Path] = ()) -> None: ...
     def feedback(self) -> None: ...
@@ -148,11 +171,16 @@ class MainWindow(QMainWindow):
         missing_recent_prompt: MissingRecentPrompt | None = None,
         print_dialog: PrintDialogRunner | None = None,
         printer_catalog: PrinterCatalog | None = None,
+        authenticate_pdf: PasswordChecker | None = None,
+        forget_password: PasswordForgetter | None = None,
+        ask_password: PasswordPrompt | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
         Con ``pdf_engine`` y ``page_cache`` se crean el visor y el panel de miniaturas.
-        Con ``recent_files`` se registra cada PDF abierto y se ofrece el historial."""
+        Con ``recent_files`` se registra cada PDF abierto y se ofrece el historial.
+        Con ``authenticate_pdf`` un PDF protegido pide su contraseña (``ask_password`` o el
+        diálogo por defecto) en vez de fallar; la contraseña nunca se guarda en disco."""
         super().__init__(parent)
         self.setWindowTitle(strings_es.MainWindow.TITLE)
         self.setWindowIcon(load_app_icon())
@@ -162,6 +190,10 @@ class MainWindow(QMainWindow):
         self._rotation_preview: tuple[str, int] | None = None
         self._saving_rotation = False
         self._operation_running = False
+        self._document_protected = False
+        self._authenticate_pdf = authenticate_pdf
+        self._forget_password = forget_password
+        self._ask_password = ask_password if ask_password is not None else self._default_ask_password
         self._validate_pdf = validate_pdf
         self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
         self._show_message = show_message if show_message is not None else self._default_message
@@ -552,6 +584,8 @@ class MainWindow(QMainWindow):
         convert.to_images_requested.connect(actions.to_images)
         convert.from_images_requested.connect(lambda: actions.from_images())
         self.tools_tab.compress_requested.connect(actions.compress)
+        self.tools_tab.protect_requested.connect(actions.protect)
+        self.tools_tab.unlock_requested.connect(actions.unlock)
         self.word_options_requested.connect(lambda _path: actions.to_word())
         self.images_dropped.connect(actions.from_images)
         self.ribbon.feedback_requested.connect(actions.feedback)
@@ -562,6 +596,7 @@ class MainWindow(QMainWindow):
         self.print_controller.shutdown()
         if self._actions is not None:
             self._actions.shutdown()
+        self._forget_document_password(None)  # ninguna contraseña sobrevive a la aplicación
         if self.text_service is not None:
             self.text_service.shutdown()
         if self.viewer is not None:
@@ -594,11 +629,10 @@ class MainWindow(QMainWindow):
 
     def open_pdf(self, path: Path) -> bool:
         """Valida y abre ``path``. Si falla muestra un Mensaje_Humano y no cambia de vista."""
-        error = self._try_open(path)
-        if error is not None:
-            self._show_message(error)
-            return False
-        return True
+        result = self._try_open(path)
+        if result.message is not None:
+            self._show_message(result.message)
+        return result.opened
 
     def prompt_open_pdf(self) -> bool:
         """Abre el selector filtrado a PDF. Cancelar no hace nada ni muestra mensajes."""
@@ -607,24 +641,68 @@ class MainWindow(QMainWindow):
             return False
         return self.open_pdf(path)
 
-    def _try_open(self, path: Path) -> str | None:
-        """Devuelve el Mensaje_Humano del fallo, o ``None`` si el PDF se abrió."""
+    def _validate_for_open(self, path: Path) -> PdfInfo | _OpenResult:
+        """Valida ``path``. Si está protegido pide la contraseña, las veces que haga falta,
+        hasta que sirva o la persona cancele; mientras tanto el documento actual no cambia."""
+        failed = False
+        remembered = False  # ya se aceptó una contraseña para este archivo
+        while True:
+            try:
+                if self._validate_pdf is None:
+                    raise UnexpectedError()
+                return self._validate_pdf(path)
+            except FolioError as error:
+                if error.code is not ErrorCode.PASSWORD_PROTECTED or self._authenticate_pdf is None:
+                    return self._failed_open(path, self._catalog.message_for(error), remembered)
+            except Exception:
+                return self._failed_open(
+                    path, self._catalog.message_for(UnexpectedError()), remembered
+                )
+            hint = self._catalog.message(ErrorCode.PASSWORD_WRONG) if failed else ""
+            password = self._ask_password(path, hint)
+            if password is None:
+                return self._failed_open(path, None, remembered)  # canceló: sin mensaje
+            try:
+                failed = not self._authenticate_pdf(path, password)
+            except FolioError as error:
+                return self._failed_open(path, self._catalog.message_for(error), remembered)
+            except Exception:
+                return self._failed_open(
+                    path, self._catalog.message_for(UnexpectedError()), remembered
+                )
+            remembered = remembered or not failed
+
+    def _failed_open(self, path: Path, message: str | None, remembered: bool) -> _OpenResult:
+        """Un archivo que no llegó a abrirse no deja su contraseña recordada."""
+        if remembered:
+            self._forget_document_password(path)
+        return _OpenResult(message=message)
+
+    def _default_ask_password(self, path: Path, hint: str) -> Password | None:
+        dialog = PdfPasswordDialog(path.name, self, hint)
         try:
-            if self._validate_pdf is None:
-                raise UnexpectedError()
-            info = self._validate_pdf(path)
-        except FolioError as error:
-            return self._catalog.message_for(error)
-        except Exception:
-            return self._catalog.message_for(UnexpectedError())
+            return dialog.password() if dialog.exec() else None
+        finally:
+            dialog.deleteLater()
+
+    def _forget_document_password(self, path: Path | None) -> None:
+        if self._forget_password is not None:
+            self._forget_password(path)
+
+    def _try_open(self, path: Path) -> _OpenResult:
+        validated = self._validate_for_open(path)
+        if isinstance(validated, _OpenResult):
+            return validated
+        info = validated
         self.set_document_open(path, info.page_count)
+        self._document_protected = info.is_encrypted
         if self.viewer is not None:
             self.viewer.open_document(path)
         if self._recent_files is not None:
             self._recent_files.record_opened(path)
             self._refresh_recent()
         self.document_opened.emit(path)
-        return None
+        return _OpenResult(opened=True)
 
     # -- archivos recientes ---------------------------------------------------------------
 
@@ -711,10 +789,10 @@ class MainWindow(QMainWindow):
         """Abre el primer PDF válido soltado; si ninguno lo es, explica el fallo del primero."""
         first_error: str | None = None
         for path in paths:
-            error = self._try_open(path)
-            if error is None:
+            result = self._try_open(path)
+            if result.opened or result.cancelled:
                 return
-            first_error = first_error or error
+            first_error = first_error or result.message
         if first_error is not None:
             self._show_message(first_error)
 
@@ -775,6 +853,11 @@ class MainWindow(QMainWindow):
         return self._document_path is not None
 
     @property
+    def document_protected(self) -> bool:
+        """El PDF abierto tenía contraseña (ya se abrió con ella en esta sesión)."""
+        return self._document_path is not None and self._document_protected
+
+    @property
     def operation_running(self) -> bool:
         return self._operation_running
 
@@ -786,6 +869,9 @@ class MainWindow(QMainWindow):
         if path != self._document_path:
             # Otro documento: el rango (y con él la vista previa del giro) empieza vacío.
             self.organize_tab.range_edit.clear()
+            self._document_protected = False
+            if previous_path is not None:
+                self._forget_document_password(previous_path)  # su contraseña no se conserva
         self._document_path = path
         self._total_pages = total_pages if path is not None else 0
         is_open = path is not None

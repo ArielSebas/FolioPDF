@@ -1,4 +1,4 @@
-"""Pestaña "Herramientas": utilidades que trabajan sobre el PDF abierto (hoy, comprimir)."""
+"""Pestaña "Herramientas": utilidades sobre el PDF abierto (comprimir, proteger) y quitar contraseña."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -9,25 +9,36 @@ from ui.ribbon.tool_button import RibbonToolButton
 
 
 class ToolsTab(QWidget):
-    """Una fila de botones grandes, igual que «Convertir». Pensada para sumar más herramientas
-    sin saturar «Cortar y Organizar» ni «Convertir»."""
+    """Una fila de botones grandes, igual que «Convertir».
+
+    «Comprimir PDF» y «Proteger PDF» necesitan un PDF abierto. «Quitar contraseña» no: si el
+    PDF abierto está protegido lo usa y, si no, deja elegir el archivo. Con una operación en
+    curso, la ventana bloquea la pestaña entera.
+    """
 
     compress_requested = Signal()
+    protect_requested = Signal()
+    unlock_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         ribbon = strings_es.Ribbon
         self.compress_button = RibbonToolButton(ribbon.COMPRESS, "compress")
+        self.protect_button = RibbonToolButton(ribbon.PROTECT, "lock_closed")
+        self.unlock_button = RibbonToolButton(ribbon.UNLOCK, "lock_open")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
-        layout.addWidget(self.compress_button, 0, Qt.AlignmentFlag.AlignTop)
+        for button in (self.compress_button, self.protect_button, self.unlock_button):
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addStretch(1)
         self.compress_button.clicked.connect(self.compress_requested)
+        self.protect_button.clicked.connect(self.protect_requested)
+        self.unlock_button.clicked.connect(self.unlock_requested)
         self.set_document_open(False)
 
     @property
     def document_tools(self) -> tuple[RibbonToolButton, ...]:
-        return (self.compress_button,)
+        return (self.compress_button, self.protect_button)
 
     def set_document_open(self, document_open: bool) -> None:
         for button in self.document_tools:

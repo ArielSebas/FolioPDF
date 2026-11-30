@@ -44,10 +44,12 @@ from application.use_cases.images_to_pdf import ImagesToPdf
 from application.use_cases.make_searchable import MakeSearchablePdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
+from application.use_cases.protect_pdf import ProtectPdfUseCase
 from application.use_cases.recent_files import RecentFiles
 from application.use_cases.rotate_pages import RotatePages
 from application.use_cases.send_feedback import SendFeedback
 from application.use_cases.split_pdf import SplitPdf
+from application.use_cases.unlock_pdf import UnlockPdfUseCase
 from application.use_cases.validate_input import OpenDocument, ValidateInputFile
 from domain.config import AppConfig
 from domain.feedback import is_valid_email
@@ -69,6 +71,7 @@ from infrastructure.images.pillow_adapter import PillowAdapter
 from infrastructure.logging_setup import configure_logging
 from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
 from infrastructure.pdf.pymupdf_adapter import PyMuPdfAdapter
+from infrastructure.pdf.session_passwords import SessionPasswords
 from infrastructure.process.subprocess_runner import SubprocessRunner
 from infrastructure.system.clock import SystemClock, SystemSleeper
 from infrastructure.system.instance_lock import FileInstanceLock
@@ -118,6 +121,8 @@ class AppContainer:
     split: SplitPdf
     rotate: RotatePages
     compress: CompressPdfUseCase
+    protect: ProtectPdfUseCase
+    unlock: UnlockPdfUseCase
     estimate_compression: EstimatePdfCompressionUseCase
     find_target_strength: FindTargetStrengthUseCase
     convert_to_word: ConvertToWord
@@ -194,9 +199,13 @@ def build_container(
     files = AtomicFileStore(
         config, clock, sleeper, journal_path=data / JOURNAL_FILE, tmp_dir=data / "tmp"
     )
-    engine = PyMuPdfAdapter(max_render_pixels=config.max_render_pixels)
+    # Contraseñas de los PDF abiertos: solo en memoria, compartidas por el motor y Word.
+    session_passwords = SessionPasswords()
+    engine = PyMuPdfAdapter(
+        max_render_pixels=config.max_render_pixels, passwords=session_passwords
+    )
     ocr = TesseractOcrAdapter(config, runner, clock, sleeper, files)
-    docx = Pdf2DocxAdapter()
+    docx = Pdf2DocxAdapter(passwords=session_passwords)
     images = PillowAdapter(engine, config.max_image_pixels)
     # Con un correo válido en config.json se usa `mailto:`; si no, la página de GitHub Issues.
     feedback: FeedbackPort = (
@@ -236,6 +245,8 @@ def build_container(
         split=SplitPdf(validator, engine, files, config),
         rotate=RotatePages(validator, engine, files, config),
         compress=CompressPdfUseCase(validator, engine, files, config),
+        protect=ProtectPdfUseCase(validator, engine, files, config),
+        unlock=UnlockPdfUseCase(validator, engine, files, config),
         estimate_compression=estimate_compression,
         find_target_strength=FindTargetStrengthUseCase(validator, files, estimate_compression),
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),

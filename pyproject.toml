@@ -57,6 +57,7 @@ plugins = ["pydantic.mypy"]
 module = [
     "infrastructure.pdf.pymupdf_adapter",
     "infrastructure.pdf.pymupdf_compression",
+    "infrastructure.pdf.session_passwords",
     "infrastructure.docx.pdf2docx_adapter",
     "infrastructure.images.pillow_adapter",
 ]

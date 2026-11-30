@@ -106,6 +106,7 @@ class CompressOptionsDialog(QDialog):
         auto_estimate_max_bytes: int = AUTO_ESTIMATE_MAX_BYTES,
         debounce_ms: int = DEBOUNCE_MS,
         start_delay_ms: int = START_DELAY_MS,
+        source_is_protected: bool = False,
     ) -> None:
         super().__init__(parent)
         text = strings_es.CompressDialog
@@ -133,6 +134,18 @@ class CompressOptionsDialog(QDialog):
         self.file_label.setObjectName("confirmationPath")
         self.file_label.setWordWrap(True)
         layout.addWidget(self.file_label)
+        # Aviso ámbar (no confundir con la banda roja de calidad): solo si el PDF abierto tiene
+        # contraseña. Nace con padre y oculto; con ``False`` no ocupa espacio.
+        self.protection_box = QFrame(self)
+        self.protection_box.setObjectName("protectionBanner")
+        protection = QVBoxLayout(self.protection_box)
+        protection.setContentsMargins(10, 8, 10, 8)
+        self.protection_label = QLabel(text.PROTECTED_SOURCE_NOTICE, self.protection_box)
+        self.protection_label.setObjectName("protectionText")
+        self.protection_label.setWordWrap(True)
+        protection.addWidget(self.protection_label)
+        self.protection_box.setVisible(source_is_protected)
+        layout.addWidget(self.protection_box)
         layout.addSpacing(6)
         layout.addWidget(QLabel(text.LEVEL_LABEL))
         self._group = QButtonGroup(self)

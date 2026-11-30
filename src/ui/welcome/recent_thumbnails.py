@@ -2,7 +2,8 @@
 
 Un solo hilo de trabajo, con su propio manejador del PDF, y el resultado vuelve al hilo de la
 interfaz por el ``UiDispatcher``. Cualquier fallo (archivo ausente, dañado, con contraseña o
-demasiado grande) entrega ``None``: la tarjeta conserva su ícono PDF. No se registran rutas.
+demasiado grande) entrega ``None``: la tarjeta conserva su ícono PDF. Un PDF protegido nunca
+muestra miniatura, ni siquiera abierto con su contraseña. No se registran rutas.
 """
 from __future__ import annotations
 
@@ -98,6 +99,11 @@ class RecentThumbnailLoader(QObject):
             handle = self._engine.open(path)
         except Exception:  # noqa: BLE001 - dañado, protegido o ilegible: se usa el ícono
             _LOGGER.info("Miniatura no disponible para un archivo reciente")
+            return None
+        if handle.info.is_encrypted:
+            # Un PDF protegido no deja su primera página a la vista en «Recientes», aunque
+            # esté abierto en esta sesión: solo se muestra el ícono.
+            handle.close()
             return None
         try:
             width_pt, _height_pt = self._engine.page_size_pt(handle, 0)

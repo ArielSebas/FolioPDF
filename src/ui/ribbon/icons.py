@@ -261,6 +261,33 @@ def _compress(p: QPainter, ink: QColor, accent: QColor) -> None:
     _arrow_head(p, 16, 19.5, 0, -1)
 
 
+def _lock_body(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Cuerpo del candado con el ojo de la cerradura (compartido por abierto y cerrado)."""
+    p.setPen(_pen(ink, 1.9))
+    p.drawRoundedRect(QRectF(7, 14, 18, 14), 3, 3)
+    p.setPen(_pen(accent, 2.2))
+    p.drawEllipse(QRectF(14.6, 18.6, 2.8, 2.8))
+    _line(p, 16, 21.5, 16, 24)
+
+
+def _lock_closed(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Candado cerrado: el arco se apoya en el cuerpo por los dos lados."""
+    p.setPen(_pen(ink, 1.9))
+    p.drawArc(QRectF(10, 4, 12, 12), 0, 180 * 16)
+    _line(p, 10, 10, 10, 14)
+    _line(p, 22, 10, 22, 14)
+    _lock_body(p, ink, accent)
+
+
+def _lock_open(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Candado abierto: el arco se levanta y su lado derecho queda suelto."""
+    p.setPen(_pen(ink, 1.9))
+    p.drawArc(QRectF(10, 1, 12, 12), 0, 180 * 16)
+    _line(p, 10, 7, 10, 14)
+    _line(p, 22, 7, 22, 9)
+    _lock_body(p, ink, accent)
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
     "pdf_document": _pdf_document,
     "save_rotation": _save_rotation,
@@ -283,6 +310,8 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "keyboard": _keyboard,
     "print": _print,
     "compress": _compress,
+    "lock_closed": _lock_closed,
+    "lock_open": _lock_open,
 }
 
 ICON_NAMES: Final = frozenset(_DRAWERS)

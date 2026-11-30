@@ -48,12 +48,15 @@ from domain.errors import (
     NotAPdfError,
     OcrPageError,
     OperationCancelledError,
+    PdfNotProtectedError,
+    WrongPasswordError,
 )
 from domain.feedback import FeedbackMessage
 from domain.images import ImageExportOptions
 from domain.ocr_geometry import BoundingBox
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageClass, PageMetrics
+from domain.security import Password, ProtectPdfOptions
 
 PDF_HEADER = b"%PDF-"
 TEMP_PREFIX = ".foliopdf-"
@@ -499,6 +502,11 @@ class FakePdfEngine:
         self.files = files if files is not None else InMemoryFileStore(log)
         self.log = log if log is not None else self.files.log
         self.info_overrides: dict[Path, PdfInfo] = {}
+        self.passwords: dict[Path, str] = {}
+        """Contraseña (en claro, solo en pruebas) de cada documento cifrado simulado."""
+        self.session: dict[Path, str] = {}
+        self.protect_calls: list[tuple[Path, ProtectPdfOptions]] = []
+        self.unlock_calls: list[Path] = []
         self.opened: list[FakeDocumentHandle] = []
         self.compress_keeps_original = False
         self.custom_factor: Callable[[int], float] | None = None
@@ -508,6 +516,10 @@ class FakePdfEngine:
 
     def add_document(self, path: Path, pages: Sequence[FakePage]) -> None:
         self.files.put(path, encode_pages(pages))
+
+    def add_encrypted_document(self, path: Path, pages: Sequence[FakePage], password: str) -> None:
+        self.add_document(path, pages)
+        self.passwords[path] = password
 
     def read_pages(self, path: Path) -> list[FakePage]:
         return decode_pages(self.files.files[path])
@@ -522,10 +534,16 @@ class FakePdfEngine:
         return doc
 
     # PdfEnginePort
-    def inspect(self, path: Path) -> PdfInfo:
+    def inspect(self, path: Path, password: Password | None = None) -> PdfInfo:
         self.log.add("pdf.inspect")
         if path in self.info_overrides:
             return self.info_overrides[path]
+        if path in self.passwords and self.files.files.get(path) is not None:
+            given = password.reveal() if password is not None else self.session.get(path)
+            pages = decode_pages(self.files.files[path])
+            if given != self.passwords[path]:
+                return PdfInfo(0, True, True, True)
+            return PdfInfo(len(pages), True, False, True)
         data = self.files.files.get(path)
         if data is None:
             raise InputUnreadableError(path.name, "no existe")
@@ -541,6 +559,57 @@ class FakePdfEngine:
         handle = FakeDocumentHandle(self, path, self.read_pages(path))
         self.opened.append(handle)
         return handle
+
+    def authenticate(self, path: Path, password: Password) -> bool:
+        self.log.add("pdf.authenticate")
+        if path not in self.passwords:
+            return True
+        if password.reveal() != self.passwords[path]:
+            return False
+        self.session[path] = password.reveal()
+        return True
+
+    def forget_password(self, path: Path | None = None) -> None:
+        self.log.add("pdf.forget_password")
+        if path is None:
+            self.session.clear()
+        else:
+            self.session.pop(path, None)
+
+    def protect(
+        self,
+        source: Path,
+        dest: Path,
+        options: ProtectPdfOptions,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        self.log.add("pdf.protect")
+        self.protect_calls.append((source, options))
+        for done, stage in enumerate(("Protegiendo", "Verificando"), start=1):
+            token.raise_if_cancelled()
+            progress(ProgressUpdate.of(done, 2, stage))
+        self.files.write(dest, self.files.files[source])
+
+    def unlock(
+        self,
+        source: Path,
+        dest: Path,
+        password: Password | None,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        self.log.add("pdf.unlock")
+        self.unlock_calls.append(source)
+        if source not in self.passwords:
+            raise PdfNotProtectedError(source.name)
+        given = password.reveal() if password is not None else self.session.get(source)
+        if given != self.passwords[source]:
+            raise WrongPasswordError
+        for done, stage in enumerate(("Quitando", "Verificando"), start=1):
+            token.raise_if_cancelled()
+            progress(ProgressUpdate.of(done, 2, stage))
+        self.files.write(dest, self.files.files[source])
 
     def page_metrics(self, doc: PdfDocumentHandle, page_index: int) -> PageMetrics:
         handle = self._handle(doc)

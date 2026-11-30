@@ -36,6 +36,11 @@ class ErrorCode(StrEnum):
     FILE_EMPTY = "FILE_EMPTY"
     NOT_A_PDF = "NOT_A_PDF"
     PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
+    PASSWORD_EMPTY = "PASSWORD_EMPTY"
+    PASSWORD_TOO_LONG = "PASSWORD_TOO_LONG"
+    PASSWORD_MISMATCH = "PASSWORD_MISMATCH"
+    PASSWORD_WRONG = "PASSWORD_WRONG"
+    PDF_NOT_PROTECTED = "PDF_NOT_PROTECTED"
     LIMIT_EXCEEDED = "LIMIT_EXCEEDED"
     INPUT_UNREADABLE = "INPUT_UNREADABLE"
     PATH_INVALID = "PATH_INVALID"
@@ -174,6 +179,34 @@ class PasswordProtectedError(DomainError):
     def __init__(self, name: str) -> None:
         self.name = name
         super().__init__(ErrorCode.PASSWORD_PROTECTED, {"name": name})
+
+
+# --- Contraseñas de PDF (nunca llevan la contraseña: ni en el texto ni en los parámetros) ---
+class PasswordEmptyError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.PASSWORD_EMPTY)
+
+
+class PasswordTooLongError(DomainError):
+    def __init__(self, maximum: int) -> None:
+        self.maximum = maximum
+        super().__init__(ErrorCode.PASSWORD_TOO_LONG, {"maximum": maximum})
+
+
+class PasswordMismatchError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.PASSWORD_MISMATCH)
+
+
+class WrongPasswordError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.PASSWORD_WRONG)
+
+
+class PdfNotProtectedError(DomainError):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.PDF_NOT_PROTECTED, {"name": name})
 
 
 class LimitExceededError(DomainError):

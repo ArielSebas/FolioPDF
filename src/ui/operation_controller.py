@@ -22,7 +22,7 @@ from application.use_cases.analyze_scanned_pages import (
     ScanAnalysis,
     ScanAnalysisRequest,
 )
-from application.use_cases.common import OperationResult, range_errors_with_total
+from application.use_cases.common import OperationResult, ResultNotice, range_errors_with_total
 from application.use_cases.compress_pdf import CompressPdfUseCase, CompressRequest
 from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
@@ -31,24 +31,29 @@ from application.use_cases.images_to_pdf import ImagesToPdf, ImagesToPdfRequest
 from application.use_cases.make_searchable import MakeSearchablePdf, SearchableRequest
 from application.use_cases.merge_pdfs import MergePdfs, MergeRequest
 from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
+from application.use_cases.protect_pdf import ProtectPdfUseCase, ProtectRequest
 from application.use_cases.rotate_pages import RotatePages, RotateRequest
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.split_pdf import SplitPdf, SplitRequest
+from application.use_cases.unlock_pdf import PdfProtection, UnlockPdfUseCase, UnlockRequest
 from domain.compression import CompressionResult
-from domain.errors import ErrorCode, FolioError
+from domain.errors import ErrorCode, FolioError, UnexpectedError
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
 from domain.operations import build_delete_plan, build_extract_plan, build_split_plan
 from domain.page_range import parse_page_ranges
 from domain.paths import alternative_name, ensure_extension
+from domain.security import Password, ProtectPdfOptions, ProtectPdfResult, UnlockPdfResult
 from ui import strings_es
 from ui.compression_text import compression_summary
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
+from ui.dialogs.password_dialogs import PasswordVerifier
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.word_choice import WordChoice
 from ui.main_window import MainWindow
+from ui.security_text import protect_summary
 from ui.workers.operation_signals import ErrorInfo
 from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, QtOperationRunner
 
@@ -57,6 +62,19 @@ _DOCX: Final = ".docx"
 _OCR_ERROR_CODES: Final = frozenset(
     {ErrorCode.OCR_UNAVAILABLE, ErrorCode.OCR_FAILED, ErrorCode.SEARCHABLE_NEEDS_OCR}
 )
+_COPIES_OF_OPEN_DOCUMENT: Final = frozenset(
+    {
+        OperationKind.SPLIT,
+        OperationKind.EXTRACT,
+        OperationKind.DELETE,
+        OperationKind.ROTATE,
+        OperationKind.TO_WORD,
+        OperationKind.MAKE_SEARCHABLE,
+        OperationKind.COMPRESS,
+    }
+)
+"""Operaciones cuyo resultado es una copia del PDF abierto: si este tenía contraseña, la copia
+no la conserva y la persona debe saberlo."""
 
 
 class UseCases(Protocol):
@@ -84,6 +102,10 @@ class UseCases(Protocol):
     def images_to_pdf(self) -> ImagesToPdf: ...
     @property
     def compress(self) -> CompressPdfUseCase: ...
+    @property
+    def protect(self) -> ProtectPdfUseCase: ...
+    @property
+    def unlock(self) -> UnlockPdfUseCase: ...
 
 
 @dataclass(frozen=True)
@@ -110,6 +132,11 @@ class Dialogs(Protocol):
     def compress_options(
         self, source: Path, total_pages: int, size_bytes: int
     ) -> CompressChoice | None: ...
+    def protect_options(self, source: Path, total_pages: int) -> ProtectPdfOptions | None: ...
+    def pick_protected_pdf(self) -> Path | None: ...
+    def unlock_password(
+        self, file_name: str, error: str, verify: PasswordVerifier | None = None
+    ) -> Password | None: ...
     def conflict(self, file_name: str, alternative: str) -> ConflictChoice: ...
     def locked(self, message: str) -> LockedChoice: ...
     def ocr_fallback(self, operation: OperationKind, message: str) -> OcrFallback: ...
@@ -185,6 +212,7 @@ class OperationController(QObject):
         self._max_side = max_image_side_px
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._current: OperationHandle | None = None
+        self._unprotected_copy = False
 
     # -- estado -------------------------------------------------------------------------------
 
@@ -485,6 +513,92 @@ class OperationController(QObject):
             )
         )
 
+    def protect(self) -> None:
+        """Pide contraseña y permisos, el destino (``<nombre>_protegido.pdf``) y protege en
+        segundo plano. El PDF original no cambia."""
+        source = self._window.document_path
+        if source is None:
+            return
+        options = self._dialogs.protect_options(source, self._window.total_pages)
+        if options is None:
+            return
+        destination = self._ask_pdf_destination(
+            source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_PROTECTED}{_PDF}")
+        )
+        if destination is None:
+            return
+        use_case = self._cases.protect
+        self._start(
+            _Pending(
+                OperationKind.PROTECT,
+                ProtectRequest(source=source, destination=destination, options=options),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def unlock(self) -> None:
+        """Quita la contraseña a una copia. Con un PDF protegido abierto lo usa directamente
+        (ya se abrió con su contraseña); si no, deja elegir el archivo y pide la contraseña."""
+        window = self._window
+        source = window.document_path if window.document_protected else None
+        password: Password | None = None
+        if source is None:
+            source = self._dialogs.pick_protected_pdf()
+            if source is None:
+                return
+            proceed, password = self._password_to_unlock(source)
+            if not proceed:
+                return
+        destination = self._ask_pdf_destination(
+            source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_UNLOCKED}{_PDF}")
+        )
+        if destination is None:
+            return
+        use_case = self._cases.unlock
+        self._start(
+            _Pending(
+                OperationKind.UNLOCK,
+                UnlockRequest(source=source, destination=destination, password=password),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def _password_to_unlock(self, source: Path) -> tuple[bool, Password | None]:
+        """Para un PDF elegido en el selector: ``(seguir, contraseña)``. No se sigue si la
+        persona cancela, si el PDF no tiene contraseña o no se puede leer (ya se avisó)."""
+        try:
+            protection = self._cases.unlock.protection_of(source)
+        except FolioError as error:
+            self._dialogs.message(self._catalog.message_for(error))
+            return False, None
+        except Exception:
+            self._dialogs.message(self._catalog.message_for(UnexpectedError()))
+            return False, None
+        if protection is PdfProtection.NOT_PROTECTED:
+            self._dialogs.message(
+                self._catalog.message(ErrorCode.PDF_NOT_PROTECTED, {"name": source.name})
+            )
+            return False, None
+        if protection is PdfProtection.OPEN_IN_SESSION:
+            return True, None
+        asked = self._dialogs.unlock_password(source.name, "", self._password_checker(source))
+        return (asked is not None), asked
+
+    def _password_checker(self, source: Path) -> PasswordVerifier:
+        """Verificador para el diálogo: una clave que no sirve se explica dentro del mismo
+        diálogo, antes de pedir dónde guardar. No registra ni conserva la contraseña."""
+
+        def check(password: Password) -> str | None:
+            try:
+                self._cases.unlock.check_password(source, password)
+            except FolioError as error:
+                return self._catalog.message_for(error)
+            except Exception:
+                return self._catalog.message_for(UnexpectedError())
+            return None
+
+        return check
+
     def feedback(self) -> None:
         self._dialogs.feedback(self._feedback)
 
@@ -564,6 +678,11 @@ class OperationController(QObject):
         """Muestra el progreso de inmediato y lanza el trabajo (req. 12.1)."""
         self._window.begin_progress(strings_es.Dialogs.PROGRESS_STARTING)
         self._window.set_operation_running(True)
+        self._unprotected_copy = (
+            pending.kind in _COPIES_OF_OPEN_DOCUMENT
+            and self._window.document_protected
+            and getattr(pending.request, "source", None) == self._window.document_path
+        )
 
         def job(progress: ProgressCallback, token: CancellationToken) -> object:
             return pending.execute(pending.request, progress, token)
@@ -595,10 +714,17 @@ class OperationController(QObject):
         if handle is not self._current:
             return
         self._release_ui()
+        extra = (ResultNotice.PROTECTION_NOT_KEPT,) if self._unprotected_copy else ()
         if isinstance(result, OperationResult):
-            self._window.show_result(result.outputs, result.notices)
+            self._window.show_result(result.outputs, (*result.notices, *extra))
         elif isinstance(result, CompressionResult):
-            self._window.show_result((result.output_path,), (), compression_summary(result))
+            self._window.show_result((result.output_path,), extra, compression_summary(result))
+        elif isinstance(result, ProtectPdfResult):
+            self._window.show_result((result.output_path,), (), protect_summary(result))
+        elif isinstance(result, UnlockPdfResult):
+            self._window.show_result(
+                (result.output_path,), (), strings_es.PasswordPrompt.UNLOCK_SUMMARY
+            )
 
     def _on_cancelled(self, handle: OperationHandle) -> None:
         if handle is not self._current:
@@ -629,12 +755,25 @@ class OperationController(QObject):
             return self._with_new_destination(pending, destination)
         if code in _OCR_ERROR_CODES:
             return self._on_ocr_problem(pending, info)
+        if code is ErrorCode.PASSWORD_WRONG and pending.kind is OperationKind.UNLOCK:
+            return self._on_wrong_password(pending, info)
         if code is ErrorCode.NO_SCANNED_PAGES:
             if self._dialogs.confirm(strings_es.FileDialogs.NO_SCANNED_TITLE, info.message):
                 return pending.changed(continue_without_scanned=True)
             return None
         self._dialogs.message(info.message)
         return None
+
+    def _on_wrong_password(self, pending: _Pending, info: ErrorInfo) -> _Pending | None:
+        """Contraseña incorrecta al quitar: se vuelve a pedir explicando el fallo, o se cancela."""
+        request = pending.request
+        if not isinstance(request, UnlockRequest):
+            return None
+        name = request.source.name
+        again = self._dialogs.unlock_password(
+            name, info.message, self._password_checker(request.source)
+        )
+        return pending.changed(password=again) if again is not None else None
 
     def _on_conflict(self, pending: _Pending, destination: Path) -> _Pending | None:
         existing = self._files.list_names(destination.parent)

@@ -19,6 +19,7 @@ from domain.compression import CompressionEstimate, TargetSearchResult
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
+from domain.security import Password, ProtectPdfOptions
 from ui import strings_es
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.compress_options_dialog import CompressOptionsDialog
@@ -28,6 +29,8 @@ from ui.dialogs.image_export_dialog import ImageExportDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
+from ui.dialogs.password_dialogs import PasswordVerifier, UnlockPdfDialog
+from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
@@ -58,6 +61,7 @@ class QtDialogs:
         pdf_engine: PdfEnginePort | None = None,
         selected_pages: Callable[[], Sequence[int]] | None = None,
         document_path: Callable[[], Path | None] | None = None,
+        document_protected: Callable[[], bool] | None = None,
         estimate_compression: EstimatePdfCompressionUseCase | None = None,
         find_target_strength: FindTargetStrengthUseCase | None = None,
     ) -> None:
@@ -66,6 +70,7 @@ class QtDialogs:
         self._parent = parent
         self._selected_pages = selected_pages
         self._document_path = document_path
+        self._document_protected = document_protected
         self._engine = pdf_engine
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._max_side = max_image_side_px
@@ -200,10 +205,41 @@ class QtDialogs:
                 return find.execute(TargetRequest(source, target, known), token)
 
         dialog = CompressOptionsDialog(
-            source.name, total_pages, size_bytes, self._parent, estimator=estimator, searcher=searcher
+            source.name,
+            total_pages,
+            size_bytes,
+            self._parent,
+            estimator=estimator,
+            searcher=searcher,
+            source_is_protected=bool(self._document_protected and self._document_protected()),
         )
         try:
             return dialog.choice() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def protect_options(self, source: Path, total_pages: int) -> ProtectPdfOptions | None:
+        dialog = ProtectPdfDialog(source.name, total_pages, self._parent, self._catalog)
+        try:
+            return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def pick_protected_pdf(self) -> Path | None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self._parent,
+            strings_es.FileDialogs.PICK_PROTECTED_TITLE,
+            "",
+            strings_es.FileDialogs.PDF_FILTER,
+        )
+        return Path(selected) if selected else None
+
+    def unlock_password(
+        self, file_name: str, error: str, verify: PasswordVerifier | None = None
+    ) -> Password | None:
+        dialog = UnlockPdfDialog(file_name, self._parent, error, verify)
+        try:
+            return dialog.password() if dialog.exec() else None
         finally:
             _dispose(dialog)
 

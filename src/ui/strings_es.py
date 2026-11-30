@@ -86,6 +86,10 @@ class Ribbon:
     COMPRESS: Final = ToolText(
         "Comprimir PDF", "Reduce el peso del PDF para enviarlo por correo o WhatsApp"
     )
+    PROTECT: Final = ToolText(
+        "Proteger PDF", "Pone contraseña al PDF para que solo se abra con ella"
+    )
+    UNLOCK: Final = ToolText("Quitar contraseña", "Guarda una copia del PDF sin contraseña")
     SYMBOL_PREVIOUS: Final = "‹"
     SYMBOL_NEXT: Final = "›"
     SYMBOL_ZOOM_OUT: Final = "−"
@@ -114,7 +118,7 @@ class Ribbon:
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
-        COMPRESS,
+        COMPRESS, PROTECT, UNLOCK,
         FEEDBACK,
     )  # fmt: skip
 
@@ -495,6 +499,9 @@ class CompressDialog:
         "Advertencia: la compresión forzada puede hacer que fotos y escaneos se vean "
         "borrosos o con baja calidad. Úsala bajo tu responsabilidad y revisa el resultado."
     )
+    PROTECTED_SOURCE_NOTICE: Final = (
+        "Este PDF tiene contraseña. La copia comprimida se guardará sin contraseña."
+    )
     NOTE: Final = (
         "Se conserva el texto seleccionable y el índice del documento. "
         "Tu PDF original no cambia."
@@ -513,6 +520,63 @@ class CompressDialog:
     SIZE_KB: Final = "{value} KB"
     SIZE_MB: Final = "{value} MB"
     SIZE_GB: Final = "{value} GB"
+
+
+class ProtectDialog:
+    """Diálogo «Proteger PDF» (contraseña AES-256 y permisos)."""
+
+    TITLE: Final = "Proteger PDF"
+    INTRO: Final = "Elige una contraseña. Sin ella nadie podrá abrir este PDF."
+    FILE_INFO: Final = "{name} · {pages}"
+    PAGES_ONE: Final = "1 página"
+    PAGES_MANY: Final = "{count} páginas"
+    PASSWORD_LABEL: Final = "Contraseña"
+    CONFIRM_LABEL: Final = "Confirmar contraseña"
+    SHOW: Final = ToolText("Mostrar contraseñas", "Muestra u oculta lo que escribes")
+    LENGTH_HINT: Final = "Hasta {maximum} caracteres."
+    STRENGTH: Final = "Seguridad: {level}"
+    STRENGTH_WEAK: Final = "débil"
+    STRENGTH_FAIR: Final = "media"
+    STRENGTH_STRONG: Final = "fuerte"
+    STRENGTH_WEAK_HINT: Final = (
+        "Es corta o simple. Puedes usarla, pero conviene una de 8 o más caracteres."
+    )
+    PERMISSIONS_LABEL: Final = "Con la contraseña, qué se podrá hacer:"
+    ALLOW_PRINT: Final = ToolText("Permitir imprimir", "Si lo quitas, el PDF no se podrá imprimir")
+    ALLOW_COPY: Final = ToolText(
+        "Permitir copiar texto", "Si lo quitas, no se podrá copiar texto del PDF"
+    )
+    OFFLINE_WARNING: Final = (
+        "FolioPDF trabaja 100 % sin conexión. "
+        "Si olvidas esta contraseña, no se podrá recuperar el archivo."
+    )
+    NOTE: Final = "Se usa cifrado AES-256. Tu PDF original no cambia: se crea una copia protegida."
+    PROTECT: Final = "Proteger"
+    TOOLS: Final = (SHOW, ALLOW_PRINT, ALLOW_COPY)
+    SUMMARY: Final = "Copia protegida con contraseña (AES-256). Tu PDF original no cambió."
+    SUMMARY_RESTRICTED: Final = "No se permite: {restrictions}."
+    RESTRICTION_PRINT: Final = "imprimir"
+    RESTRICTION_COPY: Final = "copiar texto"
+    RESTRICTION_JOIN: Final = " ni "
+
+
+class PasswordPrompt:
+    """Diálogos que piden la contraseña de un PDF ya protegido (abrir y quitar)."""
+
+    FIELD_LABEL: Final = "Contraseña"
+    SHOW: Final = ToolText("Mostrar contraseña", "Muestra u oculta lo que escribes")
+    EMPTY: Final = "Escribe la contraseña del PDF."
+    OPEN_TITLE: Final = "PDF protegido"
+    OPEN_TEXT: Final = "«{name}» está protegido con contraseña. Escríbela para abrirlo."
+    OPEN_BUTTON: Final = "Abrir"
+    UNLOCK_TITLE: Final = "Quitar contraseña"
+    UNLOCK_TEXT: Final = (
+        "Escribe la contraseña de «{name}». Se guardará una copia sin contraseña "
+        "y el original no cambiará."
+    )
+    UNLOCK_BUTTON: Final = "Quitar contraseña"
+    UNLOCK_SUMMARY: Final = "Se guardó una copia sin contraseña. Tu PDF original no cambió."
+    TOOLS: Final = (SHOW,)
 
 
 class ImageExportDialog:
@@ -593,6 +657,9 @@ class FileDialogs:
     SUFFIX_ROTATED: Final = "girado"
     SUFFIX_SEARCHABLE: Final = "copiable"
     SUFFIX_COMPRESSED: Final = "_comprimido"  # <nombre>_comprimido.pdf
+    SUFFIX_PROTECTED: Final = "_protegido"  # <nombre>_protegido.pdf
+    SUFFIX_UNLOCKED: Final = "_sin_contrasena"  # <nombre>_sin_contrasena.pdf
+    PICK_PROTECTED_TITLE: Final = "Elegir el PDF con contraseña"
     IMAGES_PDF_NAME: Final = "imágenes"
 
 

@@ -14,6 +14,7 @@ rechaza guardar sobre el original).
 """
 from __future__ import annotations
 
+import secrets
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -32,21 +33,29 @@ from domain.errors import (
     InputUnreadableError,
     NotAPdfError,
     PasswordProtectedError,
+    PdfNotProtectedError,
     UnexpectedError,
+    WrongPasswordError,
 )
 from domain.file_policy import InputProblem
 from domain.images import check_render_limit
 from domain.ocr_geometry import BoundingBox, px_to_pt
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
+from domain.security import Password, PdfPermissions, ProtectPdfOptions
 from domain.text_search import MAX_SEARCH_MATCHES, SearchMatch, SearchResult
 from domain.toc import TocEntry, normalize_toc
 from infrastructure.pdf.pymupdf_compression import compress_document
+from infrastructure.pdf.session_passwords import SessionPasswords, open_unlocked, try_unlock
 
 STAGE_EXTRACT = "Extrayendo páginas"
 STAGE_MERGE = "Uniendo archivos"
 STAGE_ROTATE = "Girando páginas"
 STAGE_OVERLAY = "Creando PDF buscable"
+STAGE_PROTECT = "Protegiendo con contraseña"
+STAGE_UNLOCK = "Quitando la contraseña"
+OWNER_PASSWORD_BYTES = 16
+"""La clave de propietario son 32 caracteres hexadecimales aleatorios (el motor admite 40)."""
 
 OCR_MARK_KEY = "FolioPDFOcr"
 """Clave propia en el diccionario de la página que marca la capa de texto de FolioPDF."""
@@ -72,6 +81,24 @@ def _translated(name: str) -> Iterator[None]:
         raise NotAPdfError(name) from error
     except (RuntimeError, ValueError, IndexError, TypeError, OSError) as error:
         raise UnexpectedError from error
+
+
+@contextmanager
+def _without_chain(name: str) -> Iterator[None]:
+    """Como ``_translated``, pero ningún error lleva la excepción original encadenada: las
+    operaciones con contraseñas no dejan rastro del motor en la traza ni en el registro."""
+    try:
+        yield
+    except FolioError:
+        raise
+    except pymupdf.FileNotFoundError:
+        raise InputUnreadableError(name, InputProblem.NOT_FOUND) from None
+    except PermissionError:
+        raise InputUnreadableError(name, InputProblem.NO_PERMISSION) from None
+    except pymupdf.FileDataError:
+        raise NotAPdfError(name) from None
+    except Exception:
+        raise UnexpectedError from None
 
 
 class _PyMuPdfHandle:
@@ -127,13 +154,19 @@ class PyMuPdfAdapter:
     imagen superaría ``max_render_pixels`` (``PageTooLargeError``).
     """
 
-    def __init__(self, max_render_pixels: int = DEFAULT_MAX_RENDER_PIXELS) -> None:
+    def __init__(
+        self,
+        max_render_pixels: int = DEFAULT_MAX_RENDER_PIXELS,
+        passwords: SessionPasswords | None = None,
+    ) -> None:
         self._max_render_pixels = max_render_pixels
+        self._passwords = passwords if passwords is not None else SessionPasswords()
 
     # --- Apertura e inspección ---------------------------------------------------------
 
-    def inspect(self, path: Path) -> PdfInfo:
-        """Describe el archivo sin lanzar por contenido dañado (devuelve estructura inválida)."""
+    def inspect(self, path: Path, password: Password | None = None) -> PdfInfo:
+        """Describe el archivo sin lanzar por contenido dañado (devuelve estructura inválida).
+        Un PDF cifrado se abre con ``password`` o con la contraseña de la sesión."""
         try:
             document = pymupdf.open(str(path))
         except pymupdf.FileNotFoundError as error:
@@ -144,23 +177,26 @@ class PyMuPdfAdapter:
             return PdfInfo(0, False, False, False)
         with _translated(path.name):
             try:
-                return self._info_of(document)
+                return self._info_of(document, path, password)
             finally:
                 document.close()
 
-    @staticmethod
-    def _info_of(document: pymupdf.Document) -> PdfInfo:
-        if document.needs_pass:
+    def _info_of(
+        self, document: pymupdf.Document, path: Path, password: Password | None = None
+    ) -> PdfInfo:
+        # ``needs_pass`` no cambia al autenticar y ``is_encrypted`` sí: se mide antes.
+        encrypted = bool(document.needs_pass or document.is_encrypted)
+        if not try_unlock(document, self._passwords, path, password):
             return PdfInfo(0, True, True, True)
         pages = document.page_count
         valid = pages > 0 and not document.is_repaired
-        return PdfInfo(pages, bool(document.is_encrypted), False, valid)
+        return PdfInfo(pages, encrypted, False, valid)
 
     def open(self, path: Path) -> PdfDocumentHandle:
         with _translated(path.name):
             document = pymupdf.open(str(path))
             try:
-                info = self._info_of(document)
+                info = self._info_of(document, path)
                 if info.needs_password:
                     raise PasswordProtectedError(path.name)
                 if not info.is_structurally_valid:
@@ -169,6 +205,23 @@ class PyMuPdfAdapter:
                 document.close()
                 raise
             return _PyMuPdfHandle(document, info, path.name)
+
+    def authenticate(self, path: Path, password: Password) -> bool:
+        """Comprueba la contraseña y, si es correcta, la recuerda solo en memoria."""
+        with _without_chain(path.name):
+            document = pymupdf.open(str(path))
+            try:
+                if not document.needs_pass:
+                    return True  # no hay nada que autenticar: no se guarda nada
+                correct = bool(document.authenticate(password.reveal()))
+            finally:
+                document.close()
+        if correct:
+            self._passwords.remember(path, password)
+        return correct
+
+    def forget_password(self, path: Path | None = None) -> None:
+        self._passwords.forget(path)
 
     # --- Métricas y render -------------------------------------------------------------
 
@@ -273,10 +326,11 @@ class PyMuPdfAdapter:
                 token.raise_if_cancelled()
                 with _translated(path.name):
                     # Cada archivo se abre aquí, en el hilo del worker, y se cierra al terminar.
-                    with pymupdf.open(str(path)) as part:
-                        if part.needs_pass:
-                            raise PasswordProtectedError(path.name)
+                    part, _encrypted = open_unlocked(path, self._passwords)
+                    try:
                         output.insert_pdf(part)
+                    finally:
+                        part.close()
                 progress(ProgressUpdate.of(done, total, STAGE_MERGE))
             with _translated(dest.name):
                 _save(output, dest)
@@ -352,7 +406,81 @@ class PyMuPdfAdapter:
         Abre su propio documento: no usa ni modifica ningún manejador abierto.
         """
         with _translated(source.name):
-            compress_document(source, dest, level, progress, token, custom_strength)
+            compress_document(
+                source, dest, level, progress, token, custom_strength, self._passwords
+            )
+
+    # --- Seguridad ---------------------------------------------------------------------
+
+    def protect(
+        self,
+        source: Path,
+        dest: Path,
+        options: ProtectPdfOptions,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Cifra con AES-256 (``user_pw`` = la contraseña elegida).
+
+        ``owner_pw`` es aleatoria y se descarta: así los permisos (imprimir, copiar) se
+        graban de verdad y, aun así, quien conoce la contraseña puede abrir el PDF y quitarla
+        con ``unlock`` (que no consulta los permisos). Si el origen ya estaba cifrado se
+        abre con la contraseña de la sesión. Al terminar se reabre ``dest`` para comprobar que
+        exige la contraseña, que esta sirve y que conserva las páginas.
+        """
+        password = options.password
+        with _without_chain(source.name):
+            token.raise_if_cancelled()
+            document, _encrypted = open_unlocked(source, self._passwords)
+            try:
+                pages = int(document.page_count)
+                progress(ProgressUpdate.of(0, _SECURITY_STEPS, STAGE_PROTECT))
+                token.raise_if_cancelled()
+                document.save(
+                    str(dest),
+                    garbage=1,
+                    deflate=True,
+                    encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                    user_pw=password.reveal(),
+                    owner_pw=secrets.token_hex(OWNER_PASSWORD_BYTES),
+                    permissions=_permission_flags(options.permissions),
+                )
+            finally:
+                document.close()
+            progress(ProgressUpdate.of(1, _SECURITY_STEPS, STAGE_PROTECT))
+            token.raise_if_cancelled()
+            _verify_protected(dest, password, pages)
+            progress(ProgressUpdate.of(_SECURITY_STEPS, _SECURITY_STEPS, STAGE_PROTECT))
+
+    def unlock(
+        self,
+        source: Path,
+        dest: Path,
+        password: Password | None,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Guarda una copia sin cifrado (``PDF_ENCRYPT_NONE``) tras autenticar."""
+        with _without_chain(source.name):
+            token.raise_if_cancelled()
+            document = pymupdf.open(str(source))
+            try:
+                if not (document.needs_pass or document.is_encrypted):
+                    raise PdfNotProtectedError(source.name)
+                if not try_unlock(document, self._passwords, source, password):
+                    raise WrongPasswordError
+                pages = int(document.page_count)
+                progress(ProgressUpdate.of(0, _SECURITY_STEPS, STAGE_UNLOCK))
+                token.raise_if_cancelled()
+                document.save(
+                    str(dest), garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_NONE
+                )
+            finally:
+                document.close()
+            progress(ProgressUpdate.of(1, _SECURITY_STEPS, STAGE_UNLOCK))
+            token.raise_if_cancelled()
+            _verify_unlocked(dest, pages)
+            progress(ProgressUpdate.of(_SECURITY_STEPS, _SECURITY_STEPS, STAGE_UNLOCK))
 
     # --- Búsqueda e índice -------------------------------------------------------------
 
@@ -462,6 +590,42 @@ def _write_text(page: pymupdf.Page, layer: OcrPageResult, style: TextLayerStyle)
             rotate=rotation,  # el texto gira como la página para verse derecho
             morph=morph,
         )
+
+_SECURITY_STEPS = 3
+_ALWAYS_ALLOWED = (
+    pymupdf.PDF_PERM_ACCESSIBILITY
+    | pymupdf.PDF_PERM_FORM
+    | pymupdf.PDF_PERM_ANNOTATE
+    | pymupdf.PDF_PERM_ASSEMBLE
+    | pymupdf.PDF_PERM_MODIFY
+)
+
+
+def _permission_flags(permissions: PdfPermissions) -> int:
+    """Bits de permisos del PDF. Lo que no se pide restringir queda permitido."""
+    flags = int(_ALWAYS_ALLOWED)
+    if permissions.allow_print:
+        flags |= int(pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_PRINT_HQ)
+    if permissions.allow_copy:
+        flags |= int(pymupdf.PDF_PERM_COPY)
+    return flags
+
+
+def _verify_protected(dest: Path, password: Password, pages: int) -> None:
+    """``dest`` exige contraseña, esta sirve y las páginas son las mismas."""
+    with pymupdf.open(str(dest)) as check:
+        if not check.needs_pass or not check.authenticate(password.reveal()):
+            raise UnexpectedError
+        if int(check.page_count) != pages:
+            raise UnexpectedError
+
+
+def _verify_unlocked(dest: Path, pages: int) -> None:
+    """``dest`` se abre sin contraseña y conserva las páginas."""
+    with pymupdf.open(str(dest)) as check:
+        if check.needs_pass or check.is_encrypted or int(check.page_count) != pages:
+            raise UnexpectedError
+
 
 def _save(document: pymupdf.Document, dest: Path) -> None:
     document.save(str(dest), garbage=1, deflate=True)

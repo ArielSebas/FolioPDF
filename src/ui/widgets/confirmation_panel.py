@@ -68,6 +68,16 @@ class ConfirmationPanel(QFrame):
         )
         self.notices_label = QLabel()
         self.notices_label.setWordWrap(True)
+        # La copia sin contraseña va en un recuadro ámbar propio para que se note al instante.
+        self.protection_box = QFrame(self)
+        self.protection_box.setObjectName("protectionBanner")
+        protection = QVBoxLayout(self.protection_box)
+        protection.setContentsMargins(10, 8, 10, 8)
+        self.protection_label = QLabel(self.protection_box)
+        self.protection_label.setObjectName("protectionText")
+        self.protection_label.setWordWrap(True)
+        protection.addWidget(self.protection_label)
+        self.protection_box.setVisible(False)
         self.message_label = QLabel()
         self.message_label.setObjectName("errorText")
         self.message_label.setWordWrap(True)
@@ -90,6 +100,7 @@ class ConfirmationPanel(QFrame):
             self.path_caption,
             self.path_label,
             self.notices_label,
+            self.protection_box,
             self.message_label,
         ):
             layout.addWidget(widget)
@@ -137,8 +148,14 @@ class ConfirmationPanel(QFrame):
             self.path_caption.setText(text.FOLDER_LABEL)
             self.path_label.setText(str(self._outputs[0].parent))
         self.summary_label.setVisible(bool(summary) if single else True)
-        self.notices_label.setText("\n".join(self._catalog.notice_message(n) for n in notices))
-        self.notices_label.setVisible(bool(notices))
+        plain = [n for n in notices if n is not ResultNotice.PROTECTION_NOT_KEPT]
+        self.notices_label.setText("\n".join(self._catalog.notice_message(n) for n in plain))
+        self.notices_label.setVisible(bool(plain))
+        kept_out = ResultNotice.PROTECTION_NOT_KEPT in notices
+        self.protection_label.setText(
+            self._catalog.notice_message(ResultNotice.PROTECTION_NOT_KEPT) if kept_out else ""
+        )
+        self.protection_box.setVisible(kept_out)
         self.message_label.clear()
         self.show()
 

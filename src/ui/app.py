@@ -91,6 +91,8 @@ def build_main_window(
         open_url=container.url_opener.open_url,
         recent_files=container.recent_files,
         find_moved_file=container.find_moved_file,
+        authenticate_pdf=container.pdf_engine.authenticate,
+        forget_password=container.pdf_engine.forget_password,
     )
     runner = QtOperationRunner(
         OperationRegistry(), catalog, shutdown_wait_s=config.shutdown_wait_s, parent=window
@@ -113,6 +115,7 @@ def build_main_window(
             pdf_engine=container.pdf_engine,
             selected_pages=window.selected_thumbnail_pages,
             document_path=lambda: window.document_path,
+            document_protected=lambda: window.document_protected,
             estimate_compression=container.estimate_compression,
             find_target_strength=container.find_target_strength,
         )

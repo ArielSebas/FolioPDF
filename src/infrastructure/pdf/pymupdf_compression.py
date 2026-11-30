@@ -41,8 +41,8 @@ from domain.compression import (
     plan_image_scale,
     resolve_profile,
 )
-from domain.errors import PasswordProtectedError
 from domain.progress import ProgressUpdate
+from infrastructure.pdf.session_passwords import SessionPasswords, open_unlocked
 
 LOGGER = logging.getLogger("foliopdf.compress")
 
@@ -102,15 +102,19 @@ def compress_document(
     progress: ProgressCallback,
     token: CancellationToken,
     custom_strength: int | None = None,
+    passwords: SessionPasswords | None = None,
 ) -> None:
     """Escribe en ``dest`` el PDF optimizado, o una copia del original si no baja de peso.
 
-    Con ``custom_strength`` se usa el perfil personalizado (y ``level`` se ignora)."""
+    Con ``custom_strength`` se usa el perfil personalizado (y ``level`` se ignora).
+
+    Un PDF cifrado se abre con la contraseña de la sesión (``passwords``) y el resultado se
+    escribe SIN cifrado: la protección no se conserva en la copia."""
+    store = passwords if passwords is not None else SessionPasswords()
     profile = resolve_profile(level, custom_strength)
     original_bytes = source.stat().st_size
-    with pymupdf.open(str(source)) as doc:
-        if doc.needs_pass:
-            raise PasswordProtectedError(source.name)
+    doc, was_encrypted = open_unlocked(source, store)
+    with doc:
         images = _collect_images(doc, progress, token)
         replaced = _optimize_images(doc, images, profile, progress, token)
         token.raise_if_cancelled()
@@ -129,7 +133,10 @@ def compress_document(
     optimized_bytes = dest.stat().st_size
     keep_original = optimized_bytes >= original_bytes or not _is_valid_copy(dest, pages)
     if keep_original:
-        shutil.copyfile(source, dest)
+        if was_encrypted:
+            _write_plain_copy(source, dest, store)
+        else:
+            shutil.copyfile(source, dest)
     LOGGER.info(
         "compresión nivel=%s imágenes=%d reemplazadas=%d se_conserva_original=%s",
         profile.level.value if profile.level is not None else f"personalizada-{custom_strength}",
@@ -138,6 +145,13 @@ def compress_document(
         keep_original,
     )
     progress(ProgressUpdate.of(_TOTAL_UNITS, _TOTAL_UNITS, STAGE_SAVE))
+
+
+def _write_plain_copy(source: Path, dest: Path, store: SessionPasswords) -> None:
+    """Copia sin optimizar de un PDF cifrado, sin cifrado (igual que el resultado normal)."""
+    doc, _encrypted = open_unlocked(source, store)
+    with doc:
+        doc.save(str(dest), garbage=1, deflate=True)
 
 
 def _is_valid_copy(path: Path, expected_pages: int) -> bool:

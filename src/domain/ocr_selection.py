@@ -25,6 +25,8 @@ class OperationKind(StrEnum):
     TO_IMAGES = "TO_IMAGES"
     FROM_IMAGES = "FROM_IMAGES"
     COMPRESS = "COMPRESS"
+    PROTECT = "PROTECT"
+    UNLOCK = "UNLOCK"
 
 
 class OcrFallback(StrEnum):

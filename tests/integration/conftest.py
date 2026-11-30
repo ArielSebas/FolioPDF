@@ -22,8 +22,10 @@ from application.use_cases.images_to_pdf import ImagesToPdf
 from application.use_cases.make_searchable import MakeSearchablePdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
+from application.use_cases.protect_pdf import ProtectPdfUseCase
 from application.use_cases.rotate_pages import RotatePages
 from application.use_cases.split_pdf import SplitPdf
+from application.use_cases.unlock_pdf import UnlockPdfUseCase
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.progress import ProgressUpdate
@@ -32,6 +34,7 @@ from infrastructure.files.atomic_file_store import OWN_PREFIXES, AtomicFileStore
 from infrastructure.images.pillow_adapter import PillowAdapter
 from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
 from infrastructure.pdf.pymupdf_adapter import PyMuPdfAdapter
+from infrastructure.pdf.session_passwords import SessionPasswords
 from infrastructure.process.subprocess_runner import SubprocessRunner
 from infrastructure.system.clock import SystemClock, SystemSleeper
 from tests.support.tesseract_locator import locate_tesseract
@@ -72,11 +75,12 @@ class RealEnv:
             journal_path=self.appdata / "temp_journal.json",
             tmp_dir=self.appdata / "tmp",
         )
-        self.engine = PyMuPdfAdapter()
+        self.session_passwords = SessionPasswords()
+        self.engine = PyMuPdfAdapter(passwords=self.session_passwords)
         self.ocr = TesseractOcrAdapter(
             self.config, SubprocessRunner(), self.clock, self.sleeper, self.files
         )
-        self.docx = Pdf2DocxAdapter()
+        self.docx = Pdf2DocxAdapter(passwords=self.session_passwords)
         self.images = PillowAdapter(self.engine)
         validator = ValidateInputFile(self.files, self.engine, self.config)
         self.validator = validator
@@ -86,6 +90,8 @@ class RealEnv:
         self.split = SplitPdf(validator, self.engine, self.files, self.config)
         self.rotate = RotatePages(validator, self.engine, self.files, self.config)
         self.compress = CompressPdfUseCase(validator, self.engine, self.files, self.config)
+        self.protect = ProtectPdfUseCase(validator, self.engine, self.files, self.config)
+        self.unlock = UnlockPdfUseCase(validator, self.engine, self.files, self.config)
         self.estimate = EstimatePdfCompressionUseCase(validator, self.engine, self.files)
         self.find_target = FindTargetStrengthUseCase(validator, self.files, self.estimate)
         self.word = ConvertToWord(

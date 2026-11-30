@@ -165,8 +165,19 @@ def _not_a_pdf(params: ErrorParams) -> str:
 def _password_protected(params: ErrorParams) -> str:
     return (
         f"{_quoted(params)} está protegido con contraseña. "
-        "Quita la protección con otra herramienta y vuelve a intentarlo."
+        "Ábrelo con «Abrir PDF» e ingresa la contraseña, o usa «Quitar contraseña» "
+        "en la pestaña Herramientas."
     )
+
+
+def _password_too_long(params: ErrorParams) -> str:
+    maximum = _int(params, "maximum")
+    limit = f" de {maximum} caracteres" if maximum is not None else ""
+    return f"La contraseña es demasiado larga: el máximo es{limit}. Escribe una más corta."
+
+
+def _pdf_not_protected(params: ErrorParams) -> str:
+    return "Este PDF no tiene contraseña. No hay nada que quitar."
 
 
 def _limit_exceeded(params: ErrorParams) -> str:
@@ -289,6 +300,17 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.FILE_EMPTY: _file_empty,
     ErrorCode.NOT_A_PDF: _not_a_pdf,
     ErrorCode.PASSWORD_PROTECTED: _password_protected,
+    ErrorCode.PASSWORD_EMPTY: _constant(
+        "Escribe una contraseña. No puede estar vacía ni tener solo espacios."
+    ),
+    ErrorCode.PASSWORD_TOO_LONG: _password_too_long,
+    ErrorCode.PASSWORD_MISMATCH: _constant(
+        "Las contraseñas no coinciden. Escríbelas de nuevo, igual en los dos campos."
+    ),
+    ErrorCode.PASSWORD_WRONG: _constant(
+        "Contraseña incorrecta. Verifica mayúsculas y vuelve a intentarlo."
+    ),
+    ErrorCode.PDF_NOT_PROTECTED: _pdf_not_protected,
     ErrorCode.LIMIT_EXCEEDED: _limit_exceeded,
     ErrorCode.INPUT_UNREADABLE: _input_unreadable,
     ErrorCode.PATH_INVALID: _path_invalid,
@@ -356,6 +378,10 @@ _NOTICES: Final[dict[ResultNotice, str]] = {
     ResultNotice.SCANNED_PAGES_MAY_BE_IMAGES: (
         "Algunas páginas están escaneadas y, sin reconocimiento de texto, "
         "podrían quedar como imágenes en el documento de Word."
+    ),
+    ResultNotice.PROTECTION_NOT_KEPT: (
+        "El PDF original tenía contraseña, pero esta copia no la conserva. "
+        "Usa «Proteger PDF» si quieres protegerla."
     ),
     ResultNotice.COMPLETED_WITHOUT_OCR: (
         "La operación se completó sin reconocimiento de texto (OCR). "

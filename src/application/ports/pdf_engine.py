@@ -12,6 +12,7 @@ from application.ports.ocr_engine import OcrPageResult
 from application.progress import ProgressCallback
 from domain.compression import CompressionLevel
 from domain.scan_policy import PageMetrics
+from domain.security import Password, ProtectPdfOptions
 from domain.text_search import MAX_SEARCH_MATCHES, SearchResult
 from domain.toc import TocEntry
 
@@ -57,9 +58,27 @@ class PdfDocumentHandle(Protocol):
 
 
 class PdfEnginePort(Protocol):
-    def inspect(self, path: Path) -> PdfInfo: ...
+    def inspect(self, path: Path, password: Password | None = None) -> PdfInfo:
+        """Describe el archivo sin lanzar por contenido dañado.
+
+        Si está cifrado, lo abre con ``password`` o, si no se da, con la contraseña que la
+        sesión recuerda para esa ruta (ver ``authenticate``). Si sigue bloqueado devuelve
+        ``needs_password=True``. ``is_encrypted`` indica que el archivo tenía contraseña
+        aunque ya se haya autenticado. Nunca guarda ``password``.
+        """
+        ...
 
     def open(self, path: Path) -> PdfDocumentHandle: ...
+
+    def authenticate(self, path: Path, password: Password) -> bool:
+        """Comprueba ``password`` contra el PDF cifrado de ``path``. Si es correcta, la
+        recuerda SOLO en memoria (nunca en disco ni en registros) para ``open``, ``inspect``,
+        ``merge``, ``compress`` y la conversión a Word de esa ruta, y devuelve ``True``."""
+        ...
+
+    def forget_password(self, path: Path | None = None) -> None:
+        """Olvida la contraseña recordada de ``path`` o, sin argumento, todas."""
+        ...
 
     def page_metrics(self, doc: PdfDocumentHandle, page_index: int) -> PageMetrics: ...
 
@@ -122,6 +141,40 @@ class PdfEnginePort(Protocol):
         deja en ``dest`` una copia fiel del original: nunca entrega un archivo más pesado.
         Comprueba ``token`` entre pasos y nunca modifica ``source``. Con ``custom_strength``
         (1 a 100) se aplica la compresión personalizada y ``level`` se ignora.
+        """
+        ...
+
+    def protect(
+        self,
+        source: Path,
+        dest: Path,
+        options: ProtectPdfOptions,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe en ``dest`` una copia de ``source`` cifrada con AES-256.
+
+        La contraseña de ``options`` abre el documento. Los permisos de ``options`` se aplican
+        con una clave de propietario aleatoria que no se guarda: quien abre con la contraseña
+        puede volver a quitarla con ``unlock``. Conserva texto, índice y estructura. Si
+        ``source`` ya estaba cifrado se usa la contraseña recordada por la sesión. Comprueba
+        ``token`` entre pasos y nunca modifica ``source``.
+        """
+        ...
+
+    def unlock(
+        self,
+        source: Path,
+        dest: Path,
+        password: Password | None,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe en ``dest`` una copia de ``source`` sin cifrado.
+
+        Autentica con ``password`` o, si es ``None``, con la contraseña recordada por la
+        sesión. Lanza ``WrongPasswordError`` si no sirve y ``PdfNotProtectedError`` si el
+        archivo no estaba cifrado. Nunca modifica ``source``.
         """
         ...
 
