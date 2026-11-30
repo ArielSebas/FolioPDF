@@ -188,8 +188,7 @@ def test_the_dialog_shows_name_pages_size_and_the_preservation_note(qtbot: QtBot
     qtbot.addWidget(dialog)
     assert dialog.file_label.text() == "informe.pdf · 7 páginas · 12,4 MB"
     assert "\\" not in dialog.file_label.text() and "/" not in dialog.file_label.text()
-    assert "texto seleccionable" in dialog.note_label.text()
-    assert "índice" in dialog.note_label.text()
+    assert dialog.note_label.text() == "Conserva texto e índice · tu PDF original no cambia."
     assert dialog.windowTitle() == "Comprimir PDF"
     ok = dialog.buttons.button(dialog.buttons.StandardButton.Ok)
     assert ok is not None and ok.text() == "Comprimir"

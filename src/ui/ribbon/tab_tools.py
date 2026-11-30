@@ -39,7 +39,7 @@ class ToolsTab(QWidget):
             self.number_pages_button,
             self.watermark_button,
         ):
-            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
         self.compress_button.clicked.connect(self.compress_requested)
         self.protect_button.clicked.connect(self.protect_requested)

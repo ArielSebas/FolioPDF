@@ -78,6 +78,15 @@ def level_texts() -> dict[CompressionLevel, ToolText]:
     }
 
 
+def level_descriptions() -> dict[CompressionLevel, str]:
+    text = strings_es.CompressDialog
+    return {
+        CompressionLevel.LOW: text.DESC_LOW,
+        CompressionLevel.MEDIUM: text.DESC_MEDIUM,
+        CompressionLevel.HIGH: text.DESC_HIGH,
+    }
+
+
 class _TargetEdit(QLineEdit):
     """Campo del peso objetivo: Enter ajusta y no llega al botón «Comprimir» del diálogo."""
 
@@ -127,9 +136,6 @@ class CompressOptionsDialog(QDialog):
         self.setModal(True)
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
-        self.intro_label = QLabel(text.INTRO)
-        self.intro_label.setWordWrap(True)
-        layout.addWidget(self.intro_label)
         self.file_label = QLabel(format_file_info(file_name, page_count, size_bytes))
         self.file_label.setObjectName("confirmationPath")
         self.file_label.setWordWrap(True)
@@ -147,9 +153,10 @@ class CompressOptionsDialog(QDialog):
         self.protection_box.setVisible(source_is_protected)
         layout.addWidget(self.protection_box)
         layout.addSpacing(6)
-        layout.addWidget(QLabel(text.LEVEL_LABEL))
         self._group = QButtonGroup(self)
         self.radios: dict[CompressionLevel, QRadioButton] = {}
+        self.descriptions: dict[QRadioButton, QLabel] = {}  # descripción corta bajo cada opción
+        short = level_descriptions()
         for level, tool in level_texts().items():
             radio = QRadioButton(tool.label)
             radio.setToolTip(tool.tooltip)
@@ -157,12 +164,14 @@ class CompressOptionsDialog(QDialog):
             self._group.addButton(radio)
             self.radios[level] = radio
             layout.addWidget(radio)
-            layout.addWidget(self._description(tool.tooltip))
+            self.descriptions[radio] = self._description(short[level])
+            layout.addWidget(self.descriptions[radio])
         self.custom_radio = QRadioButton(text.LEVEL_CUSTOM.label)
         self.custom_radio.setToolTip(text.LEVEL_CUSTOM.tooltip)
         self._group.addButton(self.custom_radio)
         layout.addWidget(self.custom_radio)
-        layout.addWidget(self._description(text.LEVEL_CUSTOM.tooltip))
+        self.descriptions[self.custom_radio] = self._description(text.DESC_CUSTOM)
+        layout.addWidget(self.descriptions[self.custom_radio])
         self._build_custom_box(layout, can_search=self._runner is not None and self._runner.can_search)
         self._build_estimate_card(layout)
         layout.addSpacing(6)

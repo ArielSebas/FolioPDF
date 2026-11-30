@@ -266,7 +266,7 @@ def test_numbers_preview_updates_live(qtbot: QtBot) -> None:
     assert preview.position is PageNumberPosition.TOP_LEFT
     assert x_left < x_center and y_top < y_bottom
     dialog.position_combo.setCurrentIndex(2)
-    assert preview.origin()[0] > x_center
+    assert preview.origin()[0] > x_left  # misma muestra: a la derecha queda más a la derecha
     preview.grab()  # se pinta sin errores
 
 

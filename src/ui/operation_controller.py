@@ -144,8 +144,6 @@ class Dialogs(Protocol):
         self, source: Path, total_pages: int, size_bytes: int
     ) -> CompressChoice | None: ...
     def protect_options(self, source: Path, total_pages: int) -> ProtectPdfOptions | None: ...
-    def page_number_options(self, source: Path, total_pages: int) -> PageNumberOptions | None: ...
-    def watermark_options(self, source: Path, total_pages: int) -> WatermarkOptions | None: ...
     def pick_protected_pdf(self) -> Path | None: ...
     def unlock_password(
         self, file_name: str, error: str, verify: PasswordVerifier | None = None
@@ -549,52 +547,6 @@ class OperationController(QObject):
             )
         )
 
-    def number_pages(self) -> None:
-        """Pide las opciones de numeración, el destino (``<nombre>_numerado.pdf``) y numera en
-        segundo plano. El PDF original no cambia."""
-        source = self._window.document_path
-        if source is None:
-            return
-        options = self._dialogs.page_number_options(source, self._window.total_pages)
-        if options is None:
-            return
-        destination = self._ask_pdf_destination(
-            source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_NUMBERED}{_PDF}")
-        )
-        if destination is None:
-            return
-        use_case = self._cases.add_page_numbers
-        self._start(
-            _Pending(
-                OperationKind.NUMBER_PAGES,
-                PageNumbersRequest(source=source, destination=destination, options=options),
-                lambda request, progress, token: use_case.execute(request, progress, token),
-            )
-        )
-
-    def watermark(self) -> None:
-        """Pide las opciones de la marca, el destino (``<nombre>_marca_agua.pdf``) y la agrega
-        en segundo plano. El PDF original no cambia."""
-        source = self._window.document_path
-        if source is None:
-            return
-        options = self._dialogs.watermark_options(source, self._window.total_pages)
-        if options is None:
-            return
-        destination = self._ask_pdf_destination(
-            source.with_name(f"{source.stem}{strings_es.FileDialogs.SUFFIX_WATERMARKED}{_PDF}")
-        )
-        if destination is None:
-            return
-        use_case = self._cases.add_watermark
-        self._start(
-            _Pending(
-                OperationKind.WATERMARK,
-                WatermarkRequest(source=source, destination=destination, options=options),
-                lambda request, progress, token: use_case.execute(request, progress, token),
-            )
-        )
-
     def unlock(self) -> None:
         """Quita la contraseña a una copia. Con un PDF protegido abierto lo usa directamente
         (ya se abrió con su contraseña); si no, deja elegir el archivo y pide la contraseña."""
@@ -778,10 +730,6 @@ class OperationController(QObject):
             self._window.show_result(result.outputs, (*result.notices, *extra))
         elif isinstance(result, CompressionResult):
             self._window.show_result((result.output_path,), extra, compression_summary(result))
-        elif isinstance(result, PageNumberResult):
-            self._window.show_result((result.output_path,), extra, page_numbers_summary(result))
-        elif isinstance(result, WatermarkResult):
-            self._window.show_result((result.output_path,), extra, watermark_summary(result))
         elif isinstance(result, ProtectPdfResult):
             self._window.show_result((result.output_path,), (), protect_summary(result))
         elif isinstance(result, UnlockPdfResult):

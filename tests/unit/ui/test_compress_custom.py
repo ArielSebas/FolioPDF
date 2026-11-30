@@ -14,10 +14,7 @@ from ui.dialogs.compress_options_dialog import DIALOG_WIDTH, CompressOptionsDial
 from ui.styles.loader import apply_stylesheet
 from tests.unit.ui.test_compress_flow import MIB, _Dialogs, _Recorder, make_controller
 
-WARNING = (
-    "Advertencia: la compresión forzada puede hacer que fotos y escaneos se vean borrosos "
-    "o con baja calidad. Úsala bajo tu responsabilidad y revisa el resultado."
-)
+WARNING = "La compresión forzada puede volver borrosas fotos y escaneos."
 
 
 def make_dialog(qtbot: QtBot) -> CompressOptionsDialog:
@@ -102,11 +99,8 @@ def check_compact(dialog: CompressOptionsDialog) -> None:
             assert rect.contains(top_left) and rect.contains(bottom_right), widget
     labels_fit(dialog)
     for radio in [*dialog.radios.values(), dialog.custom_radio]:
-        description = next(
-            label
-            for label in dialog.findChildren(QLabel)
-            if label.text() == radio.toolTip() and label.isVisibleTo(dialog)
-        )
+        description = dialog.descriptions[radio]
+        assert description.isVisibleTo(dialog)
         gap = description.y() - (radio.y() + radio.height())
         assert 0 <= gap <= 8, (radio.text(), gap)  # la descripción queda pegada a su opción
     ok_y = dialog.buttons.y()

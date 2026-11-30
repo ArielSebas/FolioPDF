@@ -351,14 +351,14 @@ def test_drag_over_another_block_shows_the_indicator_and_highlight(qtbot: QtBot)
     mime = _mime("page", 0, 0)
     pos = _slot_pos(dialog, 1, 1)
     container.dragEnterEvent(
-        QDragEnterEvent(pos, Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QDragEnterEvent(QPointF(pos), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
     )
     assert dialog.group_frames[1].drop_slot() == 1 and dialog.group_frames[0].drop_slot() is None
     assert dialog.group_frames[1].property("dropTarget") is True
     assert not dialog.group_frames[0].property("dropTarget")
     container.dragMoveEvent(
         QDragMoveEvent(
-            _slot_pos(dialog, 0, 1),
+            QPointF(_slot_pos(dialog, 0, 1)),
             Qt.DropAction.MoveAction,
             mime,
             Qt.MouseButton.LeftButton,
@@ -378,7 +378,7 @@ def test_block_drag_shows_a_horizontal_bar_between_blocks(qtbot: QtBot) -> None:
     pos = QPoint(10, dialog.group_frames[2].geometry().top() + 2)
     mime = _mime("block", 0)  # el evento no es dueño del QMimeData: debe seguir vivo
     container.dragMoveEvent(
-        QDragMoveEvent(pos, Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QDragMoveEvent(QPointF(pos), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
     )
     assert container.block_slot_at(pos.y()) == 2
     assert all(frame.drop_slot() is None for frame in dialog.group_frames)
@@ -415,7 +415,7 @@ def test_autoscroll_follows_the_drag_near_the_edges(qtbot: QtBot) -> None:
     mime = _mime("page", 0, 0)
     container.dragMoveEvent(
         QDragMoveEvent(
-            QPoint(10, bottom), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+            QPointF(QPoint(10, bottom)), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
         )
     )
     assert bar.value() > 0
@@ -861,7 +861,7 @@ def test_the_new_pdf_zone_rejects_whole_blocks(qtbot: QtBot) -> None:
         Qt.KeyboardModifier.NoModifier,
     )
     over = QDragMoveEvent(
-        _zone_pos(dialog), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+        QPointF(_zone_pos(dialog)), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
     )
     container.dragMoveEvent(over)
     assert not over.isAccepted()
@@ -880,14 +880,14 @@ def test_dragging_pages_over_the_zone_highlights_it_without_a_block_indicator(qt
     assert zone is not None
     mime = _mime("page", 0, 0, 1)
     over = QDragMoveEvent(
-        _zone_pos(dialog), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+        QPointF(_zone_pos(dialog)), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
     )
     container.dragMoveEvent(over)
     assert over.isAccepted() and zone.property("dropTarget") is True
     assert all(frame.drop_slot() is None for frame in dialog.group_frames)
     container.dragMoveEvent(
         QDragMoveEvent(
-            _slot_pos(dialog, 1, 0), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+            QPointF(_slot_pos(dialog, 1, 0)), Qt.DropAction.MoveAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
         )
     )
     assert not zone.property("dropTarget") and dialog.group_frames[1].property("dropTarget") is True

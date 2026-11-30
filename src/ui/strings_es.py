@@ -449,11 +449,9 @@ class CompressDialog:
     """Diálogo «Comprimir PDF» y resumen del resultado."""
 
     TITLE: Final = "Comprimir PDF"
-    INTRO: Final = "Reduce el peso del PDF para enviarlo por correo, WhatsApp o subirlo a un portal."
     FILE_INFO: Final = "{name} · {pages} · {size}"
     PAGES_ONE: Final = "1 página"
     PAGES_MANY: Final = "{count} páginas"
-    LEVEL_LABEL: Final = "Elige cuánto quieres reducirlo:"
     LEVEL_LOW: Final = ToolText(
         "Ligera — máxima calidad",
         "Ahorro moderado. Ideal para imprimir o para texto y gráficos finos.",
@@ -470,6 +468,11 @@ class CompressDialog:
         "Personalizada — forzar compresión",
         "Tú eliges la intensidad. Puede bajar mucho la calidad de fotos y escaneos.",
     )
+    # Descripción corta bajo cada opción (el tooltip conserva la explicación completa).
+    DESC_LOW: Final = "Poco ahorro, máxima calidad"
+    DESC_MEDIUM: Final = "Buen ahorro y buena calidad"
+    DESC_HIGH: Final = "Menor peso, algo menos de calidad"
+    DESC_CUSTOM: Final = "Tú eliges la intensidad"
     CUSTOM_SOFT: Final = "Suave"
     CUSTOM_EXTREME: Final = "Extrema"
     CUSTOM_STRENGTH: Final = "Intensidad: {value} %"
@@ -501,17 +504,11 @@ class CompressDialog:
     ESTIMATE_BUTTON: Final = ToolText(
         "Calcular peso", "Calcula el peso que tendría el PDF con la opción elegida"
     )
-    CUSTOM_WARNING: Final = (
-        "Advertencia: la compresión forzada puede hacer que fotos y escaneos se vean "
-        "borrosos o con baja calidad. Úsala bajo tu responsabilidad y revisa el resultado."
-    )
+    CUSTOM_WARNING: Final = "La compresión forzada puede volver borrosas fotos y escaneos."
     PROTECTED_SOURCE_NOTICE: Final = (
         "Este PDF tiene contraseña. La copia comprimida se guardará sin contraseña."
     )
-    NOTE: Final = (
-        "Se conserva el texto seleccionable y el índice del documento. "
-        "Tu PDF original no cambia."
-    )
+    NOTE: Final = "Conserva texto e índice · tu PDF original no cambia."
     COMPRESS: Final = "Comprimir"
     TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM, ESTIMATE_BUTTON, TARGET_BUTTON)
     # Resumen al terminar (panel de confirmación)
@@ -809,4 +806,8 @@ class About:
         "El detalle completo está en THIRD_PARTY_NOTICES.txt, dentro de la carpeta de la aplicación."
     )
     SHORTCUTS_BUTTON: Final = "Atajos de teclado"
+    UPDATES_BUTTON: Final = ToolText(
+        "Buscar actualizaciones", "Abre la página de versiones en tu navegador"
+    )
+    TOOLS: Final = (UPDATES_BUTTON,)
     OPEN_FAILED: Final = "No se pudo abrir el navegador. Copia esta dirección: {url}"

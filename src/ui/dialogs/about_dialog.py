@@ -21,6 +21,7 @@ from domain.project_links import (
     AUTHOR_HANDLE,
     AUTHOR_NAME,
     COPYRIGHT_LINE,
+    RELEASES_URL,
     REPOSITORY_URL,
     is_allowed_github_url,
 )
@@ -35,8 +36,9 @@ UrlOpener = Callable[[str], bool]
 
 
 class AboutDialog(QDialog):
-    """Solo muestra datos fijos. El único enlace es el del repositorio y se valida (https y
-    host ``github.com``) antes de abrirlo."""
+    """Solo muestra datos fijos. Los únicos enlaces son el del repositorio y el de «Releases»;
+    se validan (https y host ``github.com``) antes de abrirlos con el abridor del sistema, igual
+    que «Sugerencias». «Buscar actualizaciones» no hace ninguna conexión: solo abre esa página."""
 
     def __init__(
         self, app_version: str, open_url: UrlOpener, parent: QWidget | None = None
@@ -89,12 +91,17 @@ class AboutDialog(QDialog):
         self.shortcuts_button.setToolTip(strings_es.Shortcuts.BUTTON.tooltip)
         self.shortcuts_button.clicked.connect(self.show_shortcuts)
 
+        self.updates_button = QPushButton(text.UPDATES_BUTTON.label, self)
+        self.updates_button.setToolTip(text.UPDATES_BUTTON.tooltip)
+        self.updates_button.setAutoDefault(False)
+        self.updates_button.clicked.connect(self.check_updates)
         self.close_button = QPushButton(strings_es.Dialogs.CLOSE)
         self.close_button.setObjectName("primaryButton")
         self.close_button.setDefault(True)
         self.close_button.clicked.connect(self.accept)
         buttons = QHBoxLayout()
         buttons.addWidget(self.shortcuts_button)
+        buttons.addWidget(self.updates_button)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
 
@@ -122,7 +129,14 @@ class AboutDialog(QDialog):
         dialog.exec()
         dialog.deleteLater()
 
+    def check_updates(self) -> None:
+        """Abre la página de versiones del repositorio en el navegador predeterminado."""
+        self._open_allowed(RELEASES_URL)
+
     def _on_link(self, url: str) -> None:
+        self._open_allowed(url)
+
+    def _open_allowed(self, url: str) -> None:
         if not is_allowed_github_url(url):
             return
         try:

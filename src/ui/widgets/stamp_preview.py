@@ -34,25 +34,34 @@ PREVIEW_HEIGHT_PX: Final = 224
 PREVIEW_WIDTH_PX: Final = round(PREVIEW_HEIGHT_PX * PAGE_W_PT / PAGE_H_PT) + 8
 _SCALE: Final = (PREVIEW_HEIGHT_PX - 8) / PAGE_H_PT
 _REFERENCE_PX: Final = 100
-_NUMBER_ENLARGE: Final = 1.8
-"""El número real mide unos 10 pt y en miniatura no se vería: se dibuja más grande."""
+_NUMBER_BASE_PT: Final = 28.0
+_NUMBER_SLOPE: Final = 1.8
+"""El número real mide unos 10 pt y en miniatura (escala ~0,26) no se vería. Solo la miniatura
+usa un tamaño visual ``base + pendiente × tamaño``: con 10 pt mide ~12 px en pantalla (legible) y
+crece de forma continua de 8 a 24 pt. El PDF real siempre usa el tamaño elegido."""
 SAMPLE_WATERMARK: Final = "MARCA DE AGUA"
 _BAR_COLOR: Final = QColor("#e2e8f0")
 _PAGE_BORDER: Final = QColor("#94a3b8")
-_INK: Final = QColor("#1e293b")
+_INK: Final = QColor("#0f172a")
 
 
-def _font() -> QFont:
+def _font(*, bold: bool = False) -> QFont:
     font = QFont("Arial")
     font.setStyleHint(QFont.StyleHint.SansSerif)
     font.setPixelSize(_REFERENCE_PX)
+    font.setBold(bold)
     return font
 
 
-def _text_path(text: str) -> tuple[QPainterPath, float]:
+def number_visual_size(font_size: int) -> float:
+    """Tamaño (en puntos de la hoja A4) con que la miniatura dibuja un número de ``font_size`` pt."""
+    return _NUMBER_BASE_PT + _NUMBER_SLOPE * font_size
+
+
+def _text_path(text: str, *, bold: bool = False) -> tuple[QPainterPath, float]:
     """Contorno del texto con letra de ``_REFERENCE_PX`` y su ancho con letra de 1 unidad."""
     path = QPainterPath()
-    font = _font()
+    font = _font(bold=bold)
     path.addText(0.0, 0.0, font, text)
     width = QFontMetricsF(font).horizontalAdvance(text) / _REFERENCE_PX
     return path, width
@@ -116,17 +125,17 @@ class PageNumberPreview(_MiniPage):
 
     def origin(self) -> tuple[float, float]:
         """Inicio de la línea base del número, en puntos de la hoja A4."""
-        _path, per_unit = _text_path(self.text)
-        size = self.font_size * _NUMBER_ENLARGE
+        _path, per_unit = _text_path(self.text, bold=True)
+        size = number_visual_size(self.font_size)
         return page_number_origin(
             self.position, PAGE_W_PT, PAGE_H_PT, float(self.margin_pt), size, per_unit * size
         )
 
     def paint_stamp(self, painter: QPainter) -> None:
-        path, _per_unit = _text_path(self.text)
+        path, _per_unit = _text_path(self.text, bold=True)
         x, y = self.origin()
         painter.translate(x, y)
-        scale = self.font_size * _NUMBER_ENLARGE / _REFERENCE_PX
+        scale = number_visual_size(self.font_size) / _REFERENCE_PX
         painter.scale(scale, scale)
         painter.fillPath(path, _INK)
 

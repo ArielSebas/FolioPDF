@@ -4,7 +4,7 @@
 ;
 ; Empaqueta la carpeta de salida de PyInstaller (--onedir) o de Nuitka (--standalone).
 ; Normalmente se compila con scripts\build_installer.ps1, que pasa la versión y la carpeta:
-;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=C:\ruta\dist\pyinstaller\FolioPDF folio.iss
+;   ISCC.exe /DAppVersion=0.2.0 /DSourceDir=C:\ruta\dist\pyinstaller\FolioPDF folio.iss
 ;
 ; - Instalación por usuario sin permisos de administrador (se puede elegir para todos).
 ; - Asociación de .pdf como opción "Abrir con": registra FolioPDF entre los programas
@@ -19,7 +19,7 @@
 ;   instalador se genera aunque third_party\tesseract\licenses no esté montado (sin OCR).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\pyinstaller\FolioPDF"

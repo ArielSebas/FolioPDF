@@ -269,7 +269,7 @@ def _mime(*paths: Path) -> QMimeData:
 
 def _enter(widget: QWidget, mime: QMimeData) -> QDragEnterEvent:
     event = QDragEnterEvent(
-        QPoint(8, 8),
+        QPointF(QPoint(8, 8)),
         Qt.DropAction.CopyAction,
         mime,
         Qt.MouseButton.LeftButton,

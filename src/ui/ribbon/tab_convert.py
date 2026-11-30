@@ -32,10 +32,11 @@ class ConvertTab(QWidget):
         )
         # «Detectar texto (escaneados)» va en 2 líneas: todos reservan el mismo alto para que
         # los 4 iconos queden nivelados (Qt dibuja el icono arriba y centra el texto debajo).
+        # Centrados en vertical, igual que el resto de pestañas, para compartir el mismo eje.
         lines = max(button.text().count("\n") + 1 for button in buttons)
         for button in buttons:
             button.reserve_label_lines(lines)
-            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
 
         self.to_word_button.clicked.connect(self.to_word_requested)

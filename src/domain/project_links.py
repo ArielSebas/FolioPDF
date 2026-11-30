@@ -18,6 +18,7 @@ LICENSE_NAME: Final = "GNU AGPL-3.0"
 ALLOWED_SCHEME: Final = "https"
 ALLOWED_HOST: Final = "github.com"
 REPOSITORY_URL: Final = "https://github.com/ArielSebas/FolioPDF"
+RELEASES_URL: Final = f"{REPOSITORY_URL}/releases"
 ISSUES_URL: Final = f"{REPOSITORY_URL}/issues"
 ISSUES_NEW_URL: Final = f"{ISSUES_URL}/new/choose"
 

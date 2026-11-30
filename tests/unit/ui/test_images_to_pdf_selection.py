@@ -173,7 +173,7 @@ def test_external_drop_of_image_files_still_adds_them(qtbot: QtBot, tmp_path: Pa
     widget.wait_for_thumbnails()
 
 def _send_drop(widget: QWidget, mime: QMimeData) -> None:
-    enter = QDragEnterEvent(QPoint(8, 8), Qt.DropAction.CopyAction, mime, LEFT, NO_MOD)
+    enter = QDragEnterEvent(QPointF(QPoint(8, 8)), Qt.DropAction.CopyAction, mime, LEFT, NO_MOD)
     QApplication.sendEvent(widget, enter)
     assert enter.isAccepted()
     QApplication.sendEvent(

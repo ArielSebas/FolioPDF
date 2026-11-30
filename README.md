@@ -2,7 +2,7 @@
 
 # FolioPDF
 
-Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias con PDF: ver, unir, cortar, convertir a Word, hacer buscable un PDF escaneado y pasar de PDF a imágenes (y al revés). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
+Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias con PDF: ver, buscar, imprimir, unir, cortar, convertir a Word, hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.2.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
 
 ## Qué problema resuelve
 
@@ -10,7 +10,8 @@ Muchas personas en Windows se acostumbraron a una interfaz tipo Nitro PDF u Offi
 
 ## Privacidad y enfoque 100 % offline
 
-- Ningún PDF, imagen ni texto extraído se envía por red. No hay telemetría ni cuentas.
+- Ningún PDF, imagen ni texto extraído se envía por red. No hay telemetría ni cuentas. La aplicación no hace ninguna conexión de red por sí misma.
+- «Acerca de» incluye «Buscar actualizaciones»: solo abre en tu navegador la página de versiones del repositorio (`https://github.com/ArielSebas/FolioPDF/releases`). FolioPDF no contiene ningún cliente HTTP ni comprueba versiones por su cuenta.
 - «Sugerencias» solo actúa cuando la persona lo pide. Por defecto abre la página de Issues de este repositorio sin precargar nada (tú decides qué pegar con «Copiar mensaje»). Solo si configuras un correo en `config.json` se usa un `mailto:` con el texto que escribiste y la versión de la app. Nunca se leen ni se adjuntan archivos.
 - No hay contraseñas, claves ni URL de servicios incrustadas en el código.
 
@@ -18,10 +19,11 @@ Muchas personas en Windows se acostumbraron a una interfaz tipo Nitro PDF u Offi
 
 | Pestaña | Qué permite |
 | --- | --- |
-| **Inicio / Ver** | Visor fluido con zoom (deslizador y «Ajustar al ancho»), miniaturas, navegación por páginas y arrastrar y soltar. |
+| **Inicio / Ver** | Visor fluido con zoom (deslizador y «Ajustar al ancho»), miniaturas, índice (marcadores) del documento, navegación por páginas y arrastrar y soltar. «Recientes» (menú con los últimos PDFs), «Buscar» con todas las coincidencias resaltadas y «Imprimir» (`Ctrl+P`). |
 | **Unir** | Unir varios PDFs con reordenamiento visual. |
-| **Cortar y Organizar** | Dividir por rangos, extraer, eliminar y rotar páginas, con vista previa. |
+| **Cortar y Organizar** | Dividir por rangos, extraer, eliminar y rotar páginas, con vista previa antes de guardar. |
 | **Convertir** | PDF a Word (.docx) con detección de páginas escaneadas y OCR offline en español e inglés; PDF buscable (OCR); PDF a imágenes (PNG/JPG); imágenes a PDF. |
+| **Herramientas** | **Comprimir** sin conexión (tres niveles y «Personalizada» con deslizador), con peso estimado real y «Peso objetivo»; **Proteger** con contraseña (cifrado AES-256) y **Quitar contraseña**; **Numerar páginas** (posición, formato, tamaño, alcance y vista previa en vivo); **Marca de agua** de texto vectorial con vista previa. |
 
 Al terminar cada operación, un aviso ofrece «Abrir archivo» y «Abrir carpeta». Nunca se sobrescribe el original: se escribe en archivos temporales y se mueve al destino al final.
 
@@ -32,11 +34,15 @@ Lista verificada contra el código (`QShortcut` registrados en `src/ui/main_wind
 | Atajo | Acción |
 | --- | --- |
 | `Ctrl+O` | Abrir o cambiar de PDF |
+| `Ctrl+P` | Imprimir |
+| `Ctrl+F` | Buscar en el documento |
+| `F3` / `Shift+F3` | Coincidencia siguiente / anterior |
+| `Esc` | Cerrar la búsqueda |
 | `Ctrl++` (o `Ctrl+=`) | Acercar |
 | `Ctrl+-` | Alejar |
 | `Ctrl` + rueda del ratón | Acercar o alejar en el visor |
 
-Los atajos se desactivan mientras hay una operación en curso.
+Los atajos se desactivan mientras hay una operación en curso. El diálogo «Atajos de teclado» (desde «Acerca de» o el icono del teclado) lista además los gestos del ratón.
 
 ## Capturas de pantalla
 
@@ -67,7 +73,7 @@ Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2
 
 ## Pruebas y calidad
 
-- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa: 1669 pasaron y 1 quedó omitida.
+- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa (v0.2.0): 2926 pasaron, 1 quedó omitida y 0 advertencias.
 - `mypy --strict` sobre todo `src/`.
 - `tools/check_layers.py` impide dependencias entre capas en dirección prohibida.
 - Pruebas de interfaz con `pytest-qt`, incluido el ancho mínimo de la ventana (960 px) con todos los botones de la cinta visibles.
@@ -80,6 +86,7 @@ Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2
 - Tesseract se ejecuta como subproceso aislado, sin `shell=True`, y su binario se verifica con SHA-256 al empaquetar.
 - Una sola instancia a la vez mediante un candado de instancia.
 - Los enlaces que la app abre son constantes validadas (`https` y host `github.com`).
+- Las copias comprimidas, numeradas o con marca de agua de un PDF con contraseña se guardan sin ella, y la app lo avisa.
 
 ## Compilar y ejecutar
 
