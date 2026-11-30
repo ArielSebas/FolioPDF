@@ -11,10 +11,12 @@ from application.cancellation import CancellationToken
 from application.ports.ocr_engine import OcrPageResult
 from application.progress import ProgressCallback
 from domain.compression import CompressionLevel
+from domain.page_numbers import PageNumberPlan
 from domain.scan_policy import PageMetrics
 from domain.security import Password, ProtectPdfOptions
 from domain.text_search import MAX_SEARCH_MATCHES, SearchResult
 from domain.toc import TocEntry
+from domain.watermark import WatermarkPlan
 
 
 class TextLayerStyle(Enum):
@@ -125,6 +127,36 @@ class PdfEnginePort(Protocol):
         token: CancellationToken,
         style: TextLayerStyle = TextLayerStyle.INVISIBLE,
     ) -> None: ...
+
+    def add_page_numbers(
+        self,
+        doc: PdfDocumentHandle,
+        plan: PageNumberPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe en ``dest`` una copia de ``doc`` con los números de ``plan`` como texto
+        vectorial (fuente estándar, sin rasterizar). Cada número queda derecho en el borde
+        visual elegido aunque la página esté girada. Conserva texto e índice y no lleva
+        contraseña, aunque ``doc`` se abriera con la de la sesión. Comprueba ``token`` página
+        a página y nunca modifica el archivo original.
+        """
+        ...
+
+    def add_watermark(
+        self,
+        doc: PdfDocumentHandle,
+        plan: WatermarkPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Escribe en ``dest`` una copia de ``doc`` con la marca de agua de ``plan`` como texto
+        vectorial con transparencia real, centrada o repetida según el tamaño y la rotación de
+        cada página. Mismas garantías que ``add_page_numbers``.
+        """
+        ...
 
     def compress(
         self,

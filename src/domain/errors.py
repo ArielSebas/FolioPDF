@@ -28,6 +28,14 @@ class ErrorCode(StrEnum):
     INVALID_COMPRESSION_LEVEL = "INVALID_COMPRESSION_LEVEL"
     INVALID_COMPRESSION_STRENGTH = "INVALID_COMPRESSION_STRENGTH"
     INVALID_TARGET_SIZE = "INVALID_TARGET_SIZE"
+    INVALID_START_NUMBER = "INVALID_START_NUMBER"
+    INVALID_FONT_SIZE = "INVALID_FONT_SIZE"
+    INVALID_MARGIN = "INVALID_MARGIN"
+    NO_PAGES_SELECTED = "NO_PAGES_SELECTED"
+    WATERMARK_TEXT_EMPTY = "WATERMARK_TEXT_EMPTY"
+    WATERMARK_TEXT_TOO_LONG = "WATERMARK_TEXT_TOO_LONG"
+    WATERMARK_TEXT_UNSUPPORTED = "WATERMARK_TEXT_UNSUPPORTED"
+    INVALID_OPACITY = "INVALID_OPACITY"
     FEEDBACK_EMPTY = "FEEDBACK_EMPTY"
     FEEDBACK_TOO_LONG = "FEEDBACK_TOO_LONG"
     FEEDBACK_CATEGORY_INVALID = "FEEDBACK_CATEGORY_INVALID"
@@ -363,6 +371,61 @@ class InvalidTargetSizeError(DomainError):
         """``text`` es el peso objetivo escrito que no se entendió (o es 0 o enorme)."""
         self.text = text
         super().__init__(ErrorCode.INVALID_TARGET_SIZE, {"text": text[:_MAX_ANGLE_REPR_CHARS]})
+
+
+# --- Numeración de páginas y marca de agua ---------------------------------------------
+def _shown(value: object) -> str | int:
+    return value if type(value) is int else repr(value)[:_MAX_ANGLE_REPR_CHARS]
+
+
+def _range_params(value: object, minimum: int, maximum: int) -> dict[str, str | int]:
+    return {"value": _shown(value), "minimum": minimum, "maximum": maximum}
+
+
+class InvalidStartNumberError(DomainError):
+    def __init__(self, value: object, minimum: int, maximum: int) -> None:
+        """``value`` es el número inicial rechazado; ``minimum`` y ``maximum`` el rango válido."""
+        self.value = value
+        super().__init__(ErrorCode.INVALID_START_NUMBER, _range_params(value, minimum, maximum))
+
+
+class InvalidFontSizeError(DomainError):
+    def __init__(self, value: object, minimum: int, maximum: int) -> None:
+        self.value = value
+        super().__init__(ErrorCode.INVALID_FONT_SIZE, _range_params(value, minimum, maximum))
+
+
+class InvalidMarginError(DomainError):
+    def __init__(self, value: object, minimum: int, maximum: int) -> None:
+        self.value = value
+        super().__init__(ErrorCode.INVALID_MARGIN, _range_params(value, minimum, maximum))
+
+
+class InvalidOpacityError(DomainError):
+    def __init__(self, value: object, minimum: int, maximum: int) -> None:
+        self.value = value
+        super().__init__(ErrorCode.INVALID_OPACITY, _range_params(value, minimum, maximum))
+
+class NoPagesSelectedError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.NO_PAGES_SELECTED)
+
+
+class WatermarkTextEmptyError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.WATERMARK_TEXT_EMPTY)
+
+
+class WatermarkTextTooLongError(DomainError):
+    def __init__(self, length: int, maximum: int) -> None:
+        self.length = length
+        self.maximum = maximum
+        super().__init__(ErrorCode.WATERMARK_TEXT_TOO_LONG, {"length": length, "maximum": maximum})
+
+
+class WatermarkTextUnsupportedError(DomainError):
+    def __init__(self) -> None:
+        super().__init__(ErrorCode.WATERMARK_TEXT_UNSUPPORTED)
 
 
 # --- Sugerencias -------------------------------------------------------------------

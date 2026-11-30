@@ -90,6 +90,12 @@ class Ribbon:
         "Proteger PDF", "Pone contraseña al PDF para que solo se abra con ella"
     )
     UNLOCK: Final = ToolText("Quitar contraseña", "Guarda una copia del PDF sin contraseña")
+    NUMBER_PAGES: Final = ToolText(
+        "Numerar páginas", "Agrega el número de página donde quieras, en una copia nueva"
+    )
+    WATERMARK: Final = ToolText(
+        "Marca de agua", "Agrega un texto como CONFIDENCIAL o BORRADOR en las páginas"
+    )
     SYMBOL_PREVIOUS: Final = "‹"
     SYMBOL_NEXT: Final = "›"
     SYMBOL_ZOOM_OUT: Final = "−"
@@ -118,7 +124,7 @@ class Ribbon:
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
-        COMPRESS, PROTECT, UNLOCK,
+        COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
     )  # fmt: skip
 
@@ -560,6 +566,77 @@ class ProtectDialog:
     RESTRICTION_JOIN: Final = " ni "
 
 
+class PageNumbersDialog:
+    """Diálogo «Numerar páginas»."""
+
+    TITLE: Final = "Numerar páginas"
+    FILE_INFO: Final = "{name} · {pages}"
+    PAGES_ONE: Final = "1 página"
+    PAGES_MANY: Final = "{count} páginas"
+    PROTECTED_SOURCE_NOTICE: Final = (
+        "Este PDF tiene contraseña. La copia numerada se guardará sin contraseña."
+    )
+    POSITION_LABEL: Final = "Posición"
+    POSITIONS: Final = (
+        ("TOP_LEFT", "Arriba a la izquierda"),
+        ("TOP_CENTER", "Arriba al centro"),
+        ("TOP_RIGHT", "Arriba a la derecha"),
+        ("BOTTOM_LEFT", "Abajo a la izquierda"),
+        ("BOTTOM_CENTER", "Abajo al centro"),
+        ("BOTTOM_RIGHT", "Abajo a la derecha"),
+    )
+    FORMAT_LABEL: Final = "Formato"
+    SIZE_LABEL: Final = "Tamaño de letra"
+    SIZE_SUFFIX: Final = " pt"
+    START_LABEL: Final = "Número inicial"
+    SCOPE_LABEL: Final = "Páginas"
+    SCOPE_ALL: Final = ToolText("Todas", "Numera todas las páginas")
+    SCOPE_SKIP_FIRST: Final = ToolText(
+        "Omitir la portada", "La página 1 queda sin número y la numeración empieza en la 2"
+    )
+    SCOPE_CUSTOM: Final = ToolText("Solo estas:", "Numera solo las páginas que escribas")
+    RANGE_PLACEHOLDER: Final = "Ej: 2-10"
+    PREVIEW_CAPTION: Final = "Vista previa"
+    NUMBER: Final = "Numerar"
+    TOOLS: Final = (SCOPE_ALL, SCOPE_SKIP_FIRST, SCOPE_CUSTOM)
+    SUMMARY: Final = "Se numeró {pages}. Tu PDF original no cambió."
+
+
+class WatermarkDialog:
+    """Diálogo «Marca de agua»."""
+
+    TITLE: Final = "Marca de agua"
+    FILE_INFO: Final = "{name} · {pages}"
+    PAGES_ONE: Final = "1 página"
+    PAGES_MANY: Final = "{count} páginas"
+    PROTECTED_SOURCE_NOTICE: Final = (
+        "Este PDF tiene contraseña. La copia con marca de agua se guardará sin contraseña."
+    )
+    TEXT_LABEL: Final = "Texto"
+    TEXT_PLACEHOLDER: Final = "Ej: CONFIDENCIAL o BORRADOR"
+    LAYOUT_LABEL: Final = "Disposición"
+    LAYOUTS: Final = (
+        ("DIAGONAL", "Diagonal"),
+        ("HORIZONTAL", "Horizontal"),
+        ("TILED", "Mosaico"),
+    )
+    OPACITY_LABEL: Final = "Opacidad"
+    OPACITY_VALUE: Final = "{value} %"
+    OPACITY_TOOLTIP: Final = "Cuanto menor es el porcentaje, más transparente se ve"
+    SIZE_LABEL: Final = "Tamaño"
+    SIZES: Final = (("SMALL", "Pequeño"), ("MEDIUM", "Mediano"), ("LARGE", "Grande"))
+    COLOR_LABEL: Final = "Color"
+    COLORS: Final = (("GRAY", "Gris"), ("SOFT_RED", "Rojo suave"), ("BLUE", "Azul"))
+    SCOPE_LABEL: Final = "Páginas"
+    SCOPE_ALL: Final = ToolText("Todas", "Pone la marca en todas las páginas")
+    SCOPE_CUSTOM: Final = ToolText("Solo estas:", "Pone la marca solo en las páginas que escribas")
+    RANGE_PLACEHOLDER: Final = "Ej: 1-3, 5"
+    PREVIEW_CAPTION: Final = "Vista previa"
+    ADD: Final = "Agregar marca"
+    TOOLS: Final = (SCOPE_ALL, SCOPE_CUSTOM)
+    SUMMARY: Final = "Se agregó la marca de agua en {pages}. Tu PDF original no cambió."
+
+
 class PasswordPrompt:
     """Diálogos que piden la contraseña de un PDF ya protegido (abrir y quitar)."""
 
@@ -659,6 +736,8 @@ class FileDialogs:
     SUFFIX_COMPRESSED: Final = "_comprimido"  # <nombre>_comprimido.pdf
     SUFFIX_PROTECTED: Final = "_protegido"  # <nombre>_protegido.pdf
     SUFFIX_UNLOCKED: Final = "_sin_contrasena"  # <nombre>_sin_contrasena.pdf
+    SUFFIX_NUMBERED: Final = "_numerado"  # <nombre>_numerado.pdf
+    SUFFIX_WATERMARKED: Final = "_marca_agua"  # <nombre>_marca_agua.pdf
     PICK_PROTECTED_TITLE: Final = "Elegir el PDF con contraseña"
     IMAGES_PDF_NAME: Final = "imágenes"
 

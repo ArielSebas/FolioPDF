@@ -27,6 +27,8 @@ class OperationKind(StrEnum):
     COMPRESS = "COMPRESS"
     PROTECT = "PROTECT"
     UNLOCK = "UNLOCK"
+    NUMBER_PAGES = "NUMBER_PAGES"
+    WATERMARK = "WATERMARK"
 
 
 class OcrFallback(StrEnum):

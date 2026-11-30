@@ -288,7 +288,32 @@ def _lock_open(p: QPainter, ink: QColor, accent: QColor) -> None:
     _lock_body(p, ink, accent)
 
 
+def _number_pages(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja con un par de líneas de texto y un «1» destacado al pie."""
+    _page(p, ink, 6, 3, 20, 26)
+    p.setPen(_pen(ink, 1.6))
+    _line(p, 10, 9, 22, 9)
+    _line(p, 10, 13, 22, 13)
+    _line(p, 10, 17, 18, 17)
+    p.setPen(_pen(accent, 2.0))
+    _poly(p, (14, 23), (16.5, 21), (16.5, 27))
+
+
+def _watermark(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja con una gota translúcida al centro (marca de agua)."""
+    _page(p, ink, 6, 3, 20, 26)
+    path = QPainterPath(QPointF(16, 10))
+    path.cubicTo(23, 17, 22, 25, 16, 25)
+    path.cubicTo(10, 25, 9, 17, 16, 10)
+    p.setPen(_pen(accent, 2.0))
+    p.drawPath(path)
+    p.setPen(_pen(accent, 1.6))
+    _line(p, 12.5, 19, 15, 22)
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
+    "number_pages": _number_pages,
+    "watermark": _watermark,
     "pdf_document": _pdf_document,
     "save_rotation": _save_rotation,
     "open": _open,

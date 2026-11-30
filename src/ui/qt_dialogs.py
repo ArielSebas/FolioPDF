@@ -19,7 +19,9 @@ from domain.compression import CompressionEstimate, TargetSearchResult
 from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
+from domain.page_numbers import PageNumberOptions
 from domain.security import Password, ProtectPdfOptions
+from domain.watermark import WatermarkOptions
 from ui import strings_es
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.compress_options_dialog import CompressOptionsDialog
@@ -29,12 +31,14 @@ from ui.dialogs.image_export_dialog import ImageExportDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
+from ui.dialogs.page_numbers_dialog import PageNumbersDialog
 from ui.dialogs.password_dialogs import PasswordVerifier, UnlockPdfDialog
 from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.dialogs.word_choice import WordChoice
+from ui.dialogs.watermark_dialog import WatermarkDialog
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
 from ui.workers.estimate_runner import CompressionEstimator, TargetSearcher
@@ -220,6 +224,32 @@ class QtDialogs:
 
     def protect_options(self, source: Path, total_pages: int) -> ProtectPdfOptions | None:
         dialog = ProtectPdfDialog(source.name, total_pages, self._parent, self._catalog)
+        try:
+            return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def page_number_options(self, source: Path, total_pages: int) -> PageNumberOptions | None:
+        dialog = PageNumbersDialog(
+            source.name,
+            total_pages,
+            self._parent,
+            self._catalog,
+            source_is_protected=bool(self._document_protected and self._document_protected()),
+        )
+        try:
+            return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def watermark_options(self, source: Path, total_pages: int) -> WatermarkOptions | None:
+        dialog = WatermarkDialog(
+            source.name,
+            total_pages,
+            self._parent,
+            self._catalog,
+            source_is_protected=bool(self._document_protected and self._document_protected()),
+        )
         try:
             return dialog.options() if dialog.exec() else None
         finally:

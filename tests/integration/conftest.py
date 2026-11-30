@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from application.cancellation import ThreadingCancellationToken
+from application.use_cases.add_page_numbers import AddPageNumbersUseCase
+from application.use_cases.add_watermark import AddWatermarkUseCase
 from application.use_cases.compress_pdf import CompressPdfUseCase
 from application.use_cases.estimate_compression import EstimatePdfCompressionUseCase, FindTargetStrengthUseCase
 from application.use_cases.convert_to_word import ConvertToWord
@@ -92,6 +94,8 @@ class RealEnv:
         self.compress = CompressPdfUseCase(validator, self.engine, self.files, self.config)
         self.protect = ProtectPdfUseCase(validator, self.engine, self.files, self.config)
         self.unlock = UnlockPdfUseCase(validator, self.engine, self.files, self.config)
+        self.add_page_numbers = AddPageNumbersUseCase(validator, self.engine, self.files, self.config)
+        self.add_watermark = AddWatermarkUseCase(validator, self.engine, self.files, self.config)
         self.estimate = EstimatePdfCompressionUseCase(validator, self.engine, self.files)
         self.find_target = FindTargetStrengthUseCase(validator, self.files, self.estimate)
         self.word = ConvertToWord(

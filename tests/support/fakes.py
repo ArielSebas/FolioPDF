@@ -54,9 +54,11 @@ from domain.errors import (
 from domain.feedback import FeedbackMessage
 from domain.images import ImageExportOptions
 from domain.ocr_geometry import BoundingBox
+from domain.page_numbers import PageNumberPlan
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageClass, PageMetrics
 from domain.security import Password, ProtectPdfOptions
+from domain.watermark import WatermarkPlan
 
 PDF_HEADER = b"%PDF-"
 TEMP_PREFIX = ".foliopdf-"
@@ -507,6 +509,8 @@ class FakePdfEngine:
         self.session: dict[Path, str] = {}
         self.protect_calls: list[tuple[Path, ProtectPdfOptions]] = []
         self.unlock_calls: list[Path] = []
+        self.page_number_plans: list[PageNumberPlan] = []
+        self.watermark_plans: list[WatermarkPlan] = []
         self.opened: list[FakeDocumentHandle] = []
         self.compress_keeps_original = False
         self.custom_factor: Callable[[int], float] | None = None
@@ -740,6 +744,41 @@ class FakePdfEngine:
             else:
                 factor = 0.1
             self.files.write(dest, data[: max(1, int(len(data) * factor))])
+
+
+    def add_page_numbers(
+        self,
+        doc: PdfDocumentHandle,
+        plan: PageNumberPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        handle = self._handle(doc)
+        self.log.add("pdf.add_page_numbers")
+        self.page_number_plans.append(plan)
+        with self._guard(doc, "add_page_numbers"):
+            for done, stamp in enumerate(plan.stamps, start=1):
+                token.raise_if_cancelled()
+                progress(ProgressUpdate.of(done, len(plan.stamps), "Numerando páginas"))
+        self.files.write(dest, encode_pages(handle.pages))
+
+    def add_watermark(
+        self,
+        doc: PdfDocumentHandle,
+        plan: WatermarkPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        handle = self._handle(doc)
+        self.log.add("pdf.add_watermark")
+        self.watermark_plans.append(plan)
+        with self._guard(doc, "add_watermark"):
+            for done, _index in enumerate(plan.pages, start=1):
+                token.raise_if_cancelled()
+                progress(ProgressUpdate.of(done, len(plan.pages), "Agregando marca de agua"))
+        self.files.write(dest, encode_pages(handle.pages))
 
 
 class _Guard:

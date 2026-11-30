@@ -40,12 +40,15 @@ from domain.errors import (
 from domain.file_policy import InputProblem
 from domain.images import check_render_limit
 from domain.ocr_geometry import BoundingBox, px_to_pt
+from domain.page_numbers import PageNumberPlan
 from domain.progress import ProgressUpdate
 from domain.scan_policy import PageMetrics, count_non_blank
 from domain.security import Password, PdfPermissions, ProtectPdfOptions
 from domain.text_search import MAX_SEARCH_MATCHES, SearchMatch, SearchResult
 from domain.toc import TocEntry, normalize_toc
+from domain.watermark import WatermarkPlan
 from infrastructure.pdf.pymupdf_compression import compress_document
+from infrastructure.pdf.pymupdf_stamps import stamp_page_numbers, stamp_watermark
 from infrastructure.pdf.session_passwords import SessionPasswords, open_unlocked, try_unlock
 
 STAGE_EXTRACT = "Extrayendo páginas"
@@ -392,6 +395,37 @@ class PyMuPdfAdapter:
                 progress(ProgressUpdate.of(done, total, STAGE_OVERLAY))
             _save(document, dest)
 
+    def add_page_numbers(
+        self,
+        doc: PdfDocumentHandle,
+        plan: PageNumberPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Números como texto vectorial Helvetica (ver ``pymupdf_stamps``). La copia se guarda
+        sin cifrado: un PDF abierto con la contraseña de la sesión no la conserva."""
+        handle = _handle_of(doc)
+        with _without_chain(handle.name), handle.use() as document:
+            stamp_page_numbers(document, plan, progress, token)
+            token.raise_if_cancelled()
+            _save_unencrypted(document, dest)
+
+    def add_watermark(
+        self,
+        doc: PdfDocumentHandle,
+        plan: WatermarkPlan,
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Marca de agua como texto vectorial con opacidad real (ver ``pymupdf_stamps``)."""
+        handle = _handle_of(doc)
+        with _without_chain(handle.name), handle.use() as document:
+            stamp_watermark(document, plan, progress, token)
+            token.raise_if_cancelled()
+            _save_unencrypted(document, dest)
+
     def compress(
         self,
         source: Path,
@@ -629,3 +663,8 @@ def _verify_unlocked(dest: Path, pages: int) -> None:
 
 def _save(document: pymupdf.Document, dest: Path) -> None:
     document.save(str(dest), garbage=1, deflate=True)
+
+
+def _save_unencrypted(document: pymupdf.Document, dest: Path) -> None:
+    """Guarda sin cifrado aunque el documento se abriera con una contraseña."""
+    document.save(str(dest), garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_NONE)

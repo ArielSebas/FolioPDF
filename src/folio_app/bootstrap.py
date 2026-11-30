@@ -31,6 +31,8 @@ from application.ports.process import SubprocessRunnerPort
 from application.ports.system import ClockPort, InstanceLockPort, SleeperPort, UrlOpenerPort
 from application.use_cases.analyze_scanned_pages import AnalyzeScannedPages
 from application.use_cases.cleanup_orphans import CleanupOrphans
+from application.use_cases.add_page_numbers import AddPageNumbersUseCase
+from application.use_cases.add_watermark import AddWatermarkUseCase
 from application.use_cases.compress_pdf import CompressPdfUseCase
 from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
@@ -123,6 +125,8 @@ class AppContainer:
     compress: CompressPdfUseCase
     protect: ProtectPdfUseCase
     unlock: UnlockPdfUseCase
+    add_page_numbers: AddPageNumbersUseCase
+    add_watermark: AddWatermarkUseCase
     estimate_compression: EstimatePdfCompressionUseCase
     find_target_strength: FindTargetStrengthUseCase
     convert_to_word: ConvertToWord
@@ -247,6 +251,8 @@ def build_container(
         compress=CompressPdfUseCase(validator, engine, files, config),
         protect=ProtectPdfUseCase(validator, engine, files, config),
         unlock=UnlockPdfUseCase(validator, engine, files, config),
+        add_page_numbers=AddPageNumbersUseCase(validator, engine, files, config),
+        add_watermark=AddWatermarkUseCase(validator, engine, files, config),
         estimate_compression=estimate_compression,
         find_target_strength=FindTargetStrengthUseCase(validator, files, estimate_compression),
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),

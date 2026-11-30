@@ -257,6 +257,22 @@ def _page_too_large(params: ErrorParams) -> str:
     )
 
 
+def _out_of_range(label: str, fallback: str) -> _Builder:
+    def build(params: ErrorParams) -> str:
+        minimum, maximum = _int(params, "minimum"), _int(params, "maximum")
+        if minimum is None or maximum is None:
+            return fallback
+        return f"{label} debe ser un número entero entre {minimum} y {maximum}."
+
+    return build
+
+
+def _watermark_too_long(params: ErrorParams) -> str:
+    maximum = _int(params, "maximum")
+    limit = f" de {maximum} caracteres" if maximum is not None else ""
+    return f"El texto de la marca de agua es demasiado largo: el máximo es{limit}. Acórtalo."
+
+
 def _constant(text: str) -> _Builder:
     return lambda _params: text
 
@@ -289,6 +305,27 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ),
     ErrorCode.CLIPBOARD_FAILED: _constant(
         "No se pudo copiar el mensaje al portapapeles. Inténtalo de nuevo o escríbelo a mano."
+    ),
+    ErrorCode.INVALID_START_NUMBER: _out_of_range(
+        "El número inicial", "El número inicial no es válido. Escribe un número entero desde 1."
+    ),
+    ErrorCode.INVALID_FONT_SIZE: _out_of_range(
+        "El tamaño de letra", "El tamaño de letra no es válido. Elige otro valor."
+    ),
+    ErrorCode.INVALID_MARGIN: _out_of_range("El margen", "El margen no es válido. Elige otro valor."),
+    ErrorCode.INVALID_OPACITY: _out_of_range(
+        "La opacidad", "La opacidad no es válida. Elige un porcentaje de la lista."
+    ),
+    ErrorCode.NO_PAGES_SELECTED: _constant(
+        "No hay páginas para numerar con esa elección. Elige otro alcance o un rango distinto."
+    ),
+    ErrorCode.WATERMARK_TEXT_EMPTY: _constant(
+        "Escribe el texto de la marca de agua. No puede estar vacío ni tener solo espacios."
+    ),
+    ErrorCode.WATERMARK_TEXT_TOO_LONG: _watermark_too_long,
+    ErrorCode.WATERMARK_TEXT_UNSUPPORTED: _constant(
+        "El texto de la marca de agua tiene caracteres que no se pueden dibujar. "
+        "Usa letras, números y signos comunes."
     ),
     ErrorCode.FEEDBACK_EMPTY: _constant("Escribe tu sugerencia antes de enviarla."),
     ErrorCode.FEEDBACK_TOO_LONG: _feedback_too_long,
