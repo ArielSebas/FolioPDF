@@ -752,6 +752,9 @@ class ViewerWidget(QAbstractScrollArea):
         zoom_key = self._sync_render_key()
         image_ratio = zoom_key / self._zoom.centi_percent
         generation = self._scheduler.generation
+        # Páginas que salieron de la ventana sin renderizarse: pueden volver a pedirse al regresar.
+        self._pending = {job for job in self._pending if job[0] in keep}
+        jobs: list[tuple[int, int, int]] = []
         for page in wanted:
             if page in self._failed:
                 continue
@@ -764,10 +767,24 @@ class ViewerWidget(QAbstractScrollArea):
                     self.viewport().update()
             elif page in self._images:
                 continue
-            elif (page, zoom_key, generation) not in self._pending:
-                self._pending.add((page, zoom_key, generation))
-                self._scheduler.submit(page, zoom_key, generation)
+            else:
+                jobs.append((page, zoom_key, generation))  # visibles primero, luego el búfer
+        self._request_renders(jobs)
         self._schedule_night(wanted)  # prefiltra visibles y búfer para que el scroll no espere
+
+    def _request_renders(self, jobs: list[tuple[int, int, int]]) -> None:
+        """Pide al planificador las páginas faltantes, en orden de prioridad. Con
+        ``replace_queue`` la cola entera se reemplaza (lo que ya no se ve se descarta); un
+        planificador sin ella (dobles de prueba) recibe solo lo que aún no estaba pedido."""
+        replace = getattr(self._scheduler, "replace_queue", None)
+        if callable(replace):
+            replace(jobs)
+            self._pending.update(jobs)
+            return
+        for job in jobs:
+            if job not in self._pending:
+                self._pending.add(job)
+                self._scheduler.submit(*job)
 
     @property
     def render_key(self) -> int:

@@ -338,6 +338,7 @@ def _viewer(qtbot: QtBot, tmp_path: Path) -> ViewerWidget:
 def _hold_renders(viewer: ViewerWidget, monkeypatch: pytest.MonkeyPatch) -> None:
     """El nuevo render «tarda»: no se pide nada al motor hasta que se suelte."""
     monkeypatch.setattr(viewer._scheduler, "submit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(viewer._scheduler, "replace_queue", lambda *args, **kwargs: None)
 
 
 def _page_area(viewer: ViewerWidget) -> tuple[QImage, int, int, int]:

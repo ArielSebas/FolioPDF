@@ -427,50 +427,141 @@ def test_other_modes_keep_their_behaviour(qtbot: QtBot) -> None:
 # -- compresión: cesión del GIL -----------------------------------------------------------------------------------
 
 
-def test_compression_yields_the_gil_in_its_long_loops(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+class _FakeClock:
+    """Reloj y ``sleep`` falsos: cada ``monotonic()`` avanza ``step`` y cada ``sleep`` suma su pausa."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 1000.0
+        self.step = step
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        self.now += self.step
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _text_pdf(path: Path, pages: int) -> Path:
+    import pymupdf
+
+    doc = pymupdf.open()
+    for number in range(pages):
+        page = doc.new_page(width=200, height=200)
+        page.insert_text((20, 40), f"página {number}")
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _image_uses(count: int) -> dict[int, object]:
+    from infrastructure.pdf import pymupdf_compression as module
+
+    return {
+        n: module._ImageUse(
+            xref=n, width=10, height=10, bpc=8, colorspace="DeviceRGB", filter_name="DCTDecode",
+            has_smask=False, smask_xref=0, components=3,
+        )
+        for n in range(1, count + 1)
+    }
+
+
+def _patch_time(monkeypatch: pytest.MonkeyPatch, clock: _FakeClock) -> None:
+    import types
+
+    from infrastructure.pdf import pymupdf_compression as module
+
+    monkeypatch.setattr(module, "time", types.SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
+
+
+def test_the_yield_budget_is_about_twelve_milliseconds() -> None:
+    from infrastructure.pdf import pymupdf_compression as module
+
+    assert module._YIELD_BUDGET_S == 0.012 and module._YIELD_S == 0.004
+    assert not hasattr(module, "_PAGES_PER_YIELD") and not hasattr(module, "_SKIPPED_PER_YIELD")
+
+
+def test_a_light_pdf_never_sleeps_in_short_bursts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import pymupdf
 
     from application.cancellation import ThreadingCancellationToken
-    from domain.compression import CompressionLevel, resolve_profile
     from infrastructure.pdf import pymupdf_compression as module
 
-    source = tmp_path / "grande.pdf"
-    doc = pymupdf.open()
-    for number in range(40):  # 40 páginas: más de dos tandas de 15
-        page = doc.new_page(width=200, height=200)
-        page.insert_text((20, 40), f"página {number}")
-    doc.save(str(source))
-    doc.close()
-    sleeps: list[float] = []
-    monkeypatch.setattr(module.time, "sleep", sleeps.append)
-    updates: list[object] = []
+    clock = _FakeClock(step=0.0001)  # cada comprobación del reloj avanza 0,1 ms: nunca llega a 12 ms
+    _patch_time(monkeypatch, clock)
+    source = _text_pdf(tmp_path / "ligero.pdf", 40)
     with pymupdf.open(source) as opened:
-        images = module._collect_images(opened, updates.append, ThreadingCancellationToken())
-        assert images == {} and len(updates) == 40
-    assert sleeps == [module._YIELD_S] * 2  # páginas 15 y 30
-    assert module._YIELD_S == 0.002 and module._PAGES_PER_YIELD == 15
-    profile = resolve_profile(CompressionLevel.MEDIUM, None)
-    with pymupdf.open(source) as opened:
-        assert module._optimize_images(opened, images, profile, updates.append, ThreadingCancellationToken()) == 0
+        module._collect_images(opened, lambda update: None, ThreadingCancellationToken())
+    assert clock.sleeps == []  # ni una pausa: cero pérdida de velocidad
 
 
-def test_optimizing_images_yields_after_each_heavy_image_and_every_ten_skipped(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_heavy_pdf_yields_every_time_the_budget_is_exceeded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import pymupdf
+
+    from application.cancellation import ThreadingCancellationToken
+    from infrastructure.pdf import pymupdf_compression as module
+
+    clock = _FakeClock(step=0.013)  # cada comprobación «tarda» 13 ms: ya pasó el presupuesto
+    _patch_time(monkeypatch, clock)
+    source = _text_pdf(tmp_path / "pesado.pdf", 25)
+    with pymupdf.open(source) as opened:
+        module._collect_images(opened, lambda update: None, ThreadingCancellationToken())
+    assert clock.sleeps == [module._YIELD_S] * 25  # una cesión tras cada página, desde la primera
+
+
+def test_the_budget_groups_several_pages_into_one_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import pymupdf
+
+    from application.cancellation import ThreadingCancellationToken
+    from infrastructure.pdf import pymupdf_compression as module
+
+    clock = _FakeClock(step=0.005)  # tras 3 comprobaciones (15 ms) se supera el presupuesto de 12 ms
+    _patch_time(monkeypatch, clock)
+    source = _text_pdf(tmp_path / "medio.pdf", 12)
+    with pymupdf.open(source) as opened:
+        module._collect_images(opened, lambda update: None, ThreadingCancellationToken())
+    assert 1 <= len(clock.sleeps) < 12  # cede, pero no tras cada página
+    assert set(clock.sleeps) == {module._YIELD_S}
+
+
+def test_optimizing_images_yields_by_time_whatever_the_image_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     from application.cancellation import ThreadingCancellationToken
     from domain.compression import CompressionLevel, resolve_profile
     from infrastructure.pdf import pymupdf_compression as module
 
-    sleeps: list[float] = []
-    monkeypatch.setattr(module.time, "sleep", sleeps.append)
     candidates = {1, 2, 3}
-    uses = {n: module._ImageUse(xref=n, width=10, height=10, bpc=8, colorspace="DeviceRGB", filter_name="DCTDecode", has_smask=False, smask_xref=0, components=3) for n in range(1, 26)}
     monkeypatch.setattr(module, "_is_candidate", lambda use, profile: use.xref in candidates)
     monkeypatch.setattr(module, "_recompress", lambda doc, use, profile: True)
     profile = resolve_profile(CompressionLevel.MEDIUM, None)
-    replaced = module._optimize_images(object(), uses, profile, lambda update: None, ThreadingCancellationToken())  # type: ignore[arg-type]
-    assert replaced == 3
-    assert sleeps.count(module._YIELD_S) == 3 + 2  # tres imágenes pesadas y 22 omitidas (22 // 10 = 2)
+    fast = _FakeClock(step=0.0001)
+    _patch_time(monkeypatch, fast)
+    replaced = module._optimize_images(object(), _image_uses(25), profile, lambda update: None, ThreadingCancellationToken())  # type: ignore[arg-type]
+    assert replaced == 3 and fast.sleeps == []  # ráfaga corta: no duerme
+    slow = _FakeClock(step=0.013)
+    _patch_time(monkeypatch, slow)
+    module._optimize_images(object(), _image_uses(25), profile, lambda update: None, ThreadingCancellationToken())  # type: ignore[arg-type]
+    assert slow.sleeps == [module._YIELD_S] * 25  # candidatas y omitidas por igual
+
+
+def test_the_yield_helper_resets_its_clock_after_sleeping(monkeypatch: pytest.MonkeyPatch) -> None:
+    from infrastructure.pdf import pymupdf_compression as module
+
+    clock = _FakeClock(step=0.0)
+    _patch_time(monkeypatch, clock)
+    gil = module._GilYield()
+    gil.tick()
+    assert clock.sleeps == []
+    clock.now += 0.011
+    gil.tick()
+    assert clock.sleeps == []  # 11 ms: todavía dentro del presupuesto
+    clock.now += 0.002
+    gil.tick()
+    assert clock.sleeps == [module._YIELD_S]  # 13 ms desde el inicio: cede
+    gil.tick()
+    assert clock.sleeps == [module._YIELD_S]  # y vuelve a contar desde cero
+
 
 
 def test_cancellation_is_still_checked_in_both_loops(tmp_path: Path) -> None:

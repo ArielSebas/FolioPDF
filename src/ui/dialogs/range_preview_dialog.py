@@ -181,6 +181,7 @@ class RangePreviewDialog(QDialog):
         self._columns = THUMBS_PER_ROW
         self._syncing_columns = False
         self._auto_height = mode is PreviewMode.DELETE  # alto ajustado al contenido hasta que la persona redimensione
+        self._initial_fit_done = False  # el primer ajuste ya ocurrió: desde ahí un cambio de alto es manual
         self._self_resizing = False
         self._yield_s = RENDER_YIELD_S
         self.new_block_zone: NewBlockZone | None = None
@@ -365,21 +366,29 @@ class RangePreviewDialog(QDialog):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        if self.isVisible() and not self._self_resizing:
-            self._auto_height = False  # la persona eligió su tamaño: ya no se toca
+        old = event.oldSize()
+        if (
+            self._auto_height
+            and self._initial_fit_done
+            and self.isVisible()
+            and not self._self_resizing
+            and old.height() > 0
+            and event.size().height() != old.height()
+        ):
+            self._auto_height = False  # la persona cambió el alto a mano: ya no se toca
 
     def _compact_height(self) -> None:
         """Eliminar: abre con el alto justo (encabezado, tarjeta, nota y botones), sin una franja
         vacía abajo, limitado a la pantalla. Solo hasta que la persona cambie el tamaño."""
         if not self._auto_height or not self.isVisible() or self._cancel.is_set():
             return
-        self._groups_layout.activate()
-        content = self._container.sizeHint().height()
+        content = self._content_height()
         chrome = self.height() - self.scroll_area.viewport().height()
         wanted = max(self.minimumHeight(), chrome + content)
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             wanted = min(wanted, int(screen.availableGeometry().height() * SCREEN_HEIGHT_SHARE))
+        self._initial_fit_done = True
         if wanted == self.height():
             return
         self._self_resizing = True
@@ -387,6 +396,39 @@ class RangePreviewDialog(QDialog):
             self.resize(self.width(), wanted)
         finally:
             self._self_resizing = False
+
+    def _content_height(self) -> int:
+        """Alto real de las tarjetas y la nota dentro del contenedor, sumando lo visible (sin el
+        ``stretch`` sobrante) con los márgenes y espaciados del layout. Antes se invalidan los
+        layouts: tras recolocar las miniaturas en otras columnas los tamaños guardados son viejos."""
+        layout = self._groups_layout
+        for frame in self.group_frames:
+            frame.grid.invalidate()
+            frame.grid.activate()
+            inner = frame.layout()
+            if inner is not None:
+                inner.invalidate()
+                inner.activate()
+            frame.updateGeometry()
+        layout.invalidate()
+        layout.activate()
+        margins = layout.contentsMargins()
+        width = max(1, self.scroll_area.viewport().width() - margins.left() - margins.right())
+        heights: list[int] = []
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            widget = item.widget() if item is not None else None
+            if widget is None or widget.isHidden():
+                continue  # el espacio flexible final no cuenta
+            inner_layout = widget.layout()
+            if isinstance(widget, BlockFrame) and inner_layout is not None:
+                heights.append(inner_layout.sizeHint().height())
+            elif widget.hasHeightForWidth():
+                heights.append(widget.heightForWidth(width))
+            else:
+                heights.append(widget.sizeHint().height())
+        spacing = layout.spacing() * max(0, len(heights) - 1)
+        return margins.top() + margins.bottom() + sum(heights) + spacing
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize and watched is self.scroll_area.viewport():

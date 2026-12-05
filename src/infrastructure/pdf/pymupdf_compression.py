@@ -53,9 +53,9 @@ STAGE_SAVE: Final = "Guardando el PDF optimizado"
 
 # Reparto del avance total (100 unidades): análisis, imágenes y guardado.
 # Cesión cooperativa del GIL: PyMuPDF no lo suelta en sus bucles largos y la interfaz se congela.
-_YIELD_S: Final = 0.002
-_PAGES_PER_YIELD: Final = 15
-_SKIPPED_PER_YIELD: Final = 10
+# Se cede por tiempo: en PDFs livianos casi no duerme y en los pesados cede cada ~12 ms desde el 0 %.
+_YIELD_BUDGET_S: Final = 0.012  # trabajo continuo máximo antes de ceder
+_YIELD_S: Final = 0.004  # duración de cada cesión
 _TOTAL_UNITS: Final = 100
 _ANALYZE_UNITS: Final = 10
 _IMAGES_UNITS: Final = 80
@@ -175,15 +175,26 @@ def _is_valid_copy(path: Path, expected_pages: int) -> bool:
 # --- Paso 1: imágenes únicas y su DPI efectivo ---------------------------------------------
 
 
+class _GilYield:
+    """Cede el GIL (``sleep``) cuando el trabajo continuo supera ``_YIELD_BUDGET_S``."""
+
+    def __init__(self) -> None:
+        self._last = time.monotonic()
+
+    def tick(self) -> None:
+        if time.monotonic() - self._last >= _YIELD_BUDGET_S:
+            time.sleep(_YIELD_S)
+            self._last = time.monotonic()
+
+
 def _collect_images(
     doc: pymupdf.Document, progress: ProgressCallback, token: CancellationToken
 ) -> dict[int, _ImageUse]:
     found: dict[int, _ImageUse] = {}
     total = max(int(doc.page_count), 1)
+    gil = _GilYield()
     for index in range(int(doc.page_count)):
         token.raise_if_cancelled()
-        if index and index % _PAGES_PER_YIELD == 0:
-            time.sleep(_YIELD_S)  # cede el GIL: ``get_images`` y ``get_image_info`` no lo sueltan
         page = doc[index]
         for item in page.get_images(full=True):
             xref = int(item[0])
@@ -205,6 +216,7 @@ def _collect_images(
                 _merge_info(use, info)
         done = _ANALYZE_UNITS * (index + 1) // total
         progress(ProgressUpdate.of(done, _TOTAL_UNITS, STAGE_ANALYZE, index + 1, total))
+        gil.tick()  # ``get_images`` y ``get_image_info`` no sueltan el GIL
     return found
 
 
@@ -239,7 +251,7 @@ def _optimize_images(
     ordered = [images[xref] for xref in sorted(images)]
     total = len(ordered)
     replaced = 0
-    skipped = 0
+    gil = _GilYield()
     for number, use in enumerate(ordered, start=1):
         token.raise_if_cancelled()
         if _is_candidate(use, profile):
@@ -248,13 +260,7 @@ def _optimize_images(
                     replaced += 1
             except _SKIPPABLE_ERRORS:
                 LOGGER.debug("imagen omitida: no se pudo recomprimir")
-            time.sleep(_YIELD_S)  # tras cada imagen pesada, el turno vuelve a la interfaz
-            skipped = 0
-        else:
-            skipped += 1
-            if skipped >= _SKIPPED_PER_YIELD:
-                time.sleep(_YIELD_S)
-                skipped = 0
+        gil.tick()
         done = _ANALYZE_UNITS + _IMAGES_UNITS * number // max(total, 1)
         stage = STAGE_IMAGES.format(done=number, total=total)
         progress(ProgressUpdate.of(done, _TOTAL_UNITS, stage))
