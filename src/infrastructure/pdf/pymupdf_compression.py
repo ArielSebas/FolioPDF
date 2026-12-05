@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import logging
 import shutil
+import time
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,10 @@ STAGE_IMAGES: Final = "Optimizando imágenes ({done} de {total})"
 STAGE_SAVE: Final = "Guardando el PDF optimizado"
 
 # Reparto del avance total (100 unidades): análisis, imágenes y guardado.
+# Cesión cooperativa del GIL: PyMuPDF no lo suelta en sus bucles largos y la interfaz se congela.
+_YIELD_S: Final = 0.002
+_PAGES_PER_YIELD: Final = 15
+_SKIPPED_PER_YIELD: Final = 10
 _TOTAL_UNITS: Final = 100
 _ANALYZE_UNITS: Final = 10
 _IMAGES_UNITS: Final = 80
@@ -177,6 +182,8 @@ def _collect_images(
     total = max(int(doc.page_count), 1)
     for index in range(int(doc.page_count)):
         token.raise_if_cancelled()
+        if index and index % _PAGES_PER_YIELD == 0:
+            time.sleep(_YIELD_S)  # cede el GIL: ``get_images`` y ``get_image_info`` no lo sueltan
         page = doc[index]
         for item in page.get_images(full=True):
             xref = int(item[0])
@@ -232,6 +239,7 @@ def _optimize_images(
     ordered = [images[xref] for xref in sorted(images)]
     total = len(ordered)
     replaced = 0
+    skipped = 0
     for number, use in enumerate(ordered, start=1):
         token.raise_if_cancelled()
         if _is_candidate(use, profile):
@@ -240,6 +248,13 @@ def _optimize_images(
                     replaced += 1
             except _SKIPPABLE_ERRORS:
                 LOGGER.debug("imagen omitida: no se pudo recomprimir")
+            time.sleep(_YIELD_S)  # tras cada imagen pesada, el turno vuelve a la interfaz
+            skipped = 0
+        else:
+            skipped += 1
+            if skipped >= _SKIPPED_PER_YIELD:
+                time.sleep(_YIELD_S)
+                skipped = 0
         done = _ANALYZE_UNITS + _IMAGES_UNITS * number // max(total, 1)
         stage = STAGE_IMAGES.format(done=number, total=total)
         progress(ProgressUpdate.of(done, _TOTAL_UNITS, stage))

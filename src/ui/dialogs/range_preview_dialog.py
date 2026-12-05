@@ -15,6 +15,7 @@ reconstruyen tras cada cambio reutilizando las imágenes ya renderizadas.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QImage, QPixmap, QShowEvent
+from PySide6.QtGui import QGuiApplication, QImage, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -55,6 +56,7 @@ from ui.widgets.page_reorder import (
     PageThumb,
     columns_for_width,
 )
+from ui.workers.thread_priority import use_low_priority
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
 MAX_THUMBNAILS_PER_GROUP: Final = 12
@@ -70,6 +72,10 @@ THUMB_BOX_WIDTH: Final = 104
 THUMB_BOX_HEIGHT: Final = 136
 THUMB_CAPTION_HEIGHT: Final = 22
 WAIT_ON_CLOSE_MS: Final = 5000
+RENDER_YIELD_S: Final = 0.003  # pausa entre miniaturas: devuelve el GIL a la interfaz
+MIN_HEIGHT: Final = 480
+MIN_HEIGHT_DELETE: Final = 300  # «Eliminar» muestra pocas filas: no necesita tanto alto
+SCREEN_HEIGHT_SHARE: Final = 0.9
 
 
 class PreviewMode(StrEnum):
@@ -174,6 +180,9 @@ class RangePreviewDialog(QDialog):
         self._thumbs: list[list[PageThumb]] = []
         self._columns = THUMBS_PER_ROW
         self._syncing_columns = False
+        self._auto_height = mode is PreviewMode.DELETE  # alto ajustado al contenido hasta que la persona redimensione
+        self._self_resizing = False
+        self._yield_s = RENDER_YIELD_S
         self.new_block_zone: NewBlockZone | None = None
         self.group_frames: list[BlockFrame] = []
         self.group_title_labels: list[QLabel] = []
@@ -182,6 +191,7 @@ class RangePreviewDialog(QDialog):
         self._cancel = _Cancel()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        use_low_priority(self._pool)
         self._dispatcher = UiDispatcher(parent=self)
         titles = {
             PreviewMode.SPLIT: text.TITLE_SPLIT,
@@ -190,7 +200,7 @@ class RangePreviewDialog(QDialog):
         }
         self.setWindowTitle(titles[mode])
         self.setModal(True)
-        self.setMinimumSize(800, 480)
+        self.setMinimumSize(800, MIN_HEIGHT_DELETE if mode is PreviewMode.DELETE else MIN_HEIGHT)
 
         self.header_label = QLabel(self._header())
         self.header_label.setObjectName("previewHeader")
@@ -236,7 +246,8 @@ class RangePreviewDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
 
         self._rebuild_groups()
-        self._render_missing()
+        # El diálogo aparece al instante: el render de miniaturas empieza en el siguiente turno.
+        QTimer.singleShot(0, self._render_missing)
 
     # -- resultado -------------------------------------------------------------------------
     def final_groups(self) -> tuple[tuple[int, ...], ...]:
@@ -344,11 +355,38 @@ class RangePreviewDialog(QDialog):
         finally:
             self._syncing_columns = False
         QTimer.singleShot(0, self._sync_columns)  # la barra vertical puede haber cambiado el ancho
+        QTimer.singleShot(0, self._compact_height)  # otras columnas: otras filas
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._sync_columns()
         QTimer.singleShot(0, self._sync_columns)  # con el diseño ya asentado
+        QTimer.singleShot(0, self._compact_height)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self.isVisible() and not self._self_resizing:
+            self._auto_height = False  # la persona eligió su tamaño: ya no se toca
+
+    def _compact_height(self) -> None:
+        """Eliminar: abre con el alto justo (encabezado, tarjeta, nota y botones), sin una franja
+        vacía abajo, limitado a la pantalla. Solo hasta que la persona cambie el tamaño."""
+        if not self._auto_height or not self.isVisible() or self._cancel.is_set():
+            return
+        self._groups_layout.activate()
+        content = self._container.sizeHint().height()
+        chrome = self.height() - self.scroll_area.viewport().height()
+        wanted = max(self.minimumHeight(), chrome + content)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            wanted = min(wanted, int(screen.availableGeometry().height() * SCREEN_HEIGHT_SHARE))
+        if wanted == self.height():
+            return
+        self._self_resizing = True
+        try:
+            self.resize(self.width(), wanted)
+        finally:
+            self._self_resizing = False
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize and watched is self.scroll_area.viewport():
@@ -519,7 +557,7 @@ class RangePreviewDialog(QDialog):
         return [page for page in pages if page not in self._requested]
 
     def _render_missing(self) -> None:
-        if self._engine is None:
+        if self._engine is None or self._cancel.is_set():
             return
         pages = self._pages_to_render()
         if pages:
@@ -530,6 +568,7 @@ class RangePreviewDialog(QDialog):
         widths = {page: (self._sizes[page][0] if page < len(self._sizes) else 0.0) for page in pages}
         cancel = self._cancel
         dispatcher = self._dispatcher
+        yield_s = self._yield_s
 
         def work() -> None:
             handle = engine.open(source)
@@ -537,6 +576,7 @@ class RangePreviewDialog(QDialog):
                 for page in pages:
                     if cancel.is_set():
                         return
+                    time.sleep(yield_s)  # cede el GIL: ``get_pixmap`` no lo suelta mientras renderiza
                     width = widths[page] or engine.page_size_pt(handle, page)[0]
                     try:
                         rendered: RenderedPage | None = engine.render_page(
@@ -590,6 +630,7 @@ class RangePreviewDialog(QDialog):
         return [thumb.page for thumb in self._thumbs[group_number]]
 
     def wait_for_thumbnails(self, timeout_ms: int = WAIT_ON_CLOSE_MS) -> bool:
+        self._render_missing()  # si el arranque diferido aún no ocurrió, se hace ya
         finished = self._pool.waitForDone(timeout_ms)
         self._dispatcher.flush()
         return finished

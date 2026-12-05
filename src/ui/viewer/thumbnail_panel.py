@@ -42,6 +42,7 @@ THUMB_HEIGHT: Final = 128
 GRID_WIDTH: Final = THUMB_WIDTH + 34  # celda fija: icono + margen, relleno y borde del QSS
 GRID_HEIGHT: Final = THUMB_HEIGHT + 60  # icono + número de página
 DEFAULT_BUFFER: Final = 5
+SCROLL_DEBOUNCE_MS: Final = 45  # al desplazarse, la cola se actualiza cuando el scroll se asienta
 ICON_BATCH_ROWS: Final = 16  # filas fuera de vista que se actualizan por turno al cambiar de modo
 IMMEDIATE_ICON_ROWS: Final = 64  # tope de filas visibles que se actualizan en el mismo clic
 
@@ -126,6 +127,8 @@ class ThumbnailPanel(QListWidget):
         engine: PdfEnginePort,
         buffer: int = DEFAULT_BUFFER,
         parent: QWidget | None = None,
+        *,
+        scroll_debounce_ms: int = SCROLL_DEBOUNCE_MS,
     ) -> None:
         super().__init__(parent)
         self._engine = engine
@@ -147,6 +150,10 @@ class ThumbnailPanel(QListWidget):
         self._stale: set[int] = set()
         self._stale_order: deque[int] = deque()
         self._seen_tokens = current_tokens()
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setSingleShot(True)
+        self._scroll_timer.setInterval(max(0, scroll_debounce_ms))
+        self._scroll_timer.timeout.connect(self._refresh)
         self._icon_timer = QTimer(self)
         self._icon_timer.setSingleShot(True)
         self._icon_timer.setInterval(0)
@@ -172,7 +179,7 @@ class ThumbnailPanel(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMinimumWidth(GRID_WIDTH + 24)  # una columna más la barra de desplazamiento
         self.setToolTip(strings_es.Viewer.THUMBNAILS_TOOLTIP)
-        self.verticalScrollBar().valueChanged.connect(lambda _: self._refresh())
+        self.verticalScrollBar().valueChanged.connect(lambda _: self._on_scrolled())
         self.currentRowChanged.connect(self._on_row_changed)
         self.itemClicked.connect(self._on_item_clicked)
         self.itemSelectionChanged.connect(self._on_selection_changed)
@@ -203,6 +210,7 @@ class ThumbnailPanel(QListWidget):
         self._light_icons.clear()
         self._dark_icons.clear()
         self._reset_stale()
+        self._scroll_timer.stop()
         self._extending = False
         self.blockSignals(True)
         self.clear()
@@ -215,8 +223,21 @@ class ThumbnailPanel(QListWidget):
 
     def flush(self) -> None:
         """Entrega ya las miniaturas pendientes y completa los iconos por actualizar (pruebas)."""
+        self._flush_scroll()
         self._scheduler.flush()
         self._process_icon_batch(limit=None)
+
+    def wait_idle(self, timeout_ms: int = 5000) -> bool:
+        """Termina lo pendiente (scroll agrupado incluido) y espera al hilo de miniaturas."""
+        self._flush_scroll()
+        self._process_icon_batch(limit=None)
+        return self._scheduler.wait_idle(timeout_ms)
+
+    def _flush_scroll(self) -> None:
+        """Si hay un aviso de scroll agrupado esperando, lo ejecuta ya."""
+        if self._scroll_timer.isActive():
+            self._scroll_timer.stop()
+            self._refresh()
 
     def set_current_page(self, page: int) -> None:
         """Resalta una sola miniatura (``page`` en base 1) sin emitir ``page_requested``."""
@@ -278,15 +299,27 @@ class ThumbnailPanel(QListWidget):
         last = max(last_valid) if last_valid else total - 1
         return min(first, last), max(first, last)
 
+    def _ordered_window(self) -> list[int]:
+        """Filas de la ventana: visibles primero (las más cercanas al centro), luego el búfer."""
+        first, last = self._visible_rows()
+        window = visible_window(first, last, self.count(), self._buffer)
+        center = (first + last) / 2
+        return sorted(window, key=lambda page: (not first <= page <= last, abs(page - center)))
+
+    def _on_scrolled(self) -> None:
+        """Al desplazarse: los iconos ya hechos se corrigen al instante y la cola de render se
+        pide cuando el scroll se asienta, sin saturarla con las páginas intermedias."""
+        if self.count() == 0 or self._path is None:
+            return
+        self._refresh_stale_icons(self._ordered_window())
+        self._scroll_timer.start()
+
     def _refresh(self) -> None:
+        self._scroll_timer.stop()  # esta petición ya incluye lo que el scroll agrupado iba a pedir
         total = self.count()
         if total == 0 or self._path is None:
             return
-        first, last = self._visible_rows()
-        window = visible_window(first, last, total, self._buffer)
-        center = (first + last) / 2
-        # Visibles primero (las más cercanas al centro), luego el búfer.
-        ordered = sorted(window, key=lambda page: (not first <= page <= last, abs(page - center)))
+        ordered = self._ordered_window()
         self._refresh_stale_icons(ordered)
         wanted = tuple(page for page in ordered if page not in self._loaded)
         if wanted == self._last_wanted:

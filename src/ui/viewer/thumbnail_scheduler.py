@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -18,11 +19,15 @@ from typing import Final, Protocol
 from PySide6.QtCore import QObject, QThreadPool
 
 from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort, RenderedPage
+from ui.workers.thread_priority import use_low_priority
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
 _LOGGER = logging.getLogger("foliopdf.ui.thumbnails")
 
 SHUTDOWN_WAIT_MS: Final = 5000
+YIELD_INTERVAL_S: Final = 0.004
+"""Pausa tras cada miniatura mientras quedan más en cola: ``get_pixmap`` retiene el GIL, y esta
+espera se lo devuelve al hilo de la interfaz entre una miniatura y la siguiente."""
 
 Deliver = Callable[[int, int, RenderedPage | None], None]
 """``(generación, página, resultado)``, siempre en el hilo de la interfaz."""
@@ -43,13 +48,18 @@ class ThumbnailScheduler(QObject):
         generation: GenerationSource,
         deliver: Deliver,
         parent: QObject | None = None,
+        *,
+        yield_interval_s: float = YIELD_INTERVAL_S,
     ) -> None:
         super().__init__(parent)
+        self._yield_interval_s = yield_interval_s
+        self._sleep: Callable[[float], None] = time.sleep  # inyectable en pruebas
         self._engine = engine
         self._generation = generation
         self._deliver = deliver
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        use_low_priority(self._pool)  # la interfaz siempre tiene preferencia sobre el render
         self._dispatcher = UiDispatcher(parent=self)
         self._lock = threading.Lock()
         self._pending: deque[tuple[int, int, int]] = deque()  # (generación, página, zoom_key)
@@ -165,6 +175,8 @@ class ThumbnailScheduler(QObject):
                 except Exception:  # noqa: BLE001
                     result = None
             self._post(generation, page, result)
+            if self._yield_interval_s > 0 and self.pending_pages():
+                self._sleep(self._yield_interval_s)  # cede el GIL antes de la siguiente
 
     def _post(self, generation: int, page: int, result: RenderedPage | None) -> None:
         self._dispatcher.post(lambda: self._deliver(generation, page, result))

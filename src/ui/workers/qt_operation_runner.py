@@ -24,6 +24,7 @@ from application.progress import ProgressCallback
 from domain.errors import FolioError, OperationCancelledError, UnexpectedError
 from domain.progress import ProgressUpdate
 from ui.workers.operation_signals import ErrorInfo, OperationSignals
+from ui.workers.thread_priority import use_low_priority
 
 _LOGGER = logging.getLogger("foliopdf.ui.worker")
 
@@ -171,6 +172,8 @@ class QtOperationRunner(QObject):
         self._catalog = catalog
         # Pool propio (hijo de este objeto): sus hilos terminan antes que la QApplication.
         self._pool = pool if pool is not None else QThreadPool(self)
+        if pool is None:
+            use_low_priority(self._pool)  # la ventana y los clics pesan más que la operación
         self._shutdown_wait_s = shutdown_wait_s
         self._active: dict[int, _Active] = {}
         self._timer = QTimer(self)

@@ -27,6 +27,7 @@ from domain.compression import CompressionEstimate, TargetSearchResult
 from domain.errors import OperationCancelledError
 from domain.progress import ProgressUpdate
 from ui.dialogs.compress_choice import CompressChoice
+from ui.workers.thread_priority import use_low_priority
 
 _LOGGER = logging.getLogger("foliopdf.ui.estimate")
 
@@ -152,6 +153,7 @@ class EstimateRunner(QObject):
         self._progress_searcher = progress_searcher
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        use_low_priority(self._pool)  # la interfaz siempre tiene preferencia sobre el cálculo
         self._outbox: queue.SimpleQueue[_Outcome] = queue.SimpleQueue()
         self._progress_box = _ProgressMailbox()
         self._serial = 0

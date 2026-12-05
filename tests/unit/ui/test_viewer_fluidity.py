@@ -114,6 +114,8 @@ def test_jumping_far_away_drops_the_old_queue_and_serves_the_visible_rows_first(
     assert queued_before and max(queued_before) < 20  # lo que había pendiente: el inicio
     bar = panel.verticalScrollBar()
     bar.setValue(bar.maximum())  # salto rápido al final
+    assert panel._scheduler.pending_pages() == queued_before  # el aviso espera a que el scroll se asiente
+    panel.flush()  # dispara la petición agrupada
     queued = panel._scheduler.pending_pages()
     assert queued and min(queued) > 400  # la cola vieja se descartó
     first, last = panel._visible_rows()
@@ -135,6 +137,7 @@ def test_pages_that_left_the_view_unrendered_can_be_requested_again(qtbot: QtBot
     qtbot.waitUntil(engine.started.is_set, timeout=TIMEOUT_MS)
     bar = panel.verticalScrollBar()
     bar.setValue(bar.maximum())
+    panel.flush()  # la petición agrupada sale antes de soltar al hilo
     engine.gate.set()
     qtbot.waitUntil(lambda: bool(panel.loaded_pages() & set(range(480, 500))), timeout=TIMEOUT_MS)
     panel._scheduler.wait_idle()
