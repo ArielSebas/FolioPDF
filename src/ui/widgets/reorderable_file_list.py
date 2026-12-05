@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from domain.operations import move_block, move_item
+from ui.styles.loader import current_tokens
 
 PATH_ROLE: Final = Qt.ItemDataRole.UserRole
 _DELETE_KEYS: Final = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
@@ -54,12 +55,31 @@ DRAG_MIME: Final = "application/x-foliopdf-rows"
 STACK_OFFSET_PX: Final = 5
 DRAG_BADGE_PX: Final = 24
 
-_CARD_BG: Final = QColor("#FFFFFF")
-_CARD_BORDER: Final = QColor("#CBD5E1")
-_CARD_HOVER: Final = QColor("#EEF2F6")
-_ACCENT: Final = QColor("#1D4ED8")
-_TEXT: Final = QColor("#1E293B")
-_BADGE_TEXT: Final = QColor("#FFFFFF")
+
+
+def _card_bg() -> QColor:
+    return QColor(current_tokens().surface)
+
+
+def _card_border() -> QColor:
+    return QColor(current_tokens().border)
+
+
+def _card_hover() -> QColor:
+    return QColor(current_tokens().ribbon_bg)
+
+
+def _accent() -> QColor:
+    return QColor(current_tokens().accent)
+
+
+def _text() -> QColor:
+    return QColor(current_tokens().text_primary)
+
+
+def _badge_text() -> QColor:
+    return QColor(current_tokens().on_accent)
+
 
 
 @dataclass(frozen=True)
@@ -96,8 +116,8 @@ class CardDelegate(QStyledItemDelegate):
         state = option.state
         selected = bool(state & QStyle.StateFlag.State_Selected)
         hovered = bool(state & QStyle.StateFlag.State_MouseOver)
-        painter.setPen(QPen(_ACCENT if selected else _CARD_BORDER, 2 if selected else 1))
-        painter.setBrush(_CARD_HOVER if hovered and not selected else _CARD_BG)
+        painter.setPen(QPen(_accent() if selected else _card_border(), 2 if selected else 1))
+        painter.setBrush(_card_hover() if hovered and not selected else _card_bg())
         painter.drawRoundedRect(QRectF(rect), 6, 6)
 
         icon_size = self._style.icon
@@ -120,17 +140,17 @@ class CardDelegate(QStyledItemDelegate):
         number = str(index.row() + 1)
         badge = QRect(rect.left() + 5, rect.top() + 5, max(20, 10 + 7 * len(number)), 20)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_ACCENT)
+        painter.setBrush(_accent())
         painter.drawRoundedRect(QRectF(badge), 10, 10)
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        painter.setPen(_BADGE_TEXT)
+        painter.setPen(_badge_text())
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, number)
 
         font.setBold(False)
         painter.setFont(font)
-        painter.setPen(_ACCENT if selected else _TEXT)
+        painter.setPen(_accent() if selected else _text())
         name_rect = QRect(rect.left() + 6, rect.bottom() - name_height - 2, rect.width() - 12, name_height)
         name = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         elided = option.fontMetrics.elidedText(
@@ -202,16 +222,16 @@ def compose_drag_pixmap(card: QPixmap, count: int) -> QPixmap:
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setOpacity(0.92)
-    painter.setPen(QPen(_CARD_BORDER, 1))
-    painter.setBrush(_CARD_BG)
+    painter.setPen(QPen(_card_border(), 1))
+    painter.setBrush(_card_bg())
     for rect in layout.layers:
         inset = _CARD_INSET
         painter.drawRoundedRect(QRectF(rect.adjusted(inset, inset, -inset, -inset)), 6, 6)
     painter.drawPixmap(layout.card, card)  # destino lógico: respeta el dpr de la tarjeta
     painter.setOpacity(1.0)
     if layout.badge is not None:
-        painter.setPen(QPen(_BADGE_TEXT, 2))
-        painter.setBrush(_ACCENT)
+        painter.setPen(QPen(_badge_text(), 2))
+        painter.setBrush(_accent())
         painter.drawEllipse(QRectF(layout.badge).adjusted(1, 1, -1, -1))
         font = painter.font()
         font.setBold(True)

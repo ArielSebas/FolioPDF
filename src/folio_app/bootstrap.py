@@ -29,6 +29,7 @@ from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.process import SubprocessRunnerPort
 from application.ports.system import ClockPort, InstanceLockPort, SleeperPort, UrlOpenerPort
+from application.ports.theme import AppearanceStorePort, SystemThemePort
 from application.use_cases.analyze_scanned_pages import AnalyzeScannedPages
 from application.use_cases.cleanup_orphans import CleanupOrphans
 from application.use_cases.add_page_numbers import AddPageNumbersUseCase
@@ -63,6 +64,7 @@ from infrastructure.config.config_loader import (
     default_data_dir,
     load_config,
 )
+from infrastructure.config.config_writer import JsonAppearanceStore
 from infrastructure.docx.pdf2docx_adapter import Pdf2DocxAdapter
 from infrastructure.feedback.github_issues_adapter import GithubIssuesFeedbackAdapter
 from infrastructure.feedback.mailto_adapter import MailtoFeedbackAdapter
@@ -79,6 +81,7 @@ from infrastructure.system.clock import SystemClock, SystemSleeper
 from infrastructure.system.instance_lock import FileInstanceLock
 from infrastructure.system.url_opener import WindowsUrlOpener
 from infrastructure.system.user_folders import WindowsUserFolders
+from infrastructure.system.windows_theme import WindowsSystemThemeAdapter
 
 DEFAULTS_FILE = Path("config") / "folio.defaults.json"
 BUNDLED_TESSERACT = Path("third_party") / "tesseract" / "tesseract.exe"
@@ -113,6 +116,8 @@ class AppContainer:
     subprocess_runner: SubprocessRunnerPort
     url_opener: UrlOpenerPort
     instance_lock: InstanceLockPort
+    system_theme: SystemThemePort
+    appearance_store: AppearanceStorePort
 
     # Casos de uso
     validate_input: ValidateInputFile
@@ -241,6 +246,8 @@ def build_container(
         subprocess_runner=runner,
         url_opener=url_opener,
         instance_lock=instance_lock,
+        system_theme=WindowsSystemThemeAdapter(),
+        appearance_store=JsonAppearanceStore(user_config),
         validate_input=validator,
         open_document=OpenDocument(validator, engine),
         merge=MergePdfs(validator, engine, files, config),

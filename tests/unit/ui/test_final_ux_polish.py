@@ -18,6 +18,7 @@ from ui.dialogs.about_dialog import AboutDialog
 from ui.dialogs.feedback_dialog import FeedbackDialog
 from ui.dialogs.shortcuts_dialog import ShortcutsDialog
 from ui.ribbon.icons import ICON_NAMES, make_icon
+from ui.styles.loader import current_tokens
 from ui.ribbon.tab_merge import MergeTab
 from ui.viewer.toc_panel import TocPanel, toc_row_layout
 from ui.widgets.merge_list_widget import MergeListWidget
@@ -146,11 +147,11 @@ def test_toc_rows_are_separated_and_taller_when_the_title_wraps(qtbot: QtBot) ->
     metrics = tree.fontMetrics()
     # Una sola línea: altura = texto + relleno vertical claro (más aire que antes).
     assert tree.visualItemRect(short).height() >= metrics.height() + 12
-    # Línea inferior sutil (#e8edf5) al pie de cada entrada.
+    # Línea inferior sutil (token ``border_subtle``) al pie de cada entrada.
     image = tree.viewport().grab().toImage()
     for item in (short, long):
         rect = tree.visualItemRect(item)
-        assert image.pixelColor(rect.left() + 30, rect.bottom()) == QColor("#e8edf5")
+        assert image.pixelColor(rect.left() + 30, rect.bottom()) == QColor(current_tokens().border_subtle)
 
 
 def test_toc_page_numbers_are_kept_tooltips_and_click_still_work(qtbot: QtBot) -> None:

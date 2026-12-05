@@ -15,6 +15,7 @@ from application.ports.file_store import FileStorePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
 from application.ports.system import UrlOpenerPort
+from application.ports.theme import AppearanceStorePort, SystemThemePort
 from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
     FindTargetStrengthUseCase,
@@ -25,6 +26,7 @@ from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
 from domain.feedback import is_valid_email
+from domain.theme import ThemeTokens, resolve_theme_tokens
 from ui.adapters.qt_clipboard import QtClipboard
 from ui.adapters.qt_shell_opener import QtShellOpener
 from ui.gc_guard import MainThreadGarbageCollector
@@ -33,7 +35,10 @@ from ui.operation_controller import Dialogs, FeedbackServices, OperationControll
 from ui.qt_dialogs import QtDialogs
 from ui.app_icon import load_app_icon
 from ui.styles.loader import apply_theme
-from ui.windows_titlebar import install_light_title_bar
+from ui.styles.theme_controller import ThemeController
+from ui.windows_titlebar import TitleBarThemeFilter, install_title_bar_theme
+from ui.windows_theme_watcher import install_theme_watcher
+from ui.workers.estimate_runner import wait_for_detached_runners
 from ui.workers.qt_operation_runner import QtOperationRunner
 
 EXIT_OK = 0
@@ -60,6 +65,10 @@ class UiContainer(UseCases, Protocol):
     @property
     def url_opener(self) -> UrlOpenerPort: ...
     @property
+    def system_theme(self) -> SystemThemePort: ...
+    @property
+    def appearance_store(self) -> AppearanceStorePort: ...
+    @property
     def estimate_compression(self) -> EstimatePdfCompressionUseCase: ...
     @property
     def find_target_strength(self) -> FindTargetStrengthUseCase: ...
@@ -72,7 +81,10 @@ class UiContainer(UseCases, Protocol):
 
 
 def build_main_window(
-    container: UiContainer, dialogs: Dialogs | None = None
+    container: UiContainer,
+    dialogs: Dialogs | None = None,
+    *,
+    theme_controller: ThemeController | None = None,
 ) -> tuple[MainWindow, OperationController]:
     """Crea la ventana y el controlador con todo el cableado. No muestra nada ni entra en el
     bucle de eventos (así se puede probar con una ``QApplication`` sin pantalla)."""
@@ -93,6 +105,7 @@ def build_main_window(
         find_moved_file=container.find_moved_file,
         authenticate_pdf=container.pdf_engine.authenticate,
         forget_password=container.pdf_engine.forget_password,
+        theme_controller=theme_controller,
     )
     runner = QtOperationRunner(
         OperationRegistry(), catalog, shutdown_wait_s=config.shutdown_wait_s, parent=window
@@ -134,19 +147,57 @@ def build_main_window(
     return window, controller
 
 
+def resolve_container_theme(container: UiContainer) -> ThemeTokens:
+    """Tokens del tema según la preferencia guardada y la apariencia actual de Windows."""
+    return resolve_theme_tokens(
+        container.config.appearance, container.system_theme.read_system_appearance()
+    )
+
+
+def apply_theme_and_title_bar(app: QApplication, tokens: ThemeTokens) -> TitleBarThemeFilter:
+    """Aplica el tema a la aplicación e instala el filtro de barra de título con esos tokens."""
+    apply_theme(app, tokens=tokens)
+    return install_title_bar_theme(
+        app,
+        dark=tokens.resolved_theme == "dark",
+        caption_hex=tokens.titlebar_bg,
+        text_hex=tokens.titlebar_text,
+    )
+
+
+def setup_theme(app: QApplication, container: UiContainer) -> ThemeController:
+    """Aplica el tema inicial y devuelve el controlador que lo cambia en vivo.
+
+    El controlador es hijo de ``app`` y conserva el filtro de la barra de título. La ventana
+    de Apariencia lo recibe de aquí, sin rehacer ``run``.
+    """
+    tokens = resolve_container_theme(container)
+    title_filter = apply_theme_and_title_bar(app, tokens)
+    controller = ThemeController(
+        app,
+        container.system_theme,
+        container.appearance_store,
+        container.config.appearance,
+        tokens=tokens,
+        title_filter=title_filter,
+    )
+    install_theme_watcher(app, controller)  # solo en Windows real: sigue los cambios del sistema
+    return controller
+
+
 def run(container: UiContainer, paths: Sequence[Path]) -> int:
     """Abre la ventana principal. ``paths`` son los PDF recibidos al iniciar (asociación
     ``.pdf``): se abre el primero que sea válido."""
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    theme_controller: ThemeController | None = None
     if isinstance(app, QApplication):
-        apply_theme(app)
+        theme_controller = setup_theme(app, container)
         app.setWindowIcon(load_app_icon())  # ventanas y diálogos heredan el ícono
-        install_light_title_bar(app)  # barra de título clara en la ventana y los diálogos
     # La recolección de ciclos de Python solo se ejecuta en el hilo de la interfaz.
     collector = MainThreadGarbageCollector(parent=app)
     collector.start()
     try:
-        window, _controller = build_main_window(container)
+        window, _controller = build_main_window(container, theme_controller=theme_controller)
         window.show()
         for path in paths:
             if window.open_pdf(path):
@@ -154,3 +205,4 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
         return app.exec()
     finally:
         collector.stop()
+        wait_for_detached_runners()  # cálculos de peso que seguían terminando tras cerrar un diálogo

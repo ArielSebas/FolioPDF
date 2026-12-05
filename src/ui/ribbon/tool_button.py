@@ -1,12 +1,14 @@
 """Botón grande de herramienta del Ribbon, con tooltip, atajo y bloqueo con motivo."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt
 from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import QToolButton, QToolTip, QWidget
 
+from domain.theme import ThemeTokens
 from ui import strings_es
 from ui.ribbon.icons import make_icon
+from ui.styles.loader import is_theme_change
 from ui.strings_es import ToolText
 
 
@@ -34,17 +36,31 @@ class RibbonToolButton(QToolButton):
         self.tool = tool
         self._blocked_reason: str | None = None
         self._label_lines = 1  # líneas de etiqueta reservadas (ver ``reserve_label_lines``)
-        self._label_lines = 1  # líneas de etiqueta reservadas (ver ``reserve_label_lines``)
+        self._icon_name = icon
         self.setObjectName("ribbonButton")
         self.setText(tool.label)
         # Sin mínimo explícito: el layout usa ``minimumSizeHint`` (etiqueta entera).
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if icon is not None:
-            self.setIcon(make_icon(icon))
+            self.refresh_icon()
             self.setIconSize(QSize(32, 32))
         self.setToolTip(tool.tooltip_with_shortcut())
         self.setAccessibleName(tool.label.replace("\n", " "))  # el lector de pantalla, en 1 línea
+
+    @property
+    def icon_name(self) -> str | None:
+        return self._icon_name
+
+    def refresh_icon(self, tokens: ThemeTokens | None = None) -> None:
+        """Regenera el icono con los colores de ``tokens`` o del tema activo."""
+        if self._icon_name is not None:
+            self.setIcon(make_icon(self._icon_name, tokens))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            self.refresh_icon()  # cambió el tema o el acento
 
     def _label_width(self) -> int:
         """Ancho que deja ver la etiqueta entera con la fuente vigente (ya aplicada por el QSS)."""

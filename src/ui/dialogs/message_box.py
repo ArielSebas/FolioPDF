@@ -34,6 +34,10 @@ def show_error(parent: QWidget | None, text: str) -> None:
     _show_and_dispose(build_message_box(parent, text))
 
 
+def show_warning(parent: QWidget | None, text: str, title: str | None = None) -> None:
+    _show_and_dispose(build_message_box(parent, text, title=title, icon=QMessageBox.Icon.Warning))
+
+
 def show_info(parent: QWidget | None, text: str) -> None:
     _show_and_dispose(
         build_message_box(

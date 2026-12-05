@@ -99,9 +99,10 @@ def test_background_loading_keeps_numbers_visible_and_closes_handles(qtbot: QtBo
     qtbot.waitUntil(lambda: len(panel.loaded_pages()) == len(SIZES_PT), timeout=10_000)
     panel.doItemsLayout()
     _assert_every_number_fits(panel)
-    assert engine.handles and all(handle.closed for handle in engine.handles)
+    assert len(engine.handles) == 1 and not engine.handles[0].closed  # un solo manejador, abierto
     assert engine.threads and threading.main_thread().name not in engine.threads
-    panel.shutdown()
+    assert panel.shutdown()
+    assert all(handle.closed for handle in engine.handles)  # y se cierra al terminar
 
 
 def _solid(width: int, height: int) -> QImage:

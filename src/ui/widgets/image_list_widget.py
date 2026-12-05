@@ -10,13 +10,14 @@ import threading
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QSize, Qt, QThreadPool
+from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool
 from PySide6.QtGui import QColor, QIcon, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QListWidgetItem, QWidget
 
 from application.use_cases.images_to_pdf import MIN_IMAGES
 from domain.config import AppConfig
 from ui import strings_es
+from ui.styles.loader import current_tokens, is_theme_change
 from ui.widgets.reorderable_file_list import PATH_ROLE, CardStyle, ReorderableFileList
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
@@ -25,7 +26,6 @@ DEFAULT_MAX_IMAGES: Final = AppConfig().max_images
 THUMBNAIL_SIZE: Final = QSize(112, 96)
 IMAGE_CARD: Final = CardStyle(width=136, height=136, icon=THUMBNAIL_SIZE, wrapping=True)
 _LOADED_ROLE: Final = Qt.ItemDataRole.UserRole + 1
-_PLACEHOLDER: Final = QColor("#E2E8F0")
 
 
 def load_thumbnail(path: Path, size: QSize = THUMBNAIL_SIZE) -> QImage | None:
@@ -66,6 +66,12 @@ class _Generation:
             self._value += 1
 
 
+def _placeholder_icon() -> QIcon:
+    pixmap = QPixmap(THUMBNAIL_SIZE)
+    pixmap.fill(QColor(current_tokens().surface_hover))
+    return QIcon(pixmap)
+
+
 class ImageListWidget(ReorderableFileList):
     def __init__(self, max_images: int = DEFAULT_MAX_IMAGES, parent: QWidget | None = None) -> None:
         super().__init__(IMAGE_SUFFIXES, MIN_IMAGES, max_images, parent, cards=IMAGE_CARD)
@@ -74,9 +80,15 @@ class ImageListWidget(ReorderableFileList):
         self._pool.setMaxThreadCount(2)
         self._dispatcher = UiDispatcher(parent=self)
         self._generation = _Generation()
-        pixmap = QPixmap(THUMBNAIL_SIZE)
-        pixmap.fill(_PLACEHOLDER)
-        self._placeholder = QIcon(pixmap)
+        self._placeholder = _placeholder_icon()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            self._placeholder = _placeholder_icon()  # sigue los colores del tema
+            for row in range(self.count()):
+                if not self.item(row).data(_LOADED_ROLE):
+                    self.item(row).setIcon(self._placeholder)
 
     def icon_for(self, path: Path) -> QIcon | None:
         return self._placeholder

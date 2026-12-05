@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui import strings_es
+from ui.styles.loader import current_tokens, is_theme_change
 from ui.viewer.panel_splitter import PanelSplitter
 from ui.viewer.toc_panel import TocPanel
 
@@ -36,17 +37,8 @@ EDGE_TAB_WIDTH: Final = 32
 HEADER_BUTTON_SIZE: Final = 28
 EDGE_BADGE_TOP: Final = 2  # misma altura que los botones de la cabecera «Páginas»
 EDGE_BADGE_HEIGHT: Final = 44
-_BADGE_BORDER: Final = QColor("#CBD5E1")
-_BADGE_FILL: Final = QColor("#FFFFFF")
-_BADGE_HOVER_BORDER: Final = QColor("#1D4ED8")
-_BADGE_HOVER_FILL: Final = QColor("#E8EFFC")
 _HEADER_ICON: Final = 16
 _SCALE: Final = 3  # se dibuja a 3x: nítido también con escalado HiDPI
-_COLORS: Final = (
-    (QIcon.Mode.Normal, QColor("#475569")),
-    (QIcon.Mode.Active, QColor("#1D4ED8")),
-    (QIcon.Mode.Disabled, QColor("#A8B3C2")),
-)
 
 _Drawer = Callable[[QPainter, QColor], None]
 
@@ -58,9 +50,19 @@ def _pen(color: QColor, width: float = 1.6) -> QPen:
     return pen
 
 
+def _icon_colors() -> tuple[tuple[QIcon.Mode, QColor], ...]:
+    """Color de cada estado del icono según el tema activo."""
+    tokens = current_tokens()
+    return (
+        (QIcon.Mode.Normal, QColor(tokens.text_muted)),
+        (QIcon.Mode.Active, QColor(tokens.accent)),
+        (QIcon.Mode.Disabled, QColor(tokens.text_disabled)),
+    )
+
+
 def _icon(drawer: _Drawer, width: int, height: int) -> QIcon:
     icon = QIcon()
-    for mode, color in _COLORS:
+    for mode, color in _icon_colors():
         pixmap = QPixmap(width * _SCALE, height * _SCALE)
         pixmap.setDevicePixelRatio(_SCALE)
         pixmap.fill(Qt.GlobalColor.transparent)
@@ -194,6 +196,7 @@ class PagesHeader(QWidget):
         self.hide_button = _header_button(text.PANEL_HIDE_PAGES)
         self.hide_button.setIcon(_hide_panel_icon())
         self.view_button = _header_button(text.PANEL_SHOW_ALL_PAGES)
+        self._document_hidden = False
         self._grid_icon = _grid_icon()
         self._document_icon = document_icon()
         self.view_button.setIcon(self._grid_icon)
@@ -209,8 +212,21 @@ class PagesHeader(QWidget):
     def set_document_hidden(self, hidden: bool) -> None:
         """En vista de cuadrícula completa, el botón pasa a «Mostrar documento»."""
         text = strings_es.Viewer
+        self._document_hidden = hidden
         self.view_button.setIcon(self._document_icon if hidden else self._grid_icon)
         _set_tip(self.view_button, text.PANEL_SHOW_DOCUMENT if hidden else text.PANEL_SHOW_ALL_PAGES)
+
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            self._refresh_icons()  # los iconos siguen los colores del tema
+
+    def _refresh_icons(self) -> None:
+        self.hide_button.setIcon(_hide_panel_icon())
+        self._grid_icon = _grid_icon()
+        self._document_icon = document_icon()
+        self.view_button.setIcon(self._document_icon if self._document_hidden else self._grid_icon)
 
 
 class EdgeTab(QToolButton):
@@ -227,8 +243,11 @@ class EdgeTab(QToolButton):
         name: str,
         badge_icon: QIcon,
         parent: QWidget | None = None,
+        badge_factory: Callable[[], QIcon] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._pointing_left = pointing_left
+        self._badge_factory = badge_factory
         self.setObjectName(name)
         self.setText(strings_es.Ribbon.SYMBOL_PREVIOUS if pointing_left else strings_es.Ribbon.SYMBOL_NEXT)
         self._chevron = chevron_icon(pointing_left)
@@ -242,6 +261,14 @@ class EdgeTab(QToolButton):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         _set_tip(self, tooltip)
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            self._chevron = chevron_icon(self._pointing_left)
+            self.setIcon(self._chevron)
+            if self._badge_factory is not None:
+                self.badge_icon = self._badge_factory()
 
     def badge_rect(self) -> QRectF:
         """Zona del botón superior (dentro de la pestaña, a la altura de la cabecera)."""
@@ -261,8 +288,9 @@ class EdgeTab(QToolButton):
         rect = self.badge_rect()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(_BADGE_HOVER_BORDER if hot else _BADGE_BORDER, 1))
-        painter.setBrush(_BADGE_HOVER_FILL if hot else _BADGE_FILL)
+        tokens = current_tokens()
+        painter.setPen(QPen(QColor(tokens.accent if hot else tokens.border), 1))
+        painter.setBrush(QColor(tokens.accent_soft if hot else tokens.surface))
         painter.drawRoundedRect(rect, 4, 4)
         mode = QIcon.Mode.Active if hot else QIcon.Mode.Normal
         center_x = round(rect.center().x())
@@ -307,8 +335,12 @@ class SidePanels(QWidget):
         self.splitter.addWidget(document)
         self.splitter.setStretchFactor(1, 1)
 
-        self.left_tab = EdgeTab(False, text.PANEL_SHOW_PAGES, "edgeTabLeft", show_pages_icon())
-        self.right_tab = EdgeTab(True, text.PANEL_SHOW_DOCUMENT, "edgeTabRight", document_icon())
+        self.left_tab = EdgeTab(
+            False, text.PANEL_SHOW_PAGES, "edgeTabLeft", show_pages_icon(), badge_factory=show_pages_icon
+        )
+        self.right_tab = EdgeTab(
+            True, text.PANEL_SHOW_DOCUMENT, "edgeTabRight", document_icon(), badge_factory=document_icon
+        )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

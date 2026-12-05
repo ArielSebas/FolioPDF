@@ -15,13 +15,12 @@ from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
 
+from ui.styles.loader import current_tokens
+
 HANDLE_WIDTH: Final = 14
 GRIP_WIDTH: Final = 4.0
 GRIP_HEIGHT: Final = 36.0
 _FALLBACK_TOTAL: Final = 1000
-_GRIP_COLOR: Final = QColor("#B6C2D2")
-_GRIP_HOVER_COLOR: Final = QColor("#1D4ED8")
-_COLLAPSED_BACKGROUND: Final = QColor("#F1F5F9")  # igual que la pestaña lateral
 
 
 class PanelSplitterHandle(QSplitterHandle):
@@ -78,14 +77,16 @@ class PanelSplitterHandle(QSplitterHandle):
         if not self.grip_visible():
             # Panel colapsado: fondo liso del color de la pestaña, sin bordes ni píldora.
             painter = QPainter(self)
-            painter.fillRect(self.rect(), _COLLAPSED_BACKGROUND)
+            # igual que la pestaña lateral
+            painter.fillRect(self.rect(), QColor(current_tokens().surface_alt))
             painter.end()
             return
         super().paintEvent(event)  # fondo y bordes del QSS
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_GRIP_HOVER_COLOR if self.highlighted else _GRIP_COLOR)
+        tokens = current_tokens()
+        painter.setBrush(QColor(tokens.accent if self.highlighted else tokens.border_strong))
         painter.drawRoundedRect(self.grip_rect(), GRIP_WIDTH / 2, GRIP_WIDTH / 2)
         painter.end()
 

@@ -25,6 +25,16 @@ def pytest_collection_modifyitems(items: Iterable[pytest.Item]) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _default_light_theme() -> Iterator[None]:
+    """Cada prueba parte del tema claro por defecto (``current_tokens()`` es estado global)."""
+    from ui.styles.loader import reset_current_tokens
+
+    reset_current_tokens()
+    yield
+    reset_current_tokens()
+
+
+@pytest.fixture(autouse=True)
 def _gc_only_on_the_ui_thread(request: pytest.FixtureRequest) -> Iterator[None]:
     """Misma política que la app (``ui.gc_guard.MainThreadGarbageCollector``): sin recolección
     automática mientras corre la prueba y una recolección completa al final, en el hilo de la

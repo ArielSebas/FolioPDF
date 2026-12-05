@@ -9,6 +9,7 @@ from ui.ribbon.tool_button import RibbonToolButton
 
 _CHANGE_PDF_ICON_PX = 18
 _SHORTCUTS_ICON_PX = 18
+_APPEARANCE_ICON_PX = 18
 _ABOUT_BUTTON_PX = 28  # botón compacto "?" (ancho fijo mínimo para no ensanchar la ventana)
 
 
@@ -24,6 +25,7 @@ class RibbonWidget(QTabWidget):
     open_requested = Signal()
     about_requested = Signal()
     shortcuts_requested = Signal()
+    appearance_requested = Signal()
 
     def __init__(
         self,
@@ -74,6 +76,14 @@ class RibbonWidget(QTabWidget):
         self.shortcuts_button.setFixedSize(_ABOUT_BUTTON_PX, _ABOUT_BUTTON_PX)
         self.shortcuts_button.clicked.connect(self.shortcuts_requested)
         corner_layout.addWidget(self.shortcuts_button)
+        self.appearance_button = RibbonToolButton(strings_es.Ribbon.APPEARANCE, "appearance")
+        self.appearance_button.setObjectName("aboutButton")  # mismo estilo compacto que «?»
+        self.appearance_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.appearance_button.setIconSize(QSize(_APPEARANCE_ICON_PX, _APPEARANCE_ICON_PX))
+        self.appearance_button.setAccessibleName(strings_es.Appearance.TITLE)
+        self.appearance_button.setFixedSize(_ABOUT_BUTTON_PX, _ABOUT_BUTTON_PX)
+        self.appearance_button.clicked.connect(self.appearance_requested)
+        corner_layout.addWidget(self.appearance_button)
         corner_layout.addWidget(self.about_button)
 
         self.setCornerWidget(self.corner, Qt.Corner.TopRightCorner)
@@ -88,7 +98,7 @@ class RibbonWidget(QTabWidget):
 
     def set_tools_enabled(self, enabled: bool) -> None:
         """Habilita o bloquea el contenido de las pestañas y "Cambiar PDF" (con el motivo como
-        ayuda); "Sugerencias" y "?" (Acerca de) siempre quedan activos."""
+        ayuda); "Sugerencias", "Atajos", "Apariencia" y "?" (Acerca de) siempre quedan activos."""
         for index in range(self.count()):
             page = self.widget(index)
             if page is not None:

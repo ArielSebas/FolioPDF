@@ -21,8 +21,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QPoint, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QImage, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -47,11 +47,13 @@ from ui.widgets.page_reorder import (
     AUTOSCROLL_MARGIN_PX,
     AUTOSCROLL_STEP_PX,
     BLOCK_GAP_PX,
+    GRID_SPACING_PX,
     BlockFrame,
     BlockHeader,
     BlocksContainer,
     NewBlockZone,
     PageThumb,
+    columns_for_width,
 )
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
@@ -61,6 +63,9 @@ MAX_REORDERABLE_THUMBNAILS: Final = 48
 """Cortar y Extraer: páginas arrastrables por grupo. Las demás se resumen con "+N más" y se
 quedan al final de su grupo, en su orden."""
 THUMBS_PER_ROW: Final = 6
+"""Columnas iniciales, antes de mostrar el diálogo; después se ajustan al ancho disponible."""
+COMPACT_GRID_SPACING_PX: Final = 8
+FALLBACK_FRAME_EXTRA_PX: Final = 33  # márgenes (14 + 14) y borde de una tarjeta, sin medir aún
 THUMB_BOX_WIDTH: Final = 104
 THUMB_BOX_HEIGHT: Final = 136
 THUMB_CAPTION_HEIGHT: Final = 22
@@ -167,6 +172,8 @@ class RangePreviewDialog(QDialog):
         self._images: dict[int, QImage] = {}
         self._requested: set[int] = set()
         self._thumbs: list[list[PageThumb]] = []
+        self._columns = THUMBS_PER_ROW
+        self._syncing_columns = False
         self.new_block_zone: NewBlockZone | None = None
         self.group_frames: list[BlockFrame] = []
         self.group_title_labels: list[QLabel] = []
@@ -207,6 +214,8 @@ class RangePreviewDialog(QDialog):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setWidget(self._container)
+        # El ancho útil cambia al redimensionar y cuando aparece o desaparece la barra vertical.
+        self.scroll_area.viewport().installEventFilter(self)
 
         confirm_text = text.CHOOSE_FOLDER if mode is PreviewMode.SPLIT else text.SAVE_PDF
         self.confirm_button = QPushButton(confirm_text)
@@ -256,6 +265,8 @@ class RangePreviewDialog(QDialog):
         """Vuelve a crear las tarjetas a partir de ``self.groups`` conservando el scroll."""
         bar = self.scroll_area.verticalScrollBar()
         keep = bar.value()
+        if self.isVisible():
+            self._columns = self._target_columns()
         self.setUpdatesEnabled(False)
         try:
             layout = self._groups_layout
@@ -296,6 +307,54 @@ class RangePreviewDialog(QDialog):
         layout.activate()
         QTimer.singleShot(0, lambda: self._restore_scroll(keep))
 
+    # -- columnas según el ancho ------------------------------------------------------------------
+    def grid_columns(self) -> int:
+        """Columnas de miniaturas con las que están colocadas las tarjetas ahora."""
+        return self._columns
+
+    def _target_columns(self) -> int:
+        """Columnas que caben en el ancho útil del área de desplazamiento."""
+        margins = self._groups_layout.contentsMargins()
+        extra = FALLBACK_FRAME_EXTRA_PX
+        spacing = GRID_SPACING_PX if self.reorderable else COMPACT_GRID_SPACING_PX
+        if self.group_frames:
+            frame = self.group_frames[0]
+            inner = frame.layout()
+            frame_margins = inner.contentsMargins() if inner is not None else None
+            extra = frame.width() - frame.contentsRect().width()  # borde propio de la tarjeta
+            if frame_margins is not None:
+                extra += frame_margins.left() + frame_margins.right()
+            spacing = frame.grid.horizontalSpacing()
+        available = self.scroll_area.viewport().width() - margins.left() - margins.right() - extra
+        return columns_for_width(available, THUMB_BOX_WIDTH, spacing)
+
+    def _sync_columns(self) -> None:
+        """Recoloca las miniaturas si cambió el número de columnas: no reconstruye tarjetas ni
+        vuelve a renderizar nada."""
+        if self._syncing_columns or self._cancel.is_set() or not self.isVisible():
+            return
+        self._syncing_columns = True
+        try:
+            columns = self._target_columns()
+            if columns == self._columns:
+                return
+            self._columns = columns
+            for frame in self.group_frames:
+                frame.relayout_grid(columns)
+        finally:
+            self._syncing_columns = False
+        QTimer.singleShot(0, self._sync_columns)  # la barra vertical puede haber cambiado el ancho
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._sync_columns()
+        QTimer.singleShot(0, self._sync_columns)  # con el diseño ya asentado
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and watched is self.scroll_area.viewport():
+            self._sync_columns()
+        return super().eventFilter(watched, event)
+
     def _restore_scroll(self, value: int) -> None:
         if self._cancel.is_set():
             return
@@ -322,13 +381,17 @@ class RangePreviewDialog(QDialog):
         header.title_label.setObjectName("previewGroupTitleDanger" if danger else "previewGroupTitle")
         header.move_requested.connect(self._on_move_requested)
         frame = BlockFrame(
-            "previewGroupDanger" if danger else "previewGroup", header, group_number, comfortable=self.reorderable
+            "previewGroupDanger" if danger else "previewGroup",
+            header,
+            group_number,
+            comfortable=self.reorderable,
+            columns=self._columns,
         )
         shown = list(pages)[: self._visible_limit()]
         thumbs: list[PageThumb] = []
         for position, page in enumerate(shown):
             thumb = self._build_thumb(group_number, position, page)
-            frame.add_thumb(thumb, position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
+            frame.add_thumb(thumb)
             thumbs.append(thumb)
         hidden = len(pages) - len(shown)
         if hidden > 0:
@@ -336,9 +399,7 @@ class RangePreviewDialog(QDialog):
             more.setObjectName("hintText")
             more.setAlignment(Qt.AlignmentFlag.AlignCenter)
             more.setFixedSize(THUMB_BOX_WIDTH, THUMB_BOX_HEIGHT)
-            position = len(shown)
-            frame.grid.addWidget(more, position // THUMBS_PER_ROW, position % THUMBS_PER_ROW)
-        frame.grid.setColumnStretch(THUMBS_PER_ROW, 1)
+            frame.set_trailing_widget(more)
         self._thumbs.append(thumbs)
         self.group_frames.append(frame)
         self.group_title_labels.append(header.title_label)

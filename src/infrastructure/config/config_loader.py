@@ -21,7 +21,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from domain.config import AppConfig
+from domain.config import AppearanceConfig, AppConfig
 
 LOGGER = logging.getLogger("foliopdf.config")
 
@@ -128,7 +128,10 @@ def _field_is_valid(field: object, value: object, source: Path, issues: list[Con
     except ValidationError:
         issues.append(ConfigIssue(name, field, _INVALID_REASONS.get(field, "valor no válido")))
         return False
-    if field in _SILENT_FALLBACK_FIELDS:
+    if field == "appearance":
+        if _appearance_was_sanitized(value, candidate.model_dump()[field]):
+            issues.append(ConfigIssue(name, field, "valor no válido; se usa el valor por defecto"))
+    elif field in _SILENT_FALLBACK_FIELDS:
         # Estos validadores no fallan: sustituyen el valor inválido por el de por defecto.
         result = candidate.model_dump()[field]
         if result == _DEFAULTS[field] and not _same_as_default(field, value):
@@ -146,7 +149,7 @@ _INVALID_REASONS = {
     "tessdata_dir": "debe ser una carpeta de este equipo (no de red); se usa la incluida",
 }
 """Motivo claro (sin el valor) para los campos cuyo valor no válido tiene una causa conocida."""
-_SILENT_FALLBACK_FIELDS = frozenset({"page_cache_size", "zoom", "developer_email"})
+_SILENT_FALLBACK_FIELDS = frozenset({"page_cache_size", "zoom", "developer_email", "appearance"})
 _DEFAULTS: dict[str, Any] = AppConfig().model_dump()
 
 
@@ -156,6 +159,19 @@ def _same_as_default(field: str, value: object) -> bool:
     if isinstance(default, dict) and isinstance(value, dict):
         return all(value.get(key, item) == item for key, item in default.items())
     return bool(value == default)
+
+
+def _appearance_was_sanitized(value: object, result: dict[str, Any]) -> bool:
+    """Verdadero si algún subcampo conocido de `appearance` se sustituyó por su valor por defecto."""
+    if not isinstance(value, dict):
+        return True
+    for key in AppearanceConfig.model_fields:
+        if key not in value:
+            continue
+        raw = value[key]
+        if raw != result[key] and not (key == "accent_custom" and isinstance(raw, str) and raw.upper() == result[key]):
+            return True
+    return False
 
 
 def _build(accepted: dict[str, Any], issues: list[ConfigIssue]) -> AppConfig:

@@ -4,13 +4,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QEvent, QSize
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QWidget
 
 from domain.operations import MAX_MERGE_FILES, MIN_MERGE_FILES
 from ui import strings_es
 from ui.ribbon.icons import make_icon
+from ui.styles.loader import is_theme_change
 from ui.widgets.reorderable_file_list import CardStyle, ReorderableFileList
 
 PDF_SUFFIXES: Final = frozenset({".pdf"})
@@ -35,6 +36,14 @@ class MergeListWidget(ReorderableFileList):
         self.setToolTip(strings_es.Ribbon.MERGE_LIST_HINT)
         self.setFixedHeight(MERGE_LIST_HEIGHT)
         self._pdf_icon = make_icon("pdf_document")
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            self._pdf_icon = make_icon("pdf_document")  # sigue los colores del tema
+            for row in range(self.count()):
+                self.item(row).setIcon(self._pdf_icon)
+
 
     def icon_for(self, path: Path) -> QIcon | None:
         return self._pdf_icon

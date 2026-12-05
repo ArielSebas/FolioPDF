@@ -52,8 +52,9 @@ ICON_FILES = (
     "FolioPDF.ico",
     "FolioPDF.png",
     *(
-        f"spin_{direction}{state}{scale}.png"  # flechas del QSpinBox que usa folio.qss
+        f"spin_{direction}{variant}{state}{scale}.png"  # flechas del QSpinBox que usa folio.qss
         for direction in ("up", "down")
+        for variant in ("", "_dark")  # tema claro y tema oscuro
         for state in ("", "_disabled")
         for scale in ("", "@2x")
     ),

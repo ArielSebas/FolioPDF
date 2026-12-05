@@ -21,6 +21,7 @@ dependencies = [
     "python-docx",
     "Pillow",
     "pydantic>=2,<3",
+    "numpy",  # filtro de lectura nocturna (ya llega con PyMuPDF y pdf2docx)
 ]
 
 [project.urls]

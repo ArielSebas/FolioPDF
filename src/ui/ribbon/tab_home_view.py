@@ -57,6 +57,7 @@ class HomeTab(QWidget):
     clear_recent_requested = Signal()
     search_requested = Signal()
     print_requested = Signal()
+    night_reading_toggled = Signal(bool)
 
     def __init__(
         self,
@@ -70,7 +71,12 @@ class HomeTab(QWidget):
         self.recent_button = RibbonToolButton(strings_es.Ribbon.RECENT, "recent")
         self.search_button = RibbonToolButton(strings_es.Ribbon.SEARCH, "search")
         self.print_button = RibbonToolButton(strings_es.Ribbon.PRINT, "print")
-        self._pdf_icon = make_icon("pdf_document")
+        self.night_button = RibbonToolButton(strings_es.Ribbon.NIGHT_READING, "night_reading")
+        self.night_button.setCheckable(True)  # arranca desmarcado: es un estado de la sesión
+        self.night_button.toggled.connect(self.night_reading_toggled)
+        # «Lectura nocturna» va en 2 líneas: los cuatro botones reservan el mismo alto.
+        for button in (self.recent_button, self.search_button, self.print_button, self.night_button):
+            button.reserve_label_lines(2)
         self.recent_menu = QMenu(self.recent_button)
         self.recent_menu.setToolTipsVisible(True)  # la ruta completa va en el tooltip
         self.recent_button.setMenu(self.recent_menu)
@@ -90,6 +96,7 @@ class HomeTab(QWidget):
         layout.addWidget(self.recent_button, 0, center)
         layout.addWidget(self.search_button, 0, center)
         layout.addWidget(self.print_button, 0, center)
+        layout.addWidget(self.night_button, 0, center)
         layout.addWidget(make_divider(), 0, center)
         layout.addWidget(self.nav_bar, 0, center)
         layout.addWidget(make_divider(), 0, center)
@@ -106,7 +113,7 @@ class HomeTab(QWidget):
                 empty.setEnabled(False)
             self.recent_actions = []
         for path in paths:
-            action = self.recent_menu.addAction(self._pdf_icon, menu_item_text(path))
+            action = self.recent_menu.addAction(make_icon("pdf_document"), menu_item_text(path))
             if action is None:
                 continue
             action.setToolTip(str(path))
@@ -121,8 +128,15 @@ class HomeTab(QWidget):
     def set_document_open(self, document_open: bool) -> None:
         self.search_button.set_document_open(document_open)
         self.print_button.set_document_open(document_open)
+        self.night_button.set_document_open(document_open)
         self.nav_bar.set_document_open(document_open)
         self.zoom_bar.set_document_open(document_open)
+
+    def set_night_reading_checked(self, checked: bool) -> None:
+        """Refleja el estado del visor (p. ej. tras el atajo) sin emitir ``night_reading_toggled``."""
+        blocked = self.night_button.blockSignals(True)
+        self.night_button.setChecked(checked)
+        self.night_button.blockSignals(blocked)
 
     def set_page_state(self, current: int, total: int) -> None:
         self.nav_bar.set_page_state(current, total)

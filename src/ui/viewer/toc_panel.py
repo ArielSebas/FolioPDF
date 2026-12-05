@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from domain.toc import TocEntry
 from ui import strings_es
+from ui.styles.loader import current_tokens
 
 _PAGE_ROLE: Final = int(Qt.ItemDataRole.UserRole)
 _INDENTATION_PX: Final = 10
@@ -36,11 +37,6 @@ _ROW_PAD_X_PX: Final = 8
 _ROW_PAD_Y_PX: Final = 6  # aire entre una entrada y la siguiente (el interlineado interno no cambia)
 _PAGE_GAP_PX: Final = 10  # separación mínima entre el título y el número de página
 _WRAP_FLAGS: Final = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
-_TITLE_COLOR: Final = QColor("#334155")
-_TITLE_SELECTED: Final = QColor("#1d4ed8")
-_PAGE_COLOR: Final = QColor("#94a3b8")
-_PAGE_SELECTED: Final = QColor("#6b8ae0")
-_SEPARATOR_COLOR: Final = QColor("#e8edf5")
 _TREE_PAGE: Final = 0
 _EMPTY_PAGE: Final = 1
 
@@ -108,9 +104,10 @@ class _WrapDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         left = option.rect.left() + _ROW_PAD_X_PX
         top = option.rect.top() + _ROW_PAD_Y_PX
+        tokens = current_tokens()
         painter.save()
         painter.setFont(option.font)
-        painter.setPen(_TITLE_SELECTED if selected else _TITLE_COLOR)
+        painter.setPen(QColor(tokens.accent if selected else tokens.text_secondary))
         painter.drawText(QRect(left, top, row.title_width, row.text_height), _WRAP_FLAGS, text)
         if page_text:
             page_rect = QRect(
@@ -119,11 +116,11 @@ class _WrapDelegate(QStyledItemDelegate):
                 row.page_width - _PAGE_GAP_PX,
                 metrics.height(),
             )
-            painter.setPen(_PAGE_SELECTED if selected else _PAGE_COLOR)
+            painter.setPen(QColor(tokens.accent if selected else tokens.text_disabled))
             painter.drawText(
                 page_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, page_text
             )
-        painter.setPen(_SEPARATOR_COLOR)
+        painter.setPen(QColor(tokens.border_subtle))
         painter.drawLine(option.rect.left(), option.rect.bottom(), option.rect.right(), option.rect.bottom())
         painter.restore()
 

@@ -27,6 +27,7 @@ from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from domain.config import ZoomConfig
 from domain.ocr_geometry import BoundingBox
 from domain.navigation import clamp_page
+from domain.theme import default_light_tokens
 from domain.viewport import (
     PageLayout,
     ZoomLevel,
@@ -37,20 +38,24 @@ from domain.viewport import (
     zoom_out,
 )
 from ui import strings_es
+from ui.styles.loader import current_tokens
+from ui.viewer.night_reading import (
+    NIGHT_BACKGROUND,
+    NIGHT_ERROR_TEXT,
+    NIGHT_MATCH_ACTIVE_FILL,
+    NIGHT_MATCH_FILL,
+    NIGHT_PLACEHOLDER_TEXT,
+)
+from ui.viewer.night_filter import NightFilterScheduler
 from ui.viewer.render_scheduler import RenderScheduler, should_store
 
 MARGIN_PX: Final = 12
 GAP_PX: Final = 12
 SCROLL_STEP_PX: Final = 40
 DEFAULT_ZOOM_CENTI: Final = 10_000
-_BACKGROUND: Final = QColor("#e2e8f0")
-_PAGE_FILL: Final = QColor("#ffffff")
-_PAGE_BORDER: Final = QColor("#94a3b8")
-_PAGE_SHADOW: Final = QColor("#cbd5e1")
-_PREVIEW_BORDER: Final = QColor("#1d4ed8")
-_PREVIEW_TEXT: Final = QColor("#ffffff")
-_PLACEHOLDER_TEXT: Final = QColor("#64748b")
-_ERROR_TEXT: Final = QColor("#b42318")
+_PAGE_FILL: Final = QColor("#ffffff")  # la hoja es siempre blanca (el modo nocturno es otra función)
+_AUTO_FILL_ALPHA: Final = 215
+_AUTO_BORDER_ALPHA: Final = 230
 MATCH_PADDING_PX: Final = 1.5  # respiro alrededor de cada coincidencia
 MATCH_RADIUS_PX: Final = 2.5
 _MATCH_FILL: Final = QColor(255, 226, 61, 170)  # amarillo suave; con Multiply no lava el texto
@@ -66,8 +71,6 @@ AUTOSCROLL_ACCEL: Final = 0.0018
 """Parte cuadrática: domina al alejarse mucho, para recorrer documentos largos rápido."""
 AUTOSCROLL_MAX_STEP_PX: Final = 240
 AUTOSCROLL_RADIUS_PX: Final = 16
-_AUTO_FILL: Final = QColor(255, 255, 255, 215)
-_AUTO_BORDER: Final = QColor(29, 78, 216, 230)
 MAX_HIDPI_RENDER_CENTI: Final = 30_000
 """Tope del refuerzo por pantalla HiDPI: escala de render 3,0 (300 %)."""
 MAX_RENDER_SIDE_PX: Final = 4096
@@ -129,6 +132,7 @@ class ViewerWidget(QAbstractScrollArea):
     document_failed = Signal(object)  # excepción
     document_closed = Signal()
     rotation_preview_changed = Signal(bool)  # True mientras haya una vista previa de giro
+    night_mode_changed = Signal(bool)  # lectura nocturna activada o desactivada
 
 
     def __init__(
@@ -151,6 +155,16 @@ class ViewerWidget(QAbstractScrollArea):
         self._layout: PageLayout | None = None
         self._widths_px: list[int] = []
         self._images: dict[int, QImage] = {}
+        # Lectura nocturna: estado de la sesión (no se guarda). ``_images`` y la caché de páginas
+        # conservan siempre los píxeles originales; aquí solo van las copias filtradas de las
+        # páginas visibles, junto con la imagen original de la que salieron.
+        self._night_mode = False
+        self._night_images: dict[int, tuple[QImage, QImage]] = {}
+        # Al cambiar el zoom, la última imagen pintable de cada página de la ventana se queda aquí
+        # (con el modo en que se hizo) y se dibuja escalada hasta que llega la nítida: el texto
+        # nunca desaparece ni hay destellos blancos en modo nocturno.
+        self._fallback_images: dict[int, tuple[bool, QImage]] = {}
+        self._night_scheduler = NightFilterScheduler(self._on_night_ready, self)
         self._pending: set[tuple[int, int, int]] = set()
         self._failed: set[int] = set()
         self._current_page = 0
@@ -205,6 +219,85 @@ class ViewerWidget(QAbstractScrollArea):
     def has_document(self) -> bool:
         return self._layout is not None
 
+    @property
+    def night_mode(self) -> bool:
+        return self._night_mode
+
+    def set_night_mode(self, enabled: bool) -> None:
+        """Activa o desactiva la lectura nocturna (solo cambia lo que se ve en pantalla)."""
+        if enabled == self._night_mode:
+            return
+        self._night_mode = enabled
+        self._drop_night()
+        self._fallback_images.clear()  # su modo ya no coincide
+        if enabled:
+            self._schedule_night(self._window_to_request())
+        self.viewport().update()
+        self.night_mode_changed.emit(enabled)
+
+    def _save_fallbacks(self) -> None:
+        """Guarda, antes de descartar imágenes por un cambio de zoom, lo que ya se ve en las
+        páginas de la ventana. Si una página aún no recibió su imagen nítida (zooms seguidos),
+        conserva su respaldo anterior del mismo modo."""
+        keep: dict[int, tuple[bool, QImage]] = {}
+        for page in self.requested_window() or ():
+            image = self._page_image(page)
+            if image is not None:
+                keep[page] = (self._night_mode, image)
+                continue
+            old = self._fallback_images.get(page)
+            if old is not None and old[0] == self._night_mode:
+                keep[page] = old
+        self._fallback_images = keep
+
+    def _drop_night(self) -> None:
+        """Descarta las copias filtradas y el trabajo pendiente (cambió el modo, el zoom o el documento)."""
+        self._night_scheduler.bump()
+        self._night_images.clear()
+
+    def flush_night_filter(self) -> None:
+        """Espera al filtro en segundo plano y entrega ya sus resultados (pruebas y cierre)."""
+        self._night_scheduler.flush(wait=True)
+
+    def _page_image(self, page: int) -> QImage | None:
+        """Imagen a dibujar. En modo nocturno, solo la copia filtrada ya lista: el filtro nunca
+        se ejecuta al pintar. ``None`` mientras la copia no llega (se pinta el fondo oscuro)."""
+        image = self._images.get(page)
+        if image is None or not self._night_mode:
+            return image
+        cached = self._night_images.get(page)
+        return cached[1] if cached is not None and cached[0] is image else None
+
+    def _schedule_night(self, pages: Iterable[int]) -> None:
+        """Pide filtrar en segundo plano las páginas cargadas que aún no tienen copia nocturna.
+
+        ``pages`` va en orden de prioridad (visibles primero, luego el búfer).
+        """
+        if not self._night_mode or self._layout is None:
+            return
+        ratio = self._render_key / self._zoom.centi_percent if self._render_key else 1.0
+        for page in pages:
+            image = self._images.get(page)
+            if image is None:
+                continue
+            ready = self._night_images.get(page)
+            if ready is not None and ready[0] is image:
+                continue
+            rendered = self._cache.get((page, self._render_key))
+            if rendered is not None:  # bytes originales del motor, sin copiar nada de Qt
+                args = (rendered.pixels, rendered.width_px, rendered.height_px, rendered.width_px * 3)
+            else:
+                args = (bytes(image.constBits()), image.width(), image.height(), image.bytesPerLine())
+            self._night_scheduler.submit(page, image, *args, ratio)
+
+    def _on_night_ready(self, page: int, token: object, filtered: QImage) -> None:
+        if not self._night_mode or self._images.get(page) is not token:
+            return  # la página cambió mientras se filtraba
+        assert isinstance(token, QImage)
+        self._night_images[page] = (token, filtered)
+        self._fallback_images.pop(page, None)  # llegó la versión nítida y ya filtrada
+        self.viewport().update()
+
     def page_size_px(self, page_index: int) -> tuple[int, int]:
         """Tamaño de la página al zoom actual: el del marcador de posición."""
         width_pt, height_pt = self._display_size_pt(page_index)
@@ -239,6 +332,7 @@ class ViewerWidget(QAbstractScrollArea):
 
     def shutdown(self) -> None:
         self.close_document()
+        self._night_scheduler.shutdown()
         self._scheduler.shutdown()
 
     def _reset_state(self) -> None:
@@ -253,6 +347,8 @@ class ViewerWidget(QAbstractScrollArea):
         self._layout = None
         self._widths_px = []
         self._images.clear()
+        self._fallback_images.clear()
+        self._drop_night()
         self._pending.clear()
         self._failed.clear()
         self._match_rects = {}
@@ -499,13 +595,17 @@ class ViewerWidget(QAbstractScrollArea):
         origin = self._auto_origin
         if origin is None:
             return
+        tokens = current_tokens()
+        auto_fill, auto_border = QColor(tokens.surface), QColor(tokens.accent)
+        auto_fill.setAlpha(_AUTO_FILL_ALPHA)
+        auto_border.setAlpha(_AUTO_BORDER_ALPHA)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(_AUTO_BORDER, 1.5))
-        painter.setBrush(_AUTO_FILL)
+        painter.setPen(QPen(auto_border, 1.5))
+        painter.setBrush(auto_fill)
         painter.drawEllipse(origin, AUTOSCROLL_RADIUS_PX, AUTOSCROLL_RADIUS_PX)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_AUTO_BORDER)
+        painter.setBrush(auto_border)
         c = QPointF(origin)
         reach, half = 11.0, 4.0
         directions = [(0.0, -1.0), (0.0, 1.0)]
@@ -580,11 +680,13 @@ class ViewerWidget(QAbstractScrollArea):
         if level == self._zoom:
             return
         anchor = self._anchor()
+        self._save_fallbacks()
         self._zoom = level
         self._scheduler.bump_generation()
         self._render_key = 0  # _refresh recalcula la escala de render y descarta otros zooms
         self._cache.invalidate_except(self._desired_render_key())
         self._images.clear()
+        self._drop_night()
         self._pending.clear()
         self._failed.clear()
         self._rebuild_layout()
@@ -645,6 +747,8 @@ class ViewerWidget(QAbstractScrollArea):
         keep = set(wanted)
         for page in [page for page in self._images if page not in keep]:
             del self._images[page]
+        for page in [page for page in self._night_images if page not in self._images]:
+            del self._night_images[page]
         zoom_key = self._sync_render_key()
         image_ratio = zoom_key / self._zoom.centi_percent
         generation = self._scheduler.generation
@@ -655,12 +759,15 @@ class ViewerWidget(QAbstractScrollArea):
             if cached is not None:
                 if page not in self._images:
                     self._images[page] = _to_image(cached, image_ratio)
+                    if not self._night_mode:
+                        self._fallback_images.pop(page, None)  # ya hay imagen nítida
                     self.viewport().update()
             elif page in self._images:
                 continue
             elif (page, zoom_key, generation) not in self._pending:
                 self._pending.add((page, zoom_key, generation))
                 self._scheduler.submit(page, zoom_key, generation)
+        self._schedule_night(wanted)  # prefiltra visibles y búfer para que el scroll no espere
 
     @property
     def render_key(self) -> int:
@@ -676,9 +783,11 @@ class ViewerWidget(QAbstractScrollArea):
         key = self._desired_render_key()
         if key != self._render_key:
             self._render_key = key
+            self._save_fallbacks()
             self._scheduler.bump_generation()
             self._cache.invalidate_except(key)
             self._images.clear()
+            self._drop_night()
             self._pending.clear()
         return key
 
@@ -699,6 +808,9 @@ class ViewerWidget(QAbstractScrollArea):
             window = self.requested_window()
             if window is not None and page in window:
                 self._images[page] = _to_image(result, zoom_key / self._zoom.centi_percent)
+                if not self._night_mode:
+                    self._fallback_images.pop(page, None)
+                self._schedule_night([page])
         elif failed and generation == self._scheduler.generation:
             self._failed.add(page)  # se muestra el indicador de error; no se guarda
         self.viewport().update()
@@ -770,7 +882,15 @@ class ViewerWidget(QAbstractScrollArea):
         scale = self._zoom.scale
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+        night = self._night_mode
+        # Hoja clara: Multiply deja el texto negro intacto. Hoja nocturna: translúcido normal.
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_SourceOver
+            if night
+            else QPainter.CompositionMode.CompositionMode_Multiply
+        )
+        match_fill = NIGHT_MATCH_FILL if night else _MATCH_FILL
+        active_fill = NIGHT_MATCH_ACTIVE_FILL if night else _MATCH_ACTIVE_FILL
         painter.setPen(Qt.PenStyle.NoPen)
         active_area: QRectF | None = None
         for position, box in enumerate(rects):
@@ -783,10 +903,10 @@ class ViewerWidget(QAbstractScrollArea):
             if self._active_match == (page, position):
                 active_area = area
             else:
-                painter.setBrush(_MATCH_FILL)
+                painter.setBrush(match_fill)
                 painter.drawRoundedRect(area, MATCH_RADIUS_PX, MATCH_RADIUS_PX)
         if active_area is not None:  # la activa se pinta al final, por encima de las demás
-            painter.setBrush(_MATCH_ACTIVE_FILL)
+            painter.setBrush(active_fill)
             painter.drawRoundedRect(active_area, MATCH_RADIUS_PX, MATCH_RADIUS_PX)
         painter.restore()
     # -- pintado --------------------------------------------------------------------------------
@@ -796,7 +916,7 @@ class ViewerWidget(QAbstractScrollArea):
         # Suaviza solo cuando la imagen no coincide 1:1 con los píxeles físicos (DPR fraccionario
         # o tope de resolución alcanzado); a escala exacta no cambia nada.
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.fillRect(event.rect(), _BACKGROUND)
+        painter.fillRect(event.rect(), QColor(current_tokens().viewer_bg))
         layout = self._layout
         if layout is None:
             return
@@ -815,25 +935,35 @@ class ViewerWidget(QAbstractScrollArea):
         painter.end()
 
     def _paint_page(self, painter: QPainter, page: int, target: QRect) -> None:
-        # Sombra suave y borde alrededor de la hoja para que destaque sobre el fondo gris.
-        painter.fillRect(target.translated(2, 2), _PAGE_SHADOW)
-        image = self._images.get(page)
+        # Sombra suave y borde alrededor de la hoja para que destaque sobre el fondo.
+        tokens = current_tokens()
+        light = default_light_tokens()  # el texto de relleno va sobre la hoja, que siempre es blanca
+        painter.fillRect(target.translated(2, 2), QColor(tokens.border))
+        image = self._page_image(page)
         angle = self._preview.get(page, 0)
+        night = self._night_mode
+        if image is None:  # sin imagen nítida: el respaldo del zoom anterior, si es del mismo modo
+            fallback = self._fallback_images.get(page)
+            if fallback is not None and fallback[0] == night:
+                image = fallback[1]  # se escala suave al nuevo tamaño
         if image is not None and angle:
             self._paint_rotated(painter, image, target, angle)
         elif image is not None:
             painter.drawImage(target, image)
         else:
-            painter.fillRect(target, _PAGE_FILL)
-            if page in self._failed:
-                painter.setPen(_ERROR_TEXT)
-                text = strings_es.Viewer.PAGE_ERROR.format(page=page + 1)
-            else:
-                painter.setPen(_PLACEHOLDER_TEXT)
-                text = strings_es.Viewer.PAGE_PLACEHOLDER
-            painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+            painter.fillRect(target, NIGHT_BACKGROUND if night else _PAGE_FILL)
+            # Si la página ya cargó y solo falta su copia nocturna, basta el fondo oscuro (sin
+            # destello blanco ni texto); el repintado llega cuando el filtro termina.
+            if not (night and page in self._images):
+                if page in self._failed:
+                    painter.setPen(NIGHT_ERROR_TEXT if night else QColor(light.error))
+                    text = strings_es.Viewer.PAGE_ERROR.format(page=page + 1)
+                else:
+                    painter.setPen(NIGHT_PLACEHOLDER_TEXT if night else QColor(light.text_hint))
+                    text = strings_es.Viewer.PAGE_PLACEHOLDER
+                painter.drawText(target, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
         self._paint_matches(painter, page, target)
-        painter.setPen(_PREVIEW_BORDER if angle else _PAGE_BORDER)
+        painter.setPen(QColor(tokens.accent if angle else tokens.border_strong))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(target.adjusted(0, 0, -1, -1))
         if angle:
@@ -856,13 +986,14 @@ class ViewerWidget(QAbstractScrollArea):
     @staticmethod
     def _paint_preview_badge(painter: QPainter, target: QRect) -> None:
         text = strings_es.Ribbon.VIEWER_PREVIEW_BADGE
+        tokens = current_tokens()
         metrics = painter.fontMetrics()
         badge = QRect(target.left() + 8, target.top() + 8, metrics.horizontalAdvance(text) + 16, 22)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_PREVIEW_BORDER)
+        painter.setBrush(QColor(tokens.accent))
         painter.drawRoundedRect(badge, 11, 11)
-        painter.setPen(_PREVIEW_TEXT)
+        painter.setPen(QColor(tokens.on_accent))
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()

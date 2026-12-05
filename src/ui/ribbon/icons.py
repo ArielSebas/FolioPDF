@@ -1,15 +1,20 @@
-"""Iconos minimalistas del Ribbon dibujados con ``QPainter`` (sin SVG ni archivos externos)."""
+"""Iconos minimalistas del Ribbon dibujados con ``QPainter`` (sin SVG ni archivos externos).
+
+Los colores salen de ``ThemeTokens``: trazo ``text_secondary``, detalle ``accent`` y estado
+deshabilitado ``text_disabled``. Sin tokens explícitos se usa el tema activo.
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Final
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
-INK: Final = QColor("#334155")
-ACCENT: Final = QColor("#1D4ED8")
-DISABLED_INK: Final = QColor("#A8B3C2")
+from domain.theme import ThemeTokens
+from ui.styles.loader import current_tokens
+
 LOGICAL_SIZE: Final = 32
 _SCALE: Final = 2  # se dibuja al doble de resolución para que se vea nítido
 
@@ -178,11 +183,14 @@ def _save_rotation(p: QPainter, ink: QColor, accent: QColor) -> None:
     _poly(p, (27.5, 1.5), (28.8, 5.5), (24.8, 6.2))
 
 
-_PDF_RED: Final = QColor("#DC2626")
+_PDF_RED: Final = QColor("#DC2626")  # la etiqueta PDF es roja en cualquier tema
+_PDF_LABEL_TEXT: Final = QColor("#FFFFFF")
 
 
-def _pdf_document(p: QPainter, ink: QColor, accent: QColor) -> None:
-    """Hoja con esquina doblada y una etiqueta roja "PDF"."""
+def _pdf_document(
+    p: QPainter, ink: QColor, accent: QColor, *, surface: QColor, disabled: bool
+) -> None:
+    """Hoja (del color de superficie del tema) con esquina doblada y una etiqueta roja "PDF"."""
     body = QPainterPath(QPointF(8, 3))
     body.lineTo(19, 3)
     body.lineTo(25, 9)
@@ -190,11 +198,11 @@ def _pdf_document(p: QPainter, ink: QColor, accent: QColor) -> None:
     body.lineTo(8, 29)
     body.closeSubpath()
     p.setPen(_pen(ink, 1.6))
-    p.setBrush(QColor("#FFFFFF"))
+    p.setBrush(surface)
     p.drawPath(body)
     p.setBrush(Qt.BrushStyle.NoBrush)
     _poly(p, (19, 3), (19, 9), (25, 9))
-    red = _PDF_RED if accent != DISABLED_INK else DISABLED_INK
+    red = accent if disabled else _PDF_RED
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(red)
     p.drawRoundedRect(QRectF(4, 15, 18, 9), 2, 2)
@@ -203,7 +211,7 @@ def _pdf_document(p: QPainter, ink: QColor, accent: QColor) -> None:
     font.setPixelSize(7)
     font.setBold(True)
     p.setFont(font)
-    p.setPen(QColor("#FFFFFF"))
+    p.setPen(surface if disabled else _PDF_LABEL_TEXT)
     p.drawText(QRectF(4, 15, 18, 9), Qt.AlignmentFlag.AlignCenter, "PDF")
 
 
@@ -311,10 +319,43 @@ def _watermark(p: QPainter, ink: QColor, accent: QColor) -> None:
     _line(p, 12.5, 19, 15, 22)
 
 
+def _appearance(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Círculo mitad relleno (tema claro y oscuro), con un trazo de acento en el borde."""
+    disc = QRectF(5, 5, 22, 22)
+    half = QPainterPath(QPointF(16, 5))
+    half.arcTo(disc, 90, 180)
+    half.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(accent)
+    p.drawPath(half)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(_pen(ink, 1.8))
+    p.drawEllipse(disc)
+    _line(p, 16, 5, 16, 27)
+
+
+def _night_reading(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Luna creciente con una estrella: leer de noche."""
+    moon = QPainterPath(QPointF(20, 5))
+    moon.cubicTo(11, 5, 5, 11, 5, 18)
+    moon.cubicTo(5, 25, 11, 29, 18, 29)
+    moon.cubicTo(22, 29, 25.5, 27, 27.5, 24)
+    moon.cubicTo(18, 24, 12, 17, 15, 9)
+    moon.cubicTo(16, 7, 18, 5.5, 20, 5)
+    p.setPen(_pen(ink, 1.8))
+    p.drawPath(moon)
+    p.setPen(_pen(accent, 2.2))
+    _line(p, 23, 8, 23.1, 8)
+    _line(p, 26, 13, 26.1, 13)
+    _line(p, 21.5, 14, 21.6, 14)
+
+
 _DRAWERS: Final[dict[str, _Drawer]] = {
+    "night_reading": _night_reading,
+    "appearance": _appearance,
     "number_pages": _number_pages,
     "watermark": _watermark,
-    "pdf_document": _pdf_document,
+    "pdf_document": partial(_pdf_document, surface=QColor("#FFFFFF"), disabled=False),
     "save_rotation": _save_rotation,
     "open": _open,
     "add": _add,
@@ -353,10 +394,27 @@ def _render(drawer: _Drawer, ink: QColor, accent: QColor) -> QPixmap:
     return pixmap
 
 
-def make_icon(name: str) -> QIcon:
-    """Icono con aspecto normal y atenuado para el estado deshabilitado."""
-    drawer = _DRAWERS[name]
+def _drawer_for(name: str, tokens: ThemeTokens, *, disabled: bool) -> _Drawer:
+    """El dibujo del icono; la hoja PDF necesita además el color de superficie del tema."""
+    if name == "pdf_document":
+        return partial(_pdf_document, surface=QColor(tokens.surface), disabled=disabled)
+    return _DRAWERS[name]
+
+
+def make_icon(name: str, tokens: ThemeTokens | None = None) -> QIcon:
+    """Icono con aspecto normal y atenuado para el estado deshabilitado.
+
+    Usa los colores de ``tokens`` o, sin ellos, los del tema activo.
+    """
+    if name not in _DRAWERS:
+        raise KeyError(name)
+    chosen = tokens if tokens is not None else current_tokens()
+    ink, accent, muted = (
+        QColor(chosen.text_secondary),
+        QColor(chosen.accent),
+        QColor(chosen.text_disabled),
+    )
     icon = QIcon()
-    icon.addPixmap(_render(drawer, INK, ACCENT), QIcon.Mode.Normal)
-    icon.addPixmap(_render(drawer, DISABLED_INK, DISABLED_INK), QIcon.Mode.Disabled)
+    icon.addPixmap(_render(_drawer_for(name, chosen, disabled=False), ink, accent), QIcon.Mode.Normal)
+    icon.addPixmap(_render(_drawer_for(name, chosen, disabled=True), muted, muted), QIcon.Mode.Disabled)
     return icon

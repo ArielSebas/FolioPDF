@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Sequence
+from collections import deque
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QItemSelectionModel, QPoint, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -30,7 +31,9 @@ from PySide6.QtWidgets import (
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from domain.viewport import CENTI_PERCENT_PER_UNIT, visible_window
 from ui import strings_es
-from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
+from ui.styles.loader import current_tokens, is_theme_change
+from ui.viewer.night_reading import NIGHT_BACKGROUND, apply_night_reading_filter
+from ui.viewer.thumbnail_scheduler import ThumbnailScheduler
 
 _LOGGER = logging.getLogger("foliopdf.ui.thumbnails")
 
@@ -39,9 +42,8 @@ THUMB_HEIGHT: Final = 128
 GRID_WIDTH: Final = THUMB_WIDTH + 34  # celda fija: icono + margen, relleno y borde del QSS
 GRID_HEIGHT: Final = THUMB_HEIGHT + 60  # icono + número de página
 DEFAULT_BUFFER: Final = 5
-SHUTDOWN_WAIT_MS: Final = 5000
-_PLACEHOLDER: Final = QColor("#f3f4f6")
-_PAGE_EDGE: Final = QColor("#cbd5e1")
+ICON_BATCH_ROWS: Final = 16  # filas fuera de vista que se actualizan por turno al cambiar de modo
+IMMEDIATE_ICON_ROWS: Final = 64  # tope de filas visibles que se actualizan en el mismo clic
 
 
 def thumbnail_zoom_key(page_width_pt: float) -> int:
@@ -87,7 +89,7 @@ def fit_in_box(
         y = height - scaled.height() - 1
     painter = QPainter(canvas)
     painter.drawImage(x, y, scaled)
-    painter.setPen(_PAGE_EDGE)
+    painter.setPen(QColor(current_tokens().border))
     painter.drawRect(x - 1, y - 1, scaled.width() + 1, scaled.height() + 1)
     painter.end()
     return canvas
@@ -111,38 +113,6 @@ class _Generation:
             return self._value
 
 
-def _render_batch(
-    engine: PdfEnginePort,
-    path: Path,
-    jobs: Sequence[tuple[int, int]],
-    generation: int,
-    current: _Generation,
-    deliver: Callable[[int, int, RenderedPage | None], None],
-) -> None:
-    """Se ejecuta en el worker: abre su propio manejador, renderiza y lo cierra en ``finally``.
-
-    ``deliver`` solo encola en el ``UiDispatcher``; nunca toca Qt.
-    """
-    try:
-        handle = engine.open(path)
-    except Exception:
-        _LOGGER.warning("No se pudieron cargar las miniaturas")
-        for page, _ in jobs:
-            deliver(generation, page, None)
-        return
-    try:
-        for page, zoom_key in jobs:
-            if current.value != generation:
-                return
-            try:
-                result: RenderedPage | None = engine.render_page(handle, page, zoom_key)
-            except Exception:
-                result = None
-            deliver(generation, page, result)
-    finally:
-        handle.close()
-
-
 class ThumbnailPanel(QListWidget):
     """Una miniatura por página; solo se cargan las visibles más ``buffer`` antes y después."""
 
@@ -163,14 +133,28 @@ class ThumbnailPanel(QListWidget):
         self._path: Path | None = None
         self._widths_pt: list[float] = []
         self._generation = _Generation()
-        self._requested: set[int] = set()
         self._loaded: set[int] = set()
+        self._last_wanted: tuple[int, ...] = ()  # última cola pedida al planificador
+        self._night_mode = False  # lectura nocturna (estado de la sesión, lo fija la ventana)
+        self._originals: dict[int, QImage] = {}  # miniaturas ya cargadas, sin filtrar (pequeñas)
         self._extending = False  # el último gesto usó Ctrl o Mayús o un arrastre (multiselección)
         self._press_pos: QPoint | None = None  # dónde se pulsó el botón izquierdo
         self._dragging = False  # el ratón se movió lo bastante para ser una selección por arrastre
-        self._pool = QThreadPool(self)
-        self._pool.setMaxThreadCount(1)
-        self._dispatcher = UiDispatcher(parent=self)
+        # Iconos ya construidos por modo (se reutilizan al alternar la lectura nocturna). Las filas
+        # fuera de vista se actualizan en lotes pequeños (``_stale``) o al volver a entrar en vista.
+        self._light_icons: dict[int, QIcon] = {}
+        self._dark_icons: dict[int, QIcon] = {}
+        self._stale: set[int] = set()
+        self._stale_order: deque[int] = deque()
+        self._seen_tokens = current_tokens()
+        self._icon_timer = QTimer(self)
+        self._icon_timer.setSingleShot(True)
+        self._icon_timer.setInterval(0)
+        self._icon_timer.timeout.connect(self._process_icon_batch)
+        # Un solo hilo con su propio manejador del documento (nunca el del visor).
+        self._scheduler = ThumbnailScheduler(
+            engine, self._generation, lambda generation, page, result: self._on_ready(generation, page, result), self
+        )
         self.setObjectName("thumbnailPanel")
         self.setAccessibleName(strings_es.Viewer.THUMBNAILS)
         self.setViewMode(QListView.ViewMode.IconMode)
@@ -198,8 +182,9 @@ class ThumbnailPanel(QListWidget):
     def set_document(self, path: Path, page_sizes_pt: Sequence[tuple[float, float]]) -> None:
         self.clear_document()
         self._path = path
+        self._scheduler.open(path)  # el documento se abre una sola vez, en el hilo de trabajo
         self._widths_pt = [width for width, _ in page_sizes_pt]
-        placeholder = self._placeholder_icon()
+        placeholder = self._placeholder_icon(self._night_mode)
         for index in range(len(page_sizes_pt)):
             item = QListWidgetItem(placeholder, str(index + 1))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -207,12 +192,17 @@ class ThumbnailPanel(QListWidget):
         QTimer.singleShot(0, self._refresh)
 
     def clear_document(self) -> None:
-        """Descarta las miniaturas y los trabajos en curso."""
+        """Descarta las miniaturas y los trabajos en curso y cierra el manejador del documento."""
         self._generation.bump()
+        self._scheduler.close()
         self._path = None
         self._widths_pt = []
-        self._requested.clear()
+        self._last_wanted = ()
         self._loaded.clear()
+        self._originals.clear()
+        self._light_icons.clear()
+        self._dark_icons.clear()
+        self._reset_stale()
         self._extending = False
         self.blockSignals(True)
         self.clear()
@@ -221,13 +211,12 @@ class ThumbnailPanel(QListWidget):
     def shutdown(self) -> bool:
         """Cancela los trabajos y espera a que el hilo termine (cierra su manejador)."""
         self.clear_document()
-        finished = self._pool.waitForDone(SHUTDOWN_WAIT_MS)
-        self._dispatcher.flush()
-        return finished
+        return self._scheduler.shutdown()
 
     def flush(self) -> None:
-        """Entrega ya las miniaturas pendientes (útil en pruebas)."""
-        self._dispatcher.flush()
+        """Entrega ya las miniaturas pendientes y completa los iconos por actualizar (pruebas)."""
+        self._scheduler.flush()
+        self._process_icon_batch(limit=None)
 
     def set_current_page(self, page: int) -> None:
         """Resalta una sola miniatura (``page`` en base 1) sin emitir ``page_requested``."""
@@ -295,24 +284,16 @@ class ThumbnailPanel(QListWidget):
             return
         first, last = self._visible_rows()
         window = visible_window(first, last, total, self._buffer)
-        missing = [page for page in window if page not in self._requested]
-        if not missing:
+        center = (first + last) / 2
+        # Visibles primero (las más cercanas al centro), luego el búfer.
+        ordered = sorted(window, key=lambda page: (not first <= page <= last, abs(page - center)))
+        self._refresh_stale_icons(ordered)
+        wanted = tuple(page for page in ordered if page not in self._loaded)
+        if wanted == self._last_wanted:
             return
-        self._requested.update(missing)
-        jobs = [(page, thumbnail_zoom_key(self._widths_pt[page])) for page in missing]
-        engine, path, generation = self._engine, self._path, self._generation.value
-        current, dispatcher = self._generation, self._dispatcher
-
-        def deliver(gen: int, page: int, result: RenderedPage | None) -> None:
-            dispatcher.post(lambda: self._on_ready(gen, page, result))
-
-        dispatcher.begin()
-        self._pool.start(
-            DispatchedTask(
-                lambda: _render_batch(engine, path, jobs, generation, current, deliver),
-                dispatcher,
-            )
-        )
+        self._last_wanted = wanted
+        # Reemplaza la cola: lo que salió de vista sin renderizarse se descarta y puede volver.
+        self._scheduler.request([(page, thumbnail_zoom_key(self._widths_pt[page])) for page in wanted])
 
     def _on_ready(self, generation: int, page: int, result: RenderedPage | None) -> None:
         if generation != self._generation.value or page >= self.count():
@@ -327,7 +308,103 @@ class ThumbnailPanel(QListWidget):
             result.width_px * 3,
             QImage.Format.Format_RGB888,
         ).copy()
-        self.item(page).setIcon(self._letterboxed_icon(image))
+        self._originals[page] = image
+        self._light_icons.pop(page, None)
+        self._dark_icons.pop(page, None)
+        self._stale.discard(page)
+        icon = self._icon_for(page)
+        if icon is not None:
+            self.item(page).setIcon(icon)
+
+    @property
+    def night_mode(self) -> bool:
+        return self._night_mode
+
+    def set_night_mode(self, enabled: bool) -> None:
+        """Lectura nocturna en las miniaturas. Las filas visibles se actualizan en el acto y el
+        resto en lotes pequeños (o al volver a entrar en vista); los iconos de cada modo se
+        guardan, así que alternar de nuevo reutiliza los ya construidos."""
+        if enabled == self._night_mode:
+            return
+        self._night_mode = enabled
+        self._refresh_all_icons()
+
+    # -- iconos por modo ------------------------------------------------------------------------
+
+    def _shown(self, original: QImage) -> QImage:
+        return apply_night_reading_filter(original) if self._night_mode else original
+
+    def _icon_for(self, row: int) -> QIcon | None:
+        """Icono de la miniatura cargada ``row`` para el modo vigente (``None`` si no hay imagen)."""
+        cache = self._dark_icons if self._night_mode else self._light_icons
+        icon = cache.get(row)
+        if icon is None:
+            original = self._originals.get(row)
+            if original is None:
+                return None
+            icon = self._letterboxed_icon(self._shown(original))
+            cache[row] = icon
+        return icon
+
+    def _apply_icon(self, row: int, placeholder: QIcon) -> None:
+        if 0 <= row < self.count():
+            self.item(row).setIcon(self._icon_for(row) or placeholder)
+
+    def _reset_stale(self) -> None:
+        self._icon_timer.stop()
+        self._stale.clear()
+        self._stale_order.clear()
+
+    def _immediate_rows(self) -> list[int]:
+        total = self.count()
+        first, last = self._visible_rows()
+        window = visible_window(first, last, total, self._buffer)
+        center = (first + last) / 2
+        return sorted(window, key=lambda row: abs(row - center))[:IMMEDIATE_ICON_ROWS]
+
+    def _refresh_all_icons(self) -> None:
+        """Actualiza ya las filas visibles y deja el resto para lotes pequeños."""
+        self._reset_stale()
+        total = self.count()
+        if total == 0:
+            return
+        placeholder = self._placeholder_icon(self._night_mode)
+        immediate = self._immediate_rows()
+        for row in immediate:
+            self._apply_icon(row, placeholder)
+        done = set(immediate)
+        rest = [row for row in range(total) if row not in done]
+        self._stale = set(rest)
+        self._stale_order = deque(rest)
+        if rest:
+            self._icon_timer.start()
+
+    def _refresh_stale_icons(self, rows: Sequence[int]) -> None:
+        """Las filas que entran en vista con un icono del otro modo se actualizan al instante."""
+        if not self._stale:
+            return
+        placeholder = self._placeholder_icon(self._night_mode)
+        for row in rows:
+            if row in self._stale:
+                self._stale.discard(row)
+                self._apply_icon(row, placeholder)
+
+    def _process_icon_batch(self, limit: int | None = ICON_BATCH_ROWS) -> None:
+        """Un lote de filas fuera de vista; sin ``limit`` termina todo lo pendiente."""
+        if not self._stale_order:
+            return
+        placeholder = self._placeholder_icon(self._night_mode)
+        done = 0
+        while self._stale_order and (limit is None or done < limit):
+            row = self._stale_order.popleft()
+            if row in self._stale:
+                self._stale.discard(row)
+                self._apply_icon(row, placeholder)
+                done += 1
+        if self._stale_order:
+            self._icon_timer.start()
+        else:
+            self._icon_timer.stop()
 
     # -- selección ---------------------------------------------------------------------------
 
@@ -396,12 +473,24 @@ class ThumbnailPanel(QListWidget):
         if row >= 0 and not self._extending:
             self.page_requested.emit(row + 1)
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            if getattr(self, "_icon_timer", None) is None:
+                return  # todavía en la construcción
+            tokens = current_tokens()
+            if tokens != self._seen_tokens:  # cambió el tema o el acento: bordes y marcadores nuevos
+                self._seen_tokens = tokens
+                self._light_icons.clear()
+                self._dark_icons.clear()
+                self._refresh_all_icons()
+
     # -- iconos ------------------------------------------------------------------------------
 
     @staticmethod
-    def _placeholder_icon() -> QIcon:
+    def _placeholder_icon(night: bool = False) -> QIcon:
         pixmap = QPixmap(THUMB_WIDTH, THUMB_HEIGHT)
-        pixmap.fill(_PLACEHOLDER)
+        pixmap.fill(NIGHT_BACKGROUND if night else QColor(current_tokens().surface_alt))
         return _same_in_all_states(pixmap)
 
     @staticmethod

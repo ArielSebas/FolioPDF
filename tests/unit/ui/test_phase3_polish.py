@@ -134,6 +134,7 @@ def test_shortcuts_dialog_lists_every_shortcut_in_three_groups(qtbot: QtBot) -> 
         "Ctrl+-",
         "Ctrl + rueda del ratón",
         "Clic central + mover",
+        "Ctrl+Shift+N",
         "Ctrl+F",
         "F3  /  Shift+F3",
         "Esc",

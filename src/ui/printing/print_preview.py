@@ -8,11 +8,9 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from domain.printing import fit_centered
+from ui.styles.loader import current_tokens
 
-_BACKGROUND = QColor("#e2e8f0")  # el mismo gris suave del visor
 _SHADOW = QColor(15, 23, 42, 40)
-_BORDER = QColor("#cbd5e1")
-_TEXT = QColor("#64748b")
 _MARGIN = 18.0
 _SHADOW_OFFSET = 3.0
 
@@ -94,19 +92,20 @@ class PrintPreview(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - firma de Qt
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.fillRect(self.rect(), _BACKGROUND)
+        tokens = current_tokens()
+        painter.fillRect(self.rect(), QColor(tokens.viewer_bg))  # el mismo fondo del visor
         sheet_rect = self.sheet_rect()
         if sheet_rect is not None:
             painter.fillRect(sheet_rect.translated(_SHADOW_OFFSET, _SHADOW_OFFSET), _SHADOW)
-            painter.fillRect(sheet_rect, Qt.GlobalColor.white)
+            painter.fillRect(sheet_rect, Qt.GlobalColor.white)  # el papel es siempre blanco
             target = self.image_rect()
             if target is not None and self._image is not None:
                 painter.drawImage(target, self._image)
-            painter.setPen(QPen(_BORDER, 1))
+            painter.setPen(QPen(QColor(tokens.border), 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(sheet_rect)
         if self._message:
-            painter.setPen(_TEXT)
+            painter.setPen(QColor(tokens.text_hint))
             painter.drawText(
                 self.rect().adjusted(24, 24, -24, -24),
                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,

@@ -39,6 +39,9 @@ class Ribbon:
 
     FEEDBACK: Final = ToolText("Sugerencias", "Cuéntanos una idea o un problema")
     ABOUT: Final = ToolText("?", "Acerca de FolioPDF")
+    APPEARANCE: Final = ToolText(
+        "Apariencia", "Cambia el tema (claro u oscuro) y el color de acento"
+    )
     NEEDS_DOCUMENT_TOOLTIP: Final = "Primero abre un PDF para usar esta herramienta"
 
     CHANGE_PDF: Final = ToolText("Cambiar PDF", "Abre otro PDF y reemplaza el actual", "Ctrl+O")
@@ -51,6 +54,11 @@ class Ribbon:
     RECENT: Final = ToolText("Recientes", "Abre uno de los últimos PDF que usaste")
     SEARCH: Final = ToolText("Buscar", "Busca texto dentro del documento", "Ctrl+F")
     PRINT: Final = ToolText("Imprimir", "Imprime todo el documento o solo las páginas que elijas", "Ctrl+P")
+    NIGHT_READING: Final = ToolText(
+        "Lectura\nnocturna",
+        "Oscurece las páginas en pantalla; no modifica el PDF",
+        "Ctrl+Shift+N",
+    )
 
     MERGE: Final = ToolText("Unir PDFs", "Junta varios PDF en un solo archivo")
     ADD_FILES: Final = ToolText("Agregar", "Agrega PDFs a la lista para unirlos")
@@ -127,6 +135,49 @@ class Ribbon:
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
     )  # fmt: skip
+
+class Appearance:
+    """Diálogo «Apariencia»: tema claro u oscuro y color de acento."""
+
+    TITLE: Final = "Apariencia"
+    SECTION_THEME: Final = "Tema"
+    SECTION_ACCENT: Final = "Color de acento"
+
+    THEME_SYSTEM: Final = "Seguir a Windows (ahora: {mode})"
+    SYSTEM_NOW_LIGHT: Final = "claro"
+    SYSTEM_NOW_DARK: Final = "oscuro"
+    THEME_LIGHT: Final = "Claro"
+    THEME_DARK: Final = "Oscuro"
+
+    ACCENT_DEFAULT: Final = "Azul de FolioPDF (predeterminado)"
+    ACCENT_SYSTEM: Final = "Acento de Windows"
+    ACCENT_SYSTEM_MISSING: Final = "Windows no informó un color; se usa el azul predeterminado"
+    ACCENT_PRESET: Final = "Paleta predefinida"
+    ACCENT_CUSTOM: Final = "Color personalizado"
+    PRESET_NAMES: Final = {
+        "blue": "Azul",
+        "teal": "Verde azulado",
+        "emerald": "Esmeralda",
+        "violet": "Violeta",
+        "amber": "Ámbar",
+        "rose": "Rosa",
+        "slate": "Gris pizarra",
+    }
+
+    CHOOSE_COLOR: Final = ToolText("Elegir color...", "Elige cualquier color de acento")
+    COLOR_DIALOG_TITLE: Final = "Elige un color de acento"
+    RESET: Final = ToolText("Restablecer", "Vuelve al tema de Windows y al azul de FolioPDF")
+    CANCEL: Final = "Cancelar"
+    SAVE: Final = ToolText("Guardar", "Guarda esta apariencia para la próxima vez")
+
+    CONTRAST_ADJUSTED: Final = (
+        "Ajustamos el color a {hex} para que el texto se lea bien sobre el fondo."
+    )
+    SAVE_FAILED: Final = (
+        "La apariencia se aplicó mientras uses FolioPDF, pero no se pudo guardar. "
+        "Cuando vuelvas a abrir el programa se verá como antes."
+    )
+
 
 class Print:
     """Impresión del documento actual (Ctrl+P)."""
@@ -216,6 +267,7 @@ class Shortcuts:
                 ("Ctrl+-", "Alejar"),
                 ("Ctrl + rueda del ratón", "Acercar o alejar en el visor"),
                 ("Clic central + mover", "Desplazamiento rápido en el visor"),
+                ("Ctrl+Shift+N", "Lectura nocturna: oscurece las páginas solo en pantalla"),
             ),
         ),
         (
@@ -478,6 +530,8 @@ class CompressDialog:
     CUSTOM_STRENGTH: Final = "Intensidad: {value} %"
     CUSTOM_SLIDER_TOOLTIP: Final = "A la derecha: archivo más liviano y menos calidad en imágenes"
     ESTIMATE_CALCULATING: Final = "Calculando peso estimado…"
+    ESTIMATE_PROGRESS: Final = "Calculando peso estimado… {percent} %"
+    TARGET_PROGRESS: Final = "Buscando intensidad para ≤ {target}… prueba {step} de {total} · {percent} %"
     ESTIMATE_RELEASE: Final = "Suelta para calcular el peso…"
     ESTIMATE_MANUAL_HINT: Final = "Este PDF es grande: el peso estimado se calcula solo si lo pides."
     ESTIMATE_REDUCED: Final = "Peso estimado: {size} (-{percent} % · ahorro de {saved})"

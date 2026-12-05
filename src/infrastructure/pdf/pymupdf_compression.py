@@ -119,10 +119,14 @@ def compress_document(
         replaced = _optimize_images(doc, images, profile, progress, token)
         token.raise_if_cancelled()
         progress(ProgressUpdate.of(_ANALYZE_UNITS + _IMAGES_UNITS, _TOTAL_UNITS, STAGE_SAVE))
+        # ``clean=False`` es deliberado: ``clean=True`` vuelve a analizar los flujos de contenido de
+        # todas las páginas sin soltar el GIL, y en PDFs grandes congela la interfaz durante
+        # segundos (también la barra de progreso de la estimación) para ahorrar casi nada, porque
+        # ``garbage=4`` y la compresión de flujos ya hacen el trabajo que importa.
         doc.save(
             str(dest),
             garbage=4,
-            clean=True,
+            clean=False,
             deflate=True,
             deflate_images=True,
             deflate_fonts=True,

@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -44,6 +44,7 @@ from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from domain.errors import FolioError
 from domain.page_range import format_page_selection, parse_page_ranges
 from ui import strings_es
+from ui.styles.loader import current_tokens, is_theme_change
 from ui.viewer.thumbnail_panel import fit_in_box, thumbnail_zoom_key
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
@@ -56,7 +57,6 @@ MIN_GRID_HEIGHT: Final = 150
 LOAD_DELAY_MS: Final = 80
 """Espera tras desplazar o redimensionar antes de pedir miniaturas (evita un trabajo por píxel)."""
 WAIT_ON_CLOSE_MS: Final = 5000
-_PLACEHOLDER: Final = QColor("#f3f4f6")
 
 
 class _Cancel:
@@ -72,7 +72,7 @@ class _Cancel:
 
 def _placeholder_icon() -> QIcon:
     pixmap = QPixmap(ICON_WIDTH, ICON_HEIGHT)
-    pixmap.fill(_PLACEHOLDER)
+    pixmap.fill(QColor(current_tokens().surface_alt))
     return QIcon(pixmap)
 
 
@@ -273,6 +273,14 @@ class PagePickerWidget(QWidget):
         self.grid.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         self.set_selected_pages(initial_pages)
         self._refresh_count()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            placeholder = _placeholder_icon()  # sigue los colores del tema
+            for index, item in enumerate(self._items):
+                if index not in self._rendered:
+                    item.setIcon(placeholder)
 
     # -- estado ---------------------------------------------------------------------------
     @property

@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from application.ports.pdf_engine import PdfEnginePort, RenderedPage
 from ui import strings_es
+from ui.styles.loader import current_tokens, is_theme_change
 from ui.viewer.thumbnail_panel import THUMB_HEIGHT, THUMB_WIDTH, fit_in_box, thumbnail_zoom_key
 from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
 
@@ -39,7 +40,6 @@ PAGE_ROLE: Final = Qt.ItemDataRole.UserRole
 RENDER_DELAY_MS: Final = 200
 """Espera tras cambiar el rango antes de pedir más miniaturas (evita un trabajo por tecla)."""
 WAIT_ON_CLOSE_MS: Final = 5000
-_KEPT_AS_IMAGE: Final = QColor("#fff4e5")
 
 
 class _Cancel:
@@ -74,7 +74,7 @@ class _ClickToggleList(QListWidget):
 
 def _placeholder() -> QIcon:
     pixmap = QPixmap(THUMB_WIDTH, THUMB_HEIGHT)
-    pixmap.fill(QColor("#f3f4f6"))
+    pixmap.fill(QColor(current_tokens().surface_alt))
     return QIcon(pixmap)
 
 
@@ -163,6 +163,16 @@ class ScannedPagesPicker(QWidget):
         self._refresh()
         self.start_rendering()
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event):
+            icon = _placeholder()  # sigue los colores del tema
+            for page, item in self._items.items():
+                if page not in self._rendered:
+                    item.setIcon(icon)
+                if page in self._unchecked:
+                    item.setBackground(QColor(current_tokens().warn_bg))
+
     # -- estado -------------------------------------------------------------------------------
 
     def visible_pages(self) -> list[int]:
@@ -214,7 +224,9 @@ class ScannedPagesPicker(QWidget):
         else:
             self._unchecked.add(page)
         self._items[page].setBackground(
-            _KEPT_AS_IMAGE if state != Qt.CheckState.Checked else QColor(Qt.GlobalColor.transparent)
+            QColor(current_tokens().warn_bg)  # fondo de la página que queda como imagen
+            if state != Qt.CheckState.Checked
+            else QColor(Qt.GlobalColor.transparent)
         )
 
     def _refresh(self) -> None:

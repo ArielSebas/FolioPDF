@@ -9,6 +9,7 @@ from PySide6.QtGui import QFontMetrics, QImage, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui.ribbon.icons import make_icon
+from ui.styles.loader import is_theme_change
 from ui.viewer.thumbnail_panel import fit_in_box
 
 CARD_WIDTH: Final = 150
@@ -108,6 +109,11 @@ class RecentCard(QPushButton):
         layout.addWidget(self.name_label)
         layout.addWidget(self.folder_label)
         self.show_pdf_icon()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if is_theme_change(event) and not self.has_thumbnail:
+            self.show_pdf_icon()  # el icono sigue los colores del tema
 
     def show_pdf_icon(self) -> None:
         """Ícono vectorial de documento PDF (mientras carga o si no hay miniatura)."""

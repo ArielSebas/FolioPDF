@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
+from application.progress import ProgressCallback
 from application.ports.pdf_engine import PdfEnginePort
 from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
@@ -41,7 +42,7 @@ from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.watermark_dialog import WatermarkDialog
 from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
-from ui.workers.estimate_runner import CompressionEstimator, TargetSearcher
+from ui.workers.estimate_runner import ProgressCompressionEstimator, ProgressTargetSearcher
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
 
 
@@ -192,29 +193,34 @@ class QtDialogs:
         self, source: Path, total_pages: int, size_bytes: int
     ) -> CompressChoice | None:
         use_case = self._estimate_compression
-        estimator: CompressionEstimator | None = None
+        estimator: ProgressCompressionEstimator | None = None
         if use_case is not None:
 
-            def estimator(choice: CompressChoice, token: CancellationToken) -> CompressionEstimate:
+            def estimator(
+                choice: CompressChoice, token: CancellationToken, progress: ProgressCallback
+            ) -> CompressionEstimate:
                 request = EstimateRequest(source, choice.level, choice.custom_strength)
-                return use_case.execute(request, token)
+                return use_case.execute(request, token, progress)
 
         find = self._find_target
-        searcher: TargetSearcher | None = None
+        searcher: ProgressTargetSearcher | None = None
         if find is not None:
 
             def searcher(
-                target: int, known: Mapping[int, CompressionEstimate], token: CancellationToken
+                target: int,
+                known: Mapping[int, CompressionEstimate],
+                token: CancellationToken,
+                progress: ProgressCallback,
             ) -> TargetSearchResult:
-                return find.execute(TargetRequest(source, target, known), token)
+                return find.execute(TargetRequest(source, target, known), token, progress)
 
         dialog = CompressOptionsDialog(
             source.name,
             total_pages,
             size_bytes,
             self._parent,
-            estimator=estimator,
-            searcher=searcher,
+            progress_estimator=estimator,
+            progress_searcher=searcher,
             source_is_protected=bool(self._document_protected and self._document_protected()),
         )
         try:

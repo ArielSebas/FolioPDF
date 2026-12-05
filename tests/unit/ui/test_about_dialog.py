@@ -114,7 +114,7 @@ def test_dialog_shows_version_authorship_license_repository_and_third_parties(
 def test_listed_shortcuts_are_exactly_the_ones_registered_in_the_window(qtbot: QtBot) -> None:
     window = make(qtbot)
     registered = {shortcut.key().toString() for shortcut in window.findChildren(QShortcut)}
-    assert registered == {"Ctrl+O", "Ctrl+P", "Ctrl++", "Ctrl+=", "Ctrl+-", "Ctrl+F", "F3", "Shift+F3", "Esc"}
+    assert registered == {"Ctrl+O", "Ctrl+P", "Ctrl++", "Ctrl+=", "Ctrl+-", "Ctrl+Shift+N", "Ctrl+F", "F3", "Shift+F3", "Esc"}
     groups = dict(strings_es.Shortcuts.GROUPS)
     listed = [keys for entries in groups.values() for keys, _action in entries]
     # «Ctrl + rueda» y los gestos de miniaturas y de «Unir» no son QShortcut (Supr/Backspace
@@ -126,6 +126,7 @@ def test_listed_shortcuts_are_exactly_the_ones_registered_in_the_window(qtbot: Q
         "Ctrl+-",
         "Ctrl + rueda del ratón",
         "Clic central + mover",
+        "Ctrl+Shift+N",
         "Ctrl+F",
         "F3  /  Shift+F3",
         "Esc",

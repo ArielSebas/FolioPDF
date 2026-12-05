@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -35,6 +35,7 @@ from domain.rotation import normalize_angle
 from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.dialogs.about_dialog import AboutDialog, UrlOpener
+from ui.dialogs.appearance_dialog import AppearanceDialog
 from ui.dialogs.message_box import show_error
 from ui.dialogs.password_dialogs import PdfPasswordDialog
 from ui.dialogs.shortcuts_dialog import ShortcutsDialog
@@ -51,6 +52,7 @@ from ui.ribbon.tab_home_view import HomeTab
 from ui.ribbon.tab_merge import MergeTab
 from ui.ribbon.tab_split_organize import SplitOrganizeTab
 from ui.ribbon.tab_tools import ToolsTab
+from ui.styles.theme_controller import ThemeController
 from domain.toc import TocEntry
 from ui.viewer.document_text_service import DocumentTextService
 from ui.viewer.search_bar import SearchBar
@@ -176,6 +178,7 @@ class MainWindow(QMainWindow):
         authenticate_pdf: PasswordChecker | None = None,
         forget_password: PasswordForgetter | None = None,
         ask_password: PasswordPrompt | None = None,
+        theme_controller: ThemeController | None = None,
     ) -> None:
         """``validate_pdf``, ``pick_pdf`` y ``show_message`` se inyectan para poder probar sin
         diálogos reales; por defecto se usan el selector y el cuadro de mensaje de Qt.
@@ -195,6 +198,7 @@ class MainWindow(QMainWindow):
         self._document_protected = False
         self._authenticate_pdf = authenticate_pdf
         self._forget_password = forget_password
+        self._theme_controller = theme_controller
         self._ask_password = ask_password if ask_password is not None else self._default_ask_password
         self._validate_pdf = validate_pdf
         self._pick_pdf = pick_pdf if pick_pdf is not None else self._default_pick_pdf
@@ -296,6 +300,7 @@ class MainWindow(QMainWindow):
         self.side_panels.toc_panel.page_requested.connect(self._on_page_activated)
         self.ribbon.about_requested.connect(self.show_about)
         self.ribbon.shortcuts_requested.connect(self.show_shortcuts)
+        self.ribbon.appearance_requested.connect(self.show_appearance)
         if pdf_engine is not None and page_cache is not None:
             self._build_viewer(pdf_engine, page_cache, render_buffer, thumb_buffer)
         self.print_controller = PrintController(
@@ -319,6 +324,14 @@ class MainWindow(QMainWindow):
     def show_shortcuts(self) -> None:
         """Abre «Atajos de teclado» (siempre disponible, también durante una operación)."""
         dialog = ShortcutsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_appearance(self) -> None:
+        """Abre «Apariencia» (siempre disponible). Sin controlador de tema no hace nada."""
+        if self._theme_controller is None:
+            return
+        dialog = AppearanceDialog(self._theme_controller, self)
         dialog.exec()
         dialog.deleteLater()
 
@@ -354,6 +367,9 @@ class MainWindow(QMainWindow):
         self.set_thumbnails_widget(thumbnails)
         viewer.document_loaded.connect(self._on_document_loaded)
         viewer.rotation_preview_changed.connect(self._on_viewer_preview_changed)
+        self.home_tab.night_reading_toggled.connect(viewer.set_night_mode)
+        viewer.night_mode_changed.connect(self.home_tab.set_night_reading_checked)
+        viewer.night_mode_changed.connect(thumbnails.set_night_mode)
         organize = self.organize_tab
         organize.rotate_preview_requested.connect(self.preview_rotation)
         organize.discard_preview_requested.connect(self.discard_rotation_preview)
@@ -390,6 +406,8 @@ class MainWindow(QMainWindow):
         self.shortcut_zoom_in_alt.activated.connect(self._zoom_in_by_shortcut)
         self.shortcut_zoom_out = QShortcut(QKeySequence("Ctrl+-"), self)
         self.shortcut_zoom_out.activated.connect(self._zoom_out_by_shortcut)
+        self.shortcut_night = QShortcut(QKeySequence("Ctrl+Shift+N"), self)
+        self.shortcut_night.activated.connect(self._night_by_shortcut)
         self.shortcut_find = QShortcut(QKeySequence("Ctrl+F"), self)
         self.shortcut_find.activated.connect(self.open_search)
         self.shortcut_find_next = QShortcut(QKeySequence("F3"), self)
@@ -402,6 +420,28 @@ class MainWindow(QMainWindow):
         if self.search_controller is not None:
             self.shortcut_close_search.activated.connect(self.search_controller.close_bar)
             self.search_controller.visibility_changed.connect(self.shortcut_close_search.setEnabled)
+
+    def nativeEvent(
+        self, eventType: QByteArray | bytes | bytearray | memoryview, message: int
+    ) -> tuple[bool, int]:
+        """Windows envía los cambios de tema y de acento directamente a la ventana principal:
+        se pasan al observador del tema, sin consumirlos ni lanzar nunca."""
+        try:
+            controller = self._theme_controller
+            watcher = controller.watcher if controller is not None else None
+            if watcher is not None:
+                watcher.handle_native_event(eventType, message)
+        except Exception:  # noqa: BLE001 - un detalle estético nunca debe afectar a la ventana
+            pass
+        try:
+            result = super().nativeEvent(eventType, message)
+        except (TypeError, ValueError):  # el valor por defecto de Qt es «no manejado»
+            return False, 0
+        return result if isinstance(result, tuple) else (False, 0)
+
+    def _night_by_shortcut(self) -> None:
+        if self.viewer is not None and self.viewer.has_document():
+            self.viewer.set_night_mode(not self.viewer.night_mode)
 
     def open_search(self) -> None:
         """Ctrl+F / «Buscar»: abre la barra de búsqueda si hay un PDF abierto en el visor."""

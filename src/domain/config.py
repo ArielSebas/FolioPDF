@@ -12,6 +12,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from domain.theme import (
+    ACCENT_MODES,
+    ACCENT_PRESETS,
+    DEFAULT_ACCENT_HEX,
+    DEFAULT_ACCENT_PRESET,
+    THEME_MODES,
+    AccentMode,
+    ThemeMode,
+    normalize_hex,
+)
+
 DEFAULT_TEXT_THRESHOLD = 20
 
 DEFAULT_PAGE_CACHE_SIZE = 20
@@ -92,6 +103,36 @@ class ZoomConfig(BaseModel):
         }
 
 
+class AppearanceConfig(BaseModel):
+    """Preferencias de apariencia. Cada subcampo inválido vuelve a su valor por defecto sin
+    afectar a los demás (ni al resto de ``AppConfig``)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    theme_mode: ThemeMode = "system"
+    accent_mode: AccentMode = "default"
+    accent_preset: str = DEFAULT_ACCENT_PRESET
+    accent_custom: str = DEFAULT_ACCENT_HEX
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fall_back_per_field(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return {}
+        theme_mode = data.get("theme_mode")
+        accent_mode = data.get("accent_mode")
+        preset = data.get("accent_preset")
+        custom = normalize_hex(data.get("accent_custom"))
+        return {
+            "theme_mode": theme_mode if isinstance(theme_mode, str) and theme_mode in THEME_MODES else "system",
+            "accent_mode": (
+                accent_mode if isinstance(accent_mode, str) and accent_mode in ACCENT_MODES else "default"
+            ),
+            "accent_preset": preset if isinstance(preset, str) and preset in ACCENT_PRESETS else DEFAULT_ACCENT_PRESET,
+            "accent_custom": custom if custom is not None else DEFAULT_ACCENT_HEX,
+        }
+
+
 class AppConfig(BaseModel):
     """Configuración completa con los valores por defecto aprobados en ``design.md``."""
 
@@ -122,6 +163,7 @@ class AppConfig(BaseModel):
     render_buffer_pages: int = Field(default=2, ge=0, le=20)
     thumb_buffer: int = Field(default=5, ge=0, le=50)
     zoom: ZoomConfig = Field(default_factory=ZoomConfig)
+    appearance: AppearanceConfig = Field(default_factory=AppearanceConfig)
 
     max_image_side_px: int = Field(default=DEFAULT_MAX_IMAGE_SIDE_PX, gt=0, le=MAX_IMAGE_SIDE_CEILING)
     jpg_quality_default: int = Field(default=85, ge=1, le=100)
@@ -167,6 +209,13 @@ class AppConfig(BaseModel):
         if isinstance(value, (ZoomConfig, dict)):
             return value
         return ZoomConfig()
+
+    @field_validator("appearance", mode="before")
+    @classmethod
+    def _appearance_or_default(cls, value: Any) -> Any:
+        if isinstance(value, (AppearanceConfig, dict)):
+            return value
+        return AppearanceConfig()
 
     @field_validator("developer_email", mode="before")
     @classmethod

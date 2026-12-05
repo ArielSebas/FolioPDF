@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QRadioButton,
     QStackedWidget,
@@ -46,6 +47,7 @@ from domain.compression import (
     parse_target_size_bytes,
 )
 from domain.errors import FolioError
+from domain.progress import ProgressUpdate
 from ui import strings_es
 from ui.compression_text import (
     estimate_parts,
@@ -56,7 +58,13 @@ from ui.compression_text import (
 from ui.dialogs.compress_choice import CompressChoice
 from ui.strings_es import ToolText
 from ui.widgets.jump_slider import JumpSlider
-from ui.workers.estimate_runner import CompressionEstimator, EstimateRunner, TargetSearcher
+from ui.workers.estimate_runner import (
+    CompressionEstimator,
+    EstimateRunner,
+    ProgressCompressionEstimator,
+    ProgressTargetSearcher,
+    TargetSearcher,
+)
 
 DIALOG_WIDTH: Final = 520
 DEBOUNCE_MS: Final = 400
@@ -65,6 +73,8 @@ START_DELAY_MS: Final = 80
 (p. ej. al mostrar «Personalizada») y evita que el hilo compita con el repintado."""
 _CARD_PADDING: Final = 10
 _PANEL_PADDING: Final = 12
+_PROGRESS_HEIGHT: Final = 6  # barra delgada de la tarjeta de estimación
+_PROGRESS_GAP: Final = 4
 _PAGE_STATUS: Final = 0
 _PAGE_RESULT: Final = 1
 
@@ -112,6 +122,8 @@ class CompressOptionsDialog(QDialog):
         *,
         estimator: CompressionEstimator | None = None,
         searcher: TargetSearcher | None = None,
+        progress_estimator: ProgressCompressionEstimator | None = None,
+        progress_searcher: ProgressTargetSearcher | None = None,
         auto_estimate_max_bytes: int = AUTO_ESTIMATE_MAX_BYTES,
         debounce_ms: int = DEBOUNCE_MS,
         start_delay_ms: int = START_DELAY_MS,
@@ -120,11 +132,22 @@ class CompressOptionsDialog(QDialog):
         super().__init__(parent)
         text = strings_es.CompressDialog
         self._cache: dict[CompressChoice, CompressionEstimate] = {}
-        self._manual = estimator is not None and size_bytes > auto_estimate_max_bytes
+        can_estimate = estimator is not None or progress_estimator is not None
+        self._manual = can_estimate and size_bytes > auto_estimate_max_bytes
         self._runner = (
-            EstimateRunner(estimator, self, searcher) if estimator is not None else None
+            EstimateRunner(
+                estimator,
+                self,
+                searcher,
+                progress_estimator=progress_estimator,
+                progress_searcher=progress_searcher,
+            )
+            if can_estimate
+            else None
         )
         self._searching = False
+        self._search_target_text = ""
+        self._calculating = False  # hay un cálculo o búsqueda en marcha: la barra de progreso se ve
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(debounce_ms)
@@ -207,6 +230,7 @@ class CompressOptionsDialog(QDialog):
         if self._runner is not None:
             self._runner.finished.connect(self._on_estimate_finished)
             self._runner.search_finished.connect(self._on_search_finished)
+            self._runner.progress_changed.connect(self._on_progress)
         self._reserve_estimate_height()
         self._fit()
         self._request_estimate()
@@ -305,7 +329,24 @@ class CompressOptionsDialog(QDialog):
         self.status_label.setObjectName("estimateStatus")
         self.status_label.setWordWrap(True)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-        self.estimate_stack.addWidget(self.status_label)
+        # Página de estado: texto y, debajo, una barra fina que se ve solo mientras se calcula
+        # (reserva su alto aunque esté oculta, para que la tarjeta nunca salte).
+        status_page = QWidget(self.estimate_stack)
+        status_layout = QVBoxLayout(status_page)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.setSpacing(_PROGRESS_GAP)
+        self.estimate_progress = QProgressBar(status_page)
+        self.estimate_progress.setObjectName("estimateProgress")
+        self.estimate_progress.setTextVisible(False)
+        self.estimate_progress.setFixedHeight(_PROGRESS_HEIGHT)
+        self.estimate_progress.setRange(0, 0)
+        retain = self.estimate_progress.sizePolicy()
+        retain.setRetainSizeWhenHidden(True)
+        self.estimate_progress.setSizePolicy(retain)
+        self.estimate_progress.setVisible(False)
+        status_layout.addWidget(self.status_label, 1)
+        status_layout.addWidget(self.estimate_progress)
+        self.estimate_stack.addWidget(status_page)
         result = QWidget(self.estimate_stack)
         result_layout = QVBoxLayout(result)
         result_layout.setContentsMargins(0, 0, 0, 0)
@@ -334,7 +375,7 @@ class CompressOptionsDialog(QDialog):
 
     def _reserve_estimate_height(self) -> None:
         """Alto fijo para la página más alta (resultado o dos líneas de estado)."""
-        status = 2 * self.status_label.fontMetrics().lineSpacing() + 4
+        status = 2 * self.status_label.fontMetrics().lineSpacing() + 4 + _PROGRESS_GAP + _PROGRESS_HEIGHT
         result = self.caption_label.sizeHint().height() + self.size_label.sizeHint().height()
         content = max(status, result, self.estimate_button.sizeHint().height())
         self.estimate_stack.setFixedHeight(content)
@@ -404,10 +445,37 @@ class CompressOptionsDialog(QDialog):
         style.unpolish(label)
         style.polish(label)
 
-    def _show_status(self, text: str, *, state: str = "") -> None:
+    def _show_status(self, text: str, *, state: str = "", busy: bool = False) -> None:
+        """Mensaje de estado. Con ``busy`` muestra además la barra de progreso (indeterminada
+        hasta el primer avance real); en cualquier otro caso la oculta."""
         self.status_label.setText(text)
         self._repolish(self.status_label, state)
+        self._set_busy(busy)
         self.estimate_stack.setCurrentIndex(_PAGE_STATUS)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._calculating = busy
+        if busy:
+            self.estimate_progress.setRange(0, 0)  # movimiento desde el primer instante
+        self.estimate_progress.setVisible(busy)
+
+    def _on_progress(self, update: object) -> None:
+        """Avance real del cálculo vigente: pasa la barra a modo determinado y lo anuncia."""
+        if not isinstance(update, ProgressUpdate) or not self._calculating:
+            return
+        text = strings_es.CompressDialog
+        if self._searching:
+            message = text.TARGET_PROGRESS.format(
+                target=self._search_target_text,
+                step=update.step_done or 1,
+                total=update.step_total or 1,
+                percent=update.percent,
+            )
+        else:
+            message = text.ESTIMATE_PROGRESS.format(percent=update.percent)
+        self.estimate_progress.setRange(0, 100)
+        self.estimate_progress.setValue(update.percent)
+        self.status_label.setText(message)
 
     def _show_result(
         self, estimate: CompressionEstimate, detail: str | None = None, *, warn: bool = False
@@ -418,6 +486,7 @@ class CompressOptionsDialog(QDialog):
         self.size_label.setText(size)
         self.detail_label.setText(detail if detail is not None else default_detail)
         self._repolish(self.detail_label, "warn" if warn else ("good" if good else ""))
+        self._set_busy(False)
         self.estimate_stack.setCurrentIndex(_PAGE_RESULT)
 
     def _refresh_button(self) -> None:
@@ -452,7 +521,7 @@ class CompressOptionsDialog(QDialog):
         else:
             # El hilo no arranca en este mismo turno: primero se pinta lo que cambió.
             runner.cancel()
-            self._show_status(text.ESTIMATE_CALCULATING)
+            self._show_status(text.ESTIMATE_CALCULATING, busy=True)
             self._start_choice = choice
             self._start_timer.start()
         self._refresh_button()
@@ -483,7 +552,7 @@ class CompressOptionsDialog(QDialog):
         runner.cancel()  # teclado o rueda: se espera a que el valor se asiente
         self._cancel_deferred_start()
         self._searching = False
-        self._show_status(strings_es.CompressDialog.ESTIMATE_CALCULATING)
+        self._show_status(strings_es.CompressDialog.ESTIMATE_CALCULATING, busy=True)
         self._debounce.start()
         self._refresh_button()
 
@@ -521,7 +590,8 @@ class CompressOptionsDialog(QDialog):
             c.custom_strength: e for c, e in self._cache.items() if c.custom_strength is not None
         }
         self._searching = True
-        self._show_status(text.TARGET_SEARCHING.format(target=format_target_size(target)))
+        self._search_target_text = format_target_size(target)
+        self._show_status(text.TARGET_SEARCHING.format(target=self._search_target_text), busy=True)
         runner.start_search(target, known)
         self._refresh_button()
 
@@ -573,5 +643,5 @@ class CompressOptionsDialog(QDialog):
         self._debounce.stop()
         self._cancel_deferred_start()
         if self._runner is not None:
-            self._runner.shutdown()
+            self._runner.detach_and_cancel()  # sin bloquear: si el hilo tarda, termina solo
         super().done(result)

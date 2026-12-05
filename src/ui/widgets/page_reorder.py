@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.styles.loader import current_tokens
 from ui.widgets.reorderable_file_list import compose_drag_pixmap as compose_stack_pixmap
 from ui.widgets.reorderable_file_list import drag_layout
 
@@ -63,8 +64,16 @@ GRID_SPACING_PX: Final = 10
 DRAG_OPACITY: Final = 0.9
 AUTOSCROLL_MARGIN_PX: Final = 28
 AUTOSCROLL_STEP_PX: Final = 18
-_ACCENT: Final = QColor("#1D4ED8")
-_CARD_BG: Final = QColor("#FFFFFF")
+DEFAULT_GRID_COLUMNS: Final = 6
+
+
+def _accent() -> QColor:
+    return QColor(current_tokens().accent)
+
+
+def _card_bg() -> QColor:
+    return QColor(current_tokens().surface)
+
 
 _CTRL: Final = Qt.KeyboardModifier.ControlModifier
 _SHIFT: Final = Qt.KeyboardModifier.ShiftModifier
@@ -177,8 +186,8 @@ def compose_drag_pixmap(card: QPixmap) -> QPixmap:
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setOpacity(DRAG_OPACITY)
-    painter.setBrush(_CARD_BG)
-    painter.setPen(QPen(_ACCENT, 1))
+    painter.setBrush(_card_bg())
+    painter.setPen(QPen(_accent(), 1))
     painter.drawRoundedRect(QRectF(0.5, 0.5, logical.width() - 1, logical.height() - 1), 4, 4)
     painter.drawPixmap(QPoint(0, 0), card)
     painter.end()
@@ -385,6 +394,15 @@ class BlockHeader(_DragSource):
         )
 
 
+def columns_for_width(available_width: int, item_width: int, spacing: int, *, minimum: int = 1) -> int:
+    """Cuántas miniaturas de ancho ``item_width`` caben en ``available_width`` con ``spacing`` entre
+    ellas: ``(ancho + espacio) // (miniatura + espacio)``, nunca menos de ``minimum``."""
+    step = item_width + spacing
+    if step <= 0:
+        return minimum
+    return max(minimum, (available_width + spacing) // step)
+
+
 class BlockFrame(QFrame):
     """Tarjeta de un bloque: cabecera, cuadrícula de miniaturas y barra de inserción.
 
@@ -403,12 +421,15 @@ class BlockFrame(QFrame):
         parent: QWidget | None = None,
         *,
         comfortable: bool = False,
+        columns: int = DEFAULT_GRID_COLUMNS,
     ) -> None:
         super().__init__(parent)
         self.setObjectName(object_name)
         self.header = header
         self.block = block
         self.thumbs: list[PageThumb] = []
+        self._trailing: QWidget | None = None  # rótulo «+N más», siempre la última celda
+        self._columns = max(1, columns)
         self._slot: int | None = None
         self._selectable = False
         self._band_origin: QPoint | None = None
@@ -427,10 +448,58 @@ class BlockFrame(QFrame):
         self.grid.setVerticalSpacing(spacing)
         layout.addWidget(self.grid_host)
         layout.addStretch(1)  # si la tarjeta crece, el vacío queda debajo de las miniaturas
+        self.grid.setColumnStretch(self._columns, 1)  # el sobrante va a la derecha, sin estirar
 
-    def add_thumb(self, thumb: PageThumb, row: int, column: int) -> None:
+    @property
+    def columns(self) -> int:
+        """Columnas con las que está colocada la cuadrícula ahora."""
+        return self._columns
+
+    def _cells(self) -> list[QWidget]:
+        cells: list[QWidget] = list(self.thumbs)
+        if self._trailing is not None:
+            cells.append(self._trailing)
+        return cells
+
+    def _place(self, widget: QWidget, index: int) -> None:
+        self.grid.addWidget(widget, index // self._columns, index % self._columns)
+
+    def add_thumb(self, thumb: PageThumb, row: int | None = None, column: int | None = None) -> None:
+        """Añade una miniatura. Sin ``row`` y ``column`` ocupa la siguiente celda libre."""
         self.thumbs.append(thumb)
-        self.grid.addWidget(thumb, row, column)
+        if row is not None and column is not None:
+            self.grid.addWidget(thumb, row, column)
+        elif self._trailing is None:
+            self._place(thumb, len(self.thumbs) - 1)
+        else:
+            self._reflow()  # el rótulo «+N más» sigue siendo la última celda
+
+    def set_trailing_widget(self, widget: QWidget) -> None:
+        """Rótulo que va después de las miniaturas (resumen «+N más»)."""
+        self._trailing = widget
+        self._place(widget, len(self.thumbs))
+
+    def relayout_grid(self, columns: int) -> None:
+        """Recoloca las miniaturas y el rótulo final en ``columns`` columnas sin destruir nada
+        (conservan su imagen y su estado de selección). No hace nada si el número no cambió."""
+        columns = max(1, columns)
+        if columns == self._columns:
+            return
+        self._columns = columns
+        self._reflow()
+
+    def _reflow(self) -> None:
+        cells = self._cells()
+        for widget in cells:
+            self.grid.removeWidget(widget)  # sale del layout, no se destruye
+        for column in range(self.grid.columnCount()):
+            self.grid.setColumnStretch(column, 0)
+        for index, widget in enumerate(cells):
+            self._place(widget, index)
+        self.grid.setColumnStretch(self._columns, 1)
+        self.grid.invalidate()
+        self.updateGeometry()
+        self.update()  # la barra de inserción depende de la posición de las miniaturas
 
     def set_selectable(self, selectable: bool) -> None:
         self._selectable = selectable
@@ -505,7 +574,7 @@ class BlockFrame(QFrame):
             return
         painter = QPainter(self)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_ACCENT)
+        painter.setBrush(_accent())
         painter.drawRoundedRect(QRectF(bar), 1.5, 1.5)
         painter.end()
 
@@ -769,6 +838,6 @@ class BlocksContainer(QWidget):
             return
         painter = QPainter(self)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_ACCENT)
+        painter.setBrush(_accent())
         painter.drawRoundedRect(QRectF(bar), 1.5, 1.5)
         painter.end()
