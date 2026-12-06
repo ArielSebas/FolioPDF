@@ -1,6 +1,7 @@
 """Pestaña "Unir": lista reordenable de PDFs y botón "Unir"."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -16,11 +17,18 @@ class MergeTab(QWidget):
     merge_requested = Signal(list)  # list[Path], en el orden de la lista
     add_requested = Signal()
     order_changed = Signal()
+    encrypted_rejected = Signal(list)  # list[str]: PDFs protegidos que no se agregaron
 
-    def __init__(self, max_files: int = MAX_MERGE_FILES, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        max_files: int = MAX_MERGE_FILES,
+        parent: QWidget | None = None,
+        is_encrypted: Callable[[Path], bool] | None = None,
+    ) -> None:
         super().__init__(parent)
         ribbon = strings_es.Ribbon
-        self.list_widget = MergeListWidget(max_files)
+        self.list_widget = MergeListWidget(max_files, is_encrypted=is_encrypted)
+        self.list_widget.encrypted_rejected.connect(self.encrypted_rejected)
         self.add_button = RibbonToolButton(ribbon.ADD_FILES, "add")
         self.remove_button = RibbonToolButton(ribbon.REMOVE_FILE, "remove")
         self.remove_all_button = RibbonToolButton(ribbon.REMOVE_ALL, "remove_all")
@@ -53,6 +61,10 @@ class MergeTab(QWidget):
     def add_files(self, paths: list[Path]) -> int:
         """Agrega PDFs al final hasta el máximo. Devuelve cuántos se agregaron."""
         return self.list_widget.add_paths(paths)
+
+    def set_encryption_check(self, check: Callable[[Path], bool] | None) -> None:
+        """Comprobación opcional para rechazar PDFs cifrados al agregarlos o arrastrarlos."""
+        self.list_widget.set_encryption_check(check)
 
     def remove_selected(self) -> None:
         self.list_widget.remove_selected()

@@ -1,10 +1,11 @@
 """Lista de PDFs a unir: de 2 a 50 archivos, como tarjetas en una fila (izquierda = 1.º)."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QEvent, QSize
+from PySide6.QtCore import QEvent, QSize, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QWidget
 
@@ -31,11 +32,52 @@ class MergeListWidget(ReorderableFileList):
     fondo inicia el recuadro, así que no se pisan.
     """
 
-    def __init__(self, max_files: int = MAX_MERGE_FILES, parent: QWidget | None = None) -> None:
+    encrypted_rejected = Signal(list)  # list[str]: nombres de los PDFs protegidos que no entraron
+
+    def __init__(
+        self,
+        max_files: int = MAX_MERGE_FILES,
+        parent: QWidget | None = None,
+        is_encrypted: Callable[[Path], bool] | None = None,
+    ) -> None:
         super().__init__(PDF_SUFFIXES, MIN_MERGE_FILES, max_files, parent, cards=MERGE_CARD)
+        self._is_encrypted = is_encrypted
         self.setToolTip(strings_es.Ribbon.MERGE_LIST_HINT)
         self.setFixedHeight(MERGE_LIST_HEIGHT)
         self._pdf_icon = make_icon("pdf_document")
+
+    def set_encryption_check(self, check: Callable[[Path], bool] | None) -> None:
+        """``check(ruta)`` dice si un PDF está cifrado; los cifrados no entran a la lista."""
+        self._is_encrypted = check
+
+    def add_paths(self, paths: Iterable[Path]) -> int:
+        """Agrega los PDFs permitidos y avisa (``encrypted_rejected``) de los protegidos.
+
+        Vale para el arrastre y para el botón «Agregar». Si un archivo no se puede inspeccionar
+        aquí, pasa: ``MergePdfs`` lo vuelve a validar al unir.
+        """
+        check = self._is_encrypted
+        if check is None:
+            return super().add_paths(paths)
+        allowed: list[Path] = []
+        rejected: list[str] = []
+        for path in paths:
+            if path.suffix.lower() in PDF_SUFFIXES and self._encrypted(check, path):
+                if path.name not in rejected:
+                    rejected.append(path.name)
+                continue
+            allowed.append(path)
+        added = super().add_paths(allowed)
+        if rejected:
+            self.encrypted_rejected.emit(rejected)
+        return added
+
+    @staticmethod
+    def _encrypted(check: Callable[[Path], bool], path: Path) -> bool:
+        try:
+            return bool(check(path))
+        except Exception:
+            return False
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)

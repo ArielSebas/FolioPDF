@@ -881,6 +881,27 @@ class FileDialogs:
     IMAGES_PDF_NAME: Final = "imágenes"
 
 
+class UnprotectedCopy:
+    """Aviso previo a las herramientas que crean una copia sin contraseña de un PDF protegido."""
+
+    TITLE: Final = "Copia sin contraseña"
+    MESSAGE: Final = (
+        "El PDF «{name}» está protegido con contraseña. "
+        "El archivo nuevo que se creará no conservará esa protección.\n\n¿Deseas continuar?"
+    )
+    REMEMBER: Final = "No volver a avisar para este documento en esta sesión"
+    CONTINUE: Final = "Continuar"
+
+
+class MergeEncrypted:
+    """Aviso inmediato al agregar a «Unir» PDFs protegidos con contraseña."""
+
+    MANY: Final = (
+        "Estos archivos están protegidos con contraseña y no se agregaron:\n{names}\n\n"
+        "Usa primero «Quitar contraseña» si deseas unirlos."
+    )
+
+
 class Lists:
     IMAGES_HINT: Final = "Arrastra aquí tus imágenes PNG o JPG. Puedes cambiar su orden arrastrándolas."
     LIMIT_REACHED: Final = "Se alcanzó el máximo de {max} archivos. Se omitieron los demás."

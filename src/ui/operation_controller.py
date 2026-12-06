@@ -57,6 +57,7 @@ from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.password_dialogs import PasswordVerifier
 from ui.dialogs.markdown_choice import MarkdownChoice
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
+from ui.dialogs.unprotected_copy_dialog import UnprotectedCopyDecision
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.word_choice import WordChoice
 from ui.main_window import MainWindow
@@ -237,6 +238,12 @@ class OperationController(QObject):
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._current: OperationHandle | None = None
         self._unprotected_copy = False
+        self._unprotected_acknowledged: Path | None = None
+        # El «No volver a avisar» vale solo para el documento actual y esta sesión.
+        for name in ("document_opened", "document_closed"):
+            signal = getattr(window, name, None)
+            if signal is not None:
+                signal.connect(self._forget_unprotected_acknowledgement)
 
     # -- estado -------------------------------------------------------------------------------
 
@@ -247,6 +254,31 @@ class OperationController(QObject):
     def shutdown(self) -> bool:
         """Cancela la operación activa y espera hasta el plazo del ejecutor (req. 12.11)."""
         return self._runner.shutdown()
+
+    # -- aviso previo de copia sin contraseña -----------------------------------------------------
+
+    def _forget_unprotected_acknowledgement(self, *_: object) -> None:
+        self._unprotected_acknowledged = None
+
+    def _proceed_with_unprotected_copy(self, source: Path) -> bool:
+        """Con un PDF protegido abierto, avisa antes de crear un archivo sin contraseña.
+
+        ``False`` si la persona cancela: el flujo se detiene sin abrir nada más. Si marca
+        «No volver a avisar», no se vuelve a preguntar para este documento en la sesión.
+        """
+        if not self._window.document_protected or source == self._unprotected_acknowledged:
+            return True
+        ask = getattr(self._dialogs, "confirm_unprotected_copy", None)
+        if ask is None:
+            return True
+        answer = ask(source.name)
+        if isinstance(answer, tuple):
+            answer = UnprotectedCopyDecision(bool(answer[0]), bool(answer[1]))
+        if not answer.proceed:
+            return False
+        if answer.remember:
+            self._unprotected_acknowledged = source
+        return True
 
     # -- acciones del Ribbon -------------------------------------------------------------------
 
@@ -274,6 +306,8 @@ class OperationController(QObject):
         source = self._window.document_path
         if source is None:
             return
+        if not self._proceed_with_unprotected_copy(source):
+            return
         texts = split_range_texts(range_text)
         plan = self._plan(lambda total: build_split_plan(texts, total))
         if plan is None:
@@ -296,6 +330,8 @@ class OperationController(QObject):
     def extract(self, range_text: str) -> None:
         source = self._window.document_path
         if source is None:
+            return
+        if not self._proceed_with_unprotected_copy(source):
             return
         plan = self._plan(lambda total: build_extract_plan(range_text, total))
         if plan is None:
@@ -324,6 +360,8 @@ class OperationController(QObject):
         source = self._window.document_path
         if source is None:
             return
+        if not self._proceed_with_unprotected_copy(source):
+            return
         plan = self._plan(lambda total: build_delete_plan(range_text, total))
         if plan is None or not self._preview(source, [plan.removed], PreviewMode.DELETE):
             return
@@ -348,6 +386,8 @@ class OperationController(QObject):
         if range_text and not self._range_is_valid(
             lambda total: parse_page_ranges(range_text, total)
         ):
+            return
+        if not self._proceed_with_unprotected_copy(source):
             return
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_ROTATED)
@@ -385,6 +425,8 @@ class OperationController(QObject):
             return
         if self._current is not None:
             self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        if not self._proceed_with_unprotected_copy(source):
             return
         use_case = self._cases.analyze_scanned_pages
         self._window.begin_progress(message)
@@ -491,6 +533,8 @@ class OperationController(QObject):
         source = self._window.document_path
         if source is None:
             return
+        if not self._proceed_with_unprotected_copy(source):
+            return
         choice = self._dialogs.searchable_options(source, self._window.total_pages)
         if choice is None:
             return
@@ -513,6 +557,8 @@ class OperationController(QObject):
     def to_images(self) -> None:
         source = self._window.document_path
         if source is None:
+            return
+        if not self._proceed_with_unprotected_copy(source):
             return
         chosen = self._dialogs.image_options(self._window.total_pages)
         if chosen is None:

@@ -40,6 +40,7 @@ from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
+from ui.dialogs.unprotected_copy_dialog import UnprotectedCopyDecision, UnprotectedCopyDialog
 from ui.dialogs.word_choice import WordChoice
 from ui.dialogs.watermark_dialog import WatermarkDialog
 from ui.dialogs.word_options_dialog import WordOptionsDialog
@@ -325,6 +326,14 @@ class QtDialogs:
         choice = dialog.choice
         _dispose(dialog)
         return choice
+
+    def confirm_unprotected_copy(self, source_name: str) -> UnprotectedCopyDecision:
+        """Avisa que el archivo nuevo no conservará la contraseña del PDF protegido abierto."""
+        dialog = UnprotectedCopyDialog(source_name, self._parent)
+        dialog.exec()
+        decision = dialog.decision()
+        _dispose(dialog)
+        return decision
 
     def confirm(self, title: str, message: str) -> bool:
         box = QMessageBox(self._parent)

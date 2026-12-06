@@ -28,7 +28,13 @@ from application.use_cases.recent_files import RecentFiles
 from application.use_cases.search_document import ReadDocumentToc, SearchDocument
 from domain.config import ZoomConfig
 from application.use_cases.common import range_errors_with_total
-from domain.errors import ErrorCode, FolioError, UnexpectedError
+from domain.errors import (
+    EncryptedMergeNotAllowedError,
+    ErrorCode,
+    FolioError,
+    PasswordProtectedError,
+    UnexpectedError,
+)
 from domain.security import Password
 from domain.page_range import format_page_selection, parse_page_ranges
 from domain.rotation import normalize_angle
@@ -151,6 +157,7 @@ class MainWindow(QMainWindow):
     """
 
     document_opened = Signal(object)  # Path
+    document_closed = Signal()
     word_options_requested = Signal(object)  # Path: abrir las opciones de conversión a Word
     images_dropped = Signal(list)  # list[Path]: imágenes soltadas en la bienvenida
 
@@ -232,6 +239,10 @@ class MainWindow(QMainWindow):
         self.text_service: DocumentTextService | None = None
         self.home_tab = HomeTab(self._zoom_cfg, self._catalog)
         self.merge_tab = MergeTab()
+        self._merge_engine: PdfEnginePort | None = pdf_engine
+        if pdf_engine is not None:
+            self.merge_tab.set_encryption_check(self._pdf_is_encrypted)
+        self.merge_tab.encrypted_rejected.connect(self._on_merge_encrypted_rejected)
         self.organize_tab = SplitOrganizeTab()
         self.convert_tab = ConvertTab()
         self.tools_tab = ToolsTab()
@@ -602,6 +613,26 @@ class MainWindow(QMainWindow):
         if self.ribbon.currentWidget() is not self.organize_tab and self._rotation_preview:
             self.discard_rotation_preview()
 
+    def _pdf_is_encrypted(self, path: Path) -> bool:
+        """Si el PDF está cifrado de cualquier forma (contraseña de apertura o solo permisos)."""
+        engine = self._merge_engine
+        if engine is None:
+            return False
+        try:
+            info = engine.inspect(path)
+        except PasswordProtectedError:
+            return True
+        return bool(info.is_encrypted or info.uses_encryption or info.needs_password)
+
+    def _on_merge_encrypted_rejected(self, names: list[str]) -> None:
+        """Aviso inmediato: Unir no acepta PDFs protegidos (hay que quitar la contraseña antes)."""
+        if len(names) == 1:
+            text = self._catalog.message_for(EncryptedMergeNotAllowedError(names[0]))
+        else:
+            listed = "\n".join(f"• {name}" for name in names)
+            text = strings_es.MergeEncrypted.MANY.format(names=listed)
+        self._show_message(text)
+
     def _save_rotation(self) -> None:
         """"Guardar giro": guarda el rango y el ángulo efectivo de la vista previa."""
         state = self._rotation_preview
@@ -935,6 +966,7 @@ class MainWindow(QMainWindow):
         self.convert_tab.set_document_open(is_open)
         self.tools_tab.set_document_open(is_open)
         if path is None:
+            self.document_closed.emit()
             if self.viewer is not None:
                 self.viewer.close_document()
             if self.thumbnails is not None:
