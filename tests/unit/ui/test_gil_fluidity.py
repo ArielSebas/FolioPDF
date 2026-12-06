@@ -363,21 +363,26 @@ def _open_delete(qtbot: QtBot, pages: int, total: int = 50) -> RangePreviewDialo
 
 def _spare_height(dialog: RangePreviewDialog) -> int:
     """Espacio vacío bajo el contenido dentro del área de desplazamiento."""
-    return dialog.scroll_area.viewport().height() - dialog._container.sizeHint().height()
+    return dialog.scroll_area.viewport().height() - dialog._content_height()
 
 
 def test_delete_uses_a_lower_minimum_height_than_the_other_modes(qtbot: QtBot) -> None:
     assert MIN_HEIGHT_DELETE < MIN_HEIGHT == 480
-    for mode, expected in ((PreviewMode.DELETE, MIN_HEIGHT_DELETE), (PreviewMode.SPLIT, MIN_HEIGHT), (PreviewMode.EXTRACT, MIN_HEIGHT)):
+    delete = RangePreviewDialog(None, Path("d.pdf"), [[0, 1]], PreviewMode.DELETE)
+    qtbot.addWidget(delete)
+    assert delete.minimumWidth() == 800 and delete.minimumHeight() >= MIN_HEIGHT_DELETE
+    assert delete.minimumHeight() == delete.maximumHeight()  # alto fijado al contenido
+    for mode in (PreviewMode.SPLIT, PreviewMode.EXTRACT):
         dialog = RangePreviewDialog(None, Path("d.pdf"), [[0, 1]], mode)
         qtbot.addWidget(dialog)
-        assert (dialog.minimumWidth(), dialog.minimumHeight()) == (800, expected)
+        assert (dialog.minimumWidth(), dialog.minimumHeight()) == (800, MIN_HEIGHT)
+        assert dialog.maximumHeight() > MIN_HEIGHT
 
 
 def test_delete_hugs_its_content_instead_of_leaving_a_big_empty_strip(qtbot: QtBot) -> None:
     dialog = _open_delete(qtbot, 3)
-    assert dialog.height() >= dialog.minimumHeight()
-    assert abs(_spare_height(dialog)) <= 60 or dialog.height() == dialog.minimumHeight()
+    assert dialog.height() >= MIN_HEIGHT_DELETE
+    assert abs(_spare_height(dialog)) <= 8 or dialog.height() == MIN_HEIGHT_DELETE
     assert dialog.height() < MIN_HEIGHT + 80  # antes ocupaba el alto genérico completo
 
 
@@ -390,17 +395,18 @@ def test_the_height_follows_the_number_of_rows(qtbot: QtBot) -> None:
     assert rows_many >= rows_few
     if rows_many > rows_few:
         assert many.height() > few.height()  # proporcional al número de filas
-    assert abs(_spare_height(many)) <= 60 or many.height() == many.minimumHeight()
+    assert abs(_spare_height(many)) <= 8
 
 
-def test_a_manual_resize_is_respected_afterwards(qtbot: QtBot) -> None:
+def test_the_width_stays_resizable_while_the_height_is_fixed(qtbot: QtBot) -> None:
     dialog = _open_delete(qtbot, 4)
-    dialog.resize(1100, 640)
+    fixed = dialog.height()
+    dialog.resize(1100, 900)  # el alto pedido se ignora: el contenido manda
     for _ in range(4):
         QApplication.processEvents()
         qtbot.wait(15)
-    assert dialog.height() == 640 and dialog.width() == 1100  # ya no se vuelve a ajustar solo
-    assert dialog._auto_height is False
+    assert dialog.width() == 1100 and dialog.height() <= fixed
+    assert dialog.maximumWidth() > 1100
 
 
 def test_the_compact_height_never_exceeds_the_screen(qtbot: QtBot) -> None:
@@ -409,7 +415,7 @@ def test_the_compact_height_never_exceeds_the_screen(qtbot: QtBot) -> None:
     dialog = _open_delete(qtbot, 12)
     screen = QGuiApplication.primaryScreen()
     assert screen is not None
-    assert dialog.height() <= max(dialog.minimumHeight(), int(screen.availableGeometry().height() * 0.9))
+    assert dialog.height() <= max(MIN_HEIGHT_DELETE, int(screen.availableGeometry().height() * 0.9))
 
 
 def test_other_modes_keep_their_behaviour(qtbot: QtBot) -> None:
@@ -421,7 +427,11 @@ def test_other_modes_keep_their_behaviour(qtbot: QtBot) -> None:
         for _ in range(4):
             QApplication.processEvents()
             qtbot.wait(15)
-        assert dialog.height() == 700 and dialog._auto_height is False
+        assert dialog.height() == 700  # alto libre: nada lo reajusta
+        dialog.resize(900, 520)
+        QApplication.processEvents()
+        assert dialog.height() == 520
+
 
 
 # -- compresión: cesión del GIL -----------------------------------------------------------------------------------

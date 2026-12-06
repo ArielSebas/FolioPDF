@@ -327,14 +327,15 @@ class _PreviewEngine:
         return RenderedPage(index, zoom_key, 20, 28, b"\xc0" * (20 * 28 * 3))
 
 
-def _delete_dialog(qtbot: QtBot, pages: int) -> RangePreviewDialog:
+def _delete_dialog(qtbot: QtBot, pages: int, show: bool = True) -> RangePreviewDialog:
     dialog = RangePreviewDialog(
         _PreviewEngine(), Path("d.pdf"), [list(range(pages))], PreviewMode.DELETE, total_pages=80  # type: ignore[arg-type]
     )
     qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitExposed(dialog)
-    _settle(qtbot)
+    if show:
+        dialog.show()
+        qtbot.waitExposed(dialog)
+        _settle(qtbot)
     return dialog
 
 
@@ -344,52 +345,89 @@ def _settle(qtbot: QtBot) -> None:
         qtbot.wait(15)
 
 
+def _widen(qtbot: QtBot, dialog: RangePreviewDialog, width: int) -> None:
+    dialog.resize(width, dialog.height())
+    _settle(qtbot)
+
+
 def _spare(dialog: RangePreviewDialog) -> int:
     """Alto libre dentro del área de desplazamiento sobre lo que realmente mide el contenido."""
     return dialog.scroll_area.viewport().height() - dialog._content_height()
 
 
-def test_the_first_fit_is_not_cancelled_by_the_opening_resize(qtbot: QtBot) -> None:
+def _rows(dialog: RangePreviewDialog, cells: int) -> int:
+    return -(-cells // dialog.grid_columns())
+
+
+def _assert_hugs(dialog: RangePreviewDialog) -> None:
+    assert dialog.minimumHeight() == dialog.maximumHeight() == dialog.height()  # alto fijo
+    assert dialog.scroll_area.verticalScrollBar().maximum() == 0  # todo cabe: sin barra vertical
+    if dialog.height() > MIN_HEIGHT_DELETE:  # en el mínimo, el contenido es más bajo que el tope
+        assert abs(_spare(dialog)) <= 8, _spare(dialog)  # ni franja vacía ni contenido recortado
+
+
+def test_delete_is_born_with_a_fixed_height_before_being_shown(qtbot: QtBot) -> None:
+    dialog = _delete_dialog(qtbot, 12, show=False)
+    assert not dialog.isVisible()
+    assert dialog.minimumHeight() == dialog.maximumHeight() >= MIN_HEIGHT_DELETE  # ya fijado en __init__
+    assert dialog.minimumWidth() == 800 and dialog.maximumWidth() > 800  # el ancho sigue libre
+
+
+def test_the_height_never_depends_on_the_unsettled_viewport(qtbot: QtBot, monkeypatch: object) -> None:
     dialog = _delete_dialog(qtbot, 12)
-    assert dialog._auto_height is True and dialog._initial_fit_done is True
-    assert dialog.height() >= MIN_HEIGHT_DELETE
+    expected = dialog.height()
+    dialog.scroll_area.viewport().resize(dialog.scroll_area.viewport().width(), 5)  # viewport sin asentar
+    dialog._compact_height()
+    assert dialog.height() == expected  # el cálculo no resta el alto del área de desplazamiento
 
 
-def test_delete_opens_at_the_height_of_its_content_without_an_empty_strip(qtbot: QtBot) -> None:
-    for pages in (3, 12):
-        dialog = _delete_dialog(qtbot, pages)
-        at_minimum = dialog.height() == dialog.minimumHeight()
-        assert at_minimum or abs(_spare(dialog)) <= 4  # ni franja vacía ni contenido recortado
-        assert dialog.scroll_area.verticalScrollBar().maximum() == 0 or not at_minimum
+def test_delete_hugs_its_content_at_three_two_and_one_rows(qtbot: QtBot) -> None:
+    dialog = _delete_dialog(qtbot, 40)  # 12 miniaturas + «+28 más»: 13 celdas
+    cells = len(dialog.group_frames[0].thumbs) + 1
+    assert cells == 13 and len(dialog.group_frames[0].thumbs) == 12
+    heights: dict[int, int] = {}
+    for width in (800, 1050, 1700):
+        _widen(qtbot, dialog, width)
+        assert dialog.width() == width  # el ancho se puede cambiar siempre
+        rows = _rows(dialog, cells)
+        heights[rows] = dialog.height()
+        _assert_hugs(dialog)
+    assert set(heights) == {3, 2, 1}  # 6, 7+ y 13+ columnas
+    assert heights[3] > heights[2] >= heights[1]  # menos filas, menos alto (o el mínimo)
+    assert heights[2] > MIN_HEIGHT_DELETE and abs(heights[3] - heights[2]) >= 100  # una fila entera menos
 
 
-def test_widening_horizontally_drops_rows_and_the_dialog_shrinks_with_them(qtbot: QtBot) -> None:
-    dialog = _delete_dialog(qtbot, 12)
-    narrow_columns, narrow_height = dialog.grid_columns(), dialog.height()
-    rows_before = -(-12 // narrow_columns)
-    assert rows_before >= 2  # a 800 px caben menos de 12 en una fila
-    dialog.resize(1700, dialog.height())  # solo cambia el ancho
+def test_narrowing_again_brings_the_height_back(qtbot: QtBot) -> None:
+    dialog = _delete_dialog(qtbot, 40)
+    tall = dialog.height()
+    _widen(qtbot, dialog, 1700)
+    assert dialog.height() < tall
+    _widen(qtbot, dialog, 800)
+    assert dialog.height() == tall
+    _assert_hugs(dialog)
+
+
+def test_a_one_pixel_drag_never_breaks_the_fit(qtbot: QtBot) -> None:
+    dialog = _delete_dialog(qtbot, 40)
+    fixed = dialog.height()
+    dialog.resize(dialog.width() + 1, fixed + 1)  # arrastre de una esquina: también mueve el alto
     _settle(qtbot)
-    assert dialog.grid_columns() > narrow_columns
-    rows_after = -(-12 // dialog.grid_columns())
-    assert rows_after < rows_before
-    assert dialog.height() < narrow_height  # abraza el contenido: una fila menos
-    assert dialog._auto_height is True  # un cambio solo de ancho no desactiva el ajuste
-    assert dialog.height() == dialog.minimumHeight() or abs(_spare(dialog)) <= 4
-    dialog.resize(800, dialog.height())  # vuelve a estrechar: las filas vuelven y el alto crece
-    _settle(qtbot)
-    assert dialog.height() > dialog.minimumHeight() or rows_before == 1
-    assert dialog.height() == dialog.minimumHeight() or abs(_spare(dialog)) <= 4
+    assert dialog.height() == fixed  # el alto sigue siendo el del contenido
+    _widen(qtbot, dialog, 1700)
+    _assert_hugs(dialog)  # y el ajuste sigue vivo
 
 
-def test_an_explicit_vertical_resize_is_respected_from_then_on(qtbot: QtBot) -> None:
-    dialog = _delete_dialog(qtbot, 12)
-    dialog.resize(dialog.width(), 650)  # la persona cambia el alto
-    _settle(qtbot)
-    assert dialog._auto_height is False and dialog.height() == 650
-    dialog.resize(1700, 650)  # y ahora el ancho: ya no se vuelve a ajustar
-    _settle(qtbot)
-    assert dialog.height() == 650
+def test_no_trailing_stretch_in_delete_but_split_keeps_it(qtbot: QtBot) -> None:
+    from PySide6.QtWidgets import QSpacerItem
+
+    def stretches(dialog: RangePreviewDialog) -> int:
+        layout = dialog._groups_layout
+        return sum(1 for i in range(layout.count()) if isinstance(layout.itemAt(i), QSpacerItem))
+
+    delete = _delete_dialog(qtbot, 4, show=False)
+    split = RangePreviewDialog(None, Path("d.pdf"), [[0, 1], [2]], PreviewMode.SPLIT)
+    qtbot.addWidget(split)
+    assert stretches(delete) == 0 and stretches(split) == 1
 
 
 def test_the_compact_height_respects_the_screen_limit_and_the_minimum(qtbot: QtBot) -> None:
@@ -398,24 +436,48 @@ def test_the_compact_height_respects_the_screen_limit_and_the_minimum(qtbot: QtB
     screen = QGuiApplication.primaryScreen()
     assert screen is not None
     limit = int(screen.availableGeometry().height() * 0.9)
-    dialog = _delete_dialog(qtbot, 12)
-    assert dialog.minimumHeight() <= dialog.height() <= max(limit, dialog.minimumHeight())
+    for pages in (1, 12):
+        dialog = _delete_dialog(qtbot, pages)
+        assert MIN_HEIGHT_DELETE <= dialog.height() <= max(limit, MIN_HEIGHT_DELETE)
 
 
 def test_content_height_counts_visible_widgets_without_the_trailing_stretch(qtbot: QtBot) -> None:
     dialog = _delete_dialog(qtbot, 12)
-    frame_height = dialog.group_frames[0].layout().sizeHint().height()  # type: ignore[union-attr]
+    frame_height = dialog.group_frames[0].sizeHint().height()
     margins = dialog._groups_layout.contentsMargins()
     content = dialog._content_height()
     assert content > frame_height  # la nota inferior también cuenta
     assert content < frame_height + 200 + margins.top() + margins.bottom()  # y ningún estiramiento sobrante
 
 
-def test_other_modes_are_not_auto_fitted(qtbot: QtBot) -> None:
+def test_split_and_extract_keep_a_free_height(qtbot: QtBot) -> None:
     for mode in (PreviewMode.EXTRACT, PreviewMode.SPLIT):
         dialog = RangePreviewDialog(None, Path("d.pdf"), [[0, 1, 2]], mode)
         qtbot.addWidget(dialog)
         dialog.show()
         _settle(qtbot)
-        assert dialog._auto_height is False
-        assert dialog.height() >= 480
+        assert dialog.minimumHeight() == 480 and dialog.maximumHeight() > 480
+        dialog.resize(dialog.width(), 640)
+        _settle(qtbot)
+        assert dialog.height() == 640
+
+
+def test_with_the_real_stylesheet_every_row_count_hugs_without_hitting_the_minimum(qtbot: QtBot) -> None:
+    from ui.styles.loader import apply_light_theme, apply_theme
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    assert apply_theme(app)
+    try:
+        dialog = _delete_dialog(qtbot, 40)
+        seen: dict[int, int] = {}
+        for width in (800, 1050, 1700):
+            _widen(qtbot, dialog, width)
+            seen[_rows(dialog, 13)] = dialog.height()
+            assert dialog.height() > MIN_HEIGHT_DELETE  # el contenido manda, no el tope inferior
+            assert abs(_spare(dialog)) <= 8, (width, _spare(dialog))
+            assert dialog.scroll_area.verticalScrollBar().maximum() == 0
+        assert set(seen) == {3, 2, 1} and seen[3] > seen[2] > seen[1]
+    finally:
+        app.setStyleSheet("")
+        apply_light_theme(app)

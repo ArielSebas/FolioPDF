@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap, QResizeEvent, QShowEvent
+from PySide6.QtGui import QGuiApplication, QImage, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -76,6 +76,7 @@ RENDER_YIELD_S: Final = 0.003  # pausa entre miniaturas: devuelve el GIL a la in
 MIN_HEIGHT: Final = 480
 MIN_HEIGHT_DELETE: Final = 300  # «Eliminar» muestra pocas filas: no necesita tanto alto
 SCREEN_HEIGHT_SHARE: Final = 0.9
+FIT_SAFETY_PX: Final = 3  # holgura para que no aparezca una barra vertical cuando todo cabe
 
 
 class PreviewMode(StrEnum):
@@ -180,9 +181,6 @@ class RangePreviewDialog(QDialog):
         self._thumbs: list[list[PageThumb]] = []
         self._columns = THUMBS_PER_ROW
         self._syncing_columns = False
-        self._auto_height = mode is PreviewMode.DELETE  # alto ajustado al contenido hasta que la persona redimensione
-        self._initial_fit_done = False  # el primer ajuste ya ocurrió: desde ahí un cambio de alto es manual
-        self._self_resizing = False
         self._yield_s = RENDER_YIELD_S
         self.new_block_zone: NewBlockZone | None = None
         self.group_frames: list[BlockFrame] = []
@@ -239,6 +237,7 @@ class RangePreviewDialog(QDialog):
         buttons.addWidget(self.cancel_button)
 
         layout = QVBoxLayout(self)
+        self._root_layout = layout
         layout.addWidget(self.header_label)
         layout.addWidget(self.hint_label)
         layout.addWidget(self.scroll_area, 1)
@@ -247,6 +246,7 @@ class RangePreviewDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
 
         self._rebuild_groups()
+        self._compact_height()  # Eliminar nace ya con el alto de su contenido (sin abrir inflado)
         # El diálogo aparece al instante: el render de miniaturas empieza en el siguiente turno.
         QTimer.singleShot(0, self._render_missing)
 
@@ -308,8 +308,8 @@ class RangePreviewDialog(QDialog):
                 note.setObjectName("hintText")
                 note.setWordWrap(True)
                 layout.addWidget(note)
-            if self.mode is not PreviewMode.EXTRACT:
-                layout.addStretch(1)
+            if self.mode is PreviewMode.SPLIT:
+                layout.addStretch(1)  # Eliminar abraza su contenido: no necesita relleno abajo
             self._container.new_zone = self.new_block_zone
             self._container.set_frames(self.group_frames, selectable=self._can_reorder_pages())
             self.header_label.setText(self._header())
@@ -355,47 +355,56 @@ class RangePreviewDialog(QDialog):
                 frame.relayout_grid(columns)
         finally:
             self._syncing_columns = False
+        self._compact_height()  # otras columnas: otras filas, otro alto
         QTimer.singleShot(0, self._sync_columns)  # la barra vertical puede haber cambiado el ancho
-        QTimer.singleShot(0, self._compact_height)  # otras columnas: otras filas
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._sync_columns()
+        self._compact_height()
         QTimer.singleShot(0, self._sync_columns)  # con el diseño ya asentado
-        QTimer.singleShot(0, self._compact_height)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        old = event.oldSize()
-        if (
-            self._auto_height
-            and self._initial_fit_done
-            and self.isVisible()
-            and not self._self_resizing
-            and old.height() > 0
-            and event.size().height() != old.height()
-        ):
-            self._auto_height = False  # la persona cambió el alto a mano: ya no se toca
 
     def _compact_height(self) -> None:
-        """Eliminar: abre con el alto justo (encabezado, tarjeta, nota y botones), sin una franja
-        vacía abajo, limitado a la pantalla. Solo hasta que la persona cambie el tamaño."""
-        if not self._auto_height or not self.isVisible() or self._cancel.is_set():
+        """Eliminar: fija el alto exacto del contenido (encabezado, tarjeta, nota y botones), sin
+        franja vacía abajo y limitado a la pantalla. Solo se fija el alto; el ancho sigue libre.
+
+        El marco del diálogo se mide sumando sus partes, nunca restando el alto del área de
+        desplazamiento al del diálogo: ese valor no es fiable antes de que Qt asiente la ventana.
+        """
+        if self.mode is not PreviewMode.DELETE or self._cancel.is_set():
             return
-        content = self._content_height()
-        chrome = self.height() - self.scroll_area.viewport().height()
-        wanted = max(self.minimumHeight(), chrome + content)
+        wanted = self._chrome_height() + self._content_height() + FIT_SAFETY_PX
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             wanted = min(wanted, int(screen.availableGeometry().height() * SCREEN_HEIGHT_SHARE))
-        self._initial_fit_done = True
-        if wanted == self.height():
-            return
-        self._self_resizing = True
-        try:
-            self.resize(self.width(), wanted)
-        finally:
-            self._self_resizing = False
+        wanted = max(MIN_HEIGHT_DELETE, wanted)
+        if (self.minimumHeight(), self.maximumHeight()) != (wanted, wanted):
+            self.setFixedHeight(wanted)
+
+    def _chrome_height(self) -> int:
+        """Alto de todo lo que rodea al área de desplazamiento: márgenes del diálogo, encabezado,
+        ayuda (si se ve), fila de botones, espaciados y el marco del área."""
+        root = self._root_layout
+        margins = root.contentsMargins()
+        width = max(1, max(self.width(), self.minimumWidth()) - margins.left() - margins.right())
+        parts = 1  # el área de desplazamiento
+        height = margins.top() + margins.bottom()
+        for label in (self.header_label, self.hint_label):
+            if label.isHidden():
+                continue
+            parts += 1
+            height += label.heightForWidth(width) if label.hasHeightForWidth() else label.sizeHint().height()
+        parts += 1  # fila de botones
+        height += max(self.confirm_button.sizeHint().height(), self.cancel_button.sizeHint().height())
+        height += max(0, root.spacing()) * (parts - 1)
+        return height + 2 * self.scroll_area.frameWidth()
+
+    def _viewport_width(self) -> int:
+        """Ancho útil del área de desplazamiento; antes de mostrarse se deduce del diálogo."""
+        if self.isVisible():
+            return self.scroll_area.viewport().width()
+        margins = self._root_layout.contentsMargins()
+        return max(self.width(), self.minimumWidth()) - margins.left() - margins.right() - 2 * self.scroll_area.frameWidth()
 
     def _content_height(self) -> int:
         """Alto real de las tarjetas y la nota dentro del contenedor, sumando lo visible (sin el
@@ -413,16 +422,15 @@ class RangePreviewDialog(QDialog):
         layout.invalidate()
         layout.activate()
         margins = layout.contentsMargins()
-        width = max(1, self.scroll_area.viewport().width() - margins.left() - margins.right())
+        width = max(1, self._viewport_width() - margins.left() - margins.right())
         heights: list[int] = []
         for index in range(layout.count()):
             item = layout.itemAt(index)
             widget = item.widget() if item is not None else None
             if widget is None or widget.isHidden():
                 continue  # el espacio flexible final no cuenta
-            inner_layout = widget.layout()
-            if isinstance(widget, BlockFrame) and inner_layout is not None:
-                heights.append(inner_layout.sizeHint().height())
+            if isinstance(widget, BlockFrame):
+                heights.append(widget.sizeHint().height())  # incluye su borde propio
             elif widget.hasHeightForWidth():
                 heights.append(widget.heightForWidth(width))
             else:
