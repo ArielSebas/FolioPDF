@@ -14,6 +14,7 @@ from application.use_cases.images_to_pdf import ImagesToPdfRequest
 from application.use_cases.merge_pdfs import MergeRequest
 from application.use_cases.pdf_to_images import ImageExportRequest
 from domain.errors import (
+    EncryptedMergeNotAllowedError,
     FileEmptyError,
     ImageDecodeError,
     LimitExceededError,
@@ -142,7 +143,7 @@ def test_merge_reports_every_invalid_input(env: RealEnv) -> None:
     with pytest.raises(InputProblemsError) as info:
         env.merge.execute(MergeRequest([good, empty, locked], env.work / "u.pdf"), ProgressRecorder(), env.token())
     kinds = [type(problem) for problem in info.value.problems]
-    assert kinds == [FileEmptyError, PasswordProtectedError]
+    assert kinds == [FileEmptyError, EncryptedMergeNotAllowedError]  # Unir rechaza todo cifrado
     assert not (env.work / "u.pdf").exists()
     env.assert_clean()
 

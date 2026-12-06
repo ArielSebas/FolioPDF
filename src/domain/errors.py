@@ -44,6 +44,7 @@ class ErrorCode(StrEnum):
     FILE_EMPTY = "FILE_EMPTY"
     NOT_A_PDF = "NOT_A_PDF"
     PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
+    MERGE_ENCRYPTED_NOT_ALLOWED = "MERGE_ENCRYPTED_NOT_ALLOWED"
     PASSWORD_EMPTY = "PASSWORD_EMPTY"
     PASSWORD_TOO_LONG = "PASSWORD_TOO_LONG"
     PASSWORD_MISMATCH = "PASSWORD_MISMATCH"
@@ -187,6 +188,15 @@ class PasswordProtectedError(DomainError):
     def __init__(self, name: str) -> None:
         self.name = name
         super().__init__(ErrorCode.PASSWORD_PROTECTED, {"name": name})
+
+
+class EncryptedMergeNotAllowedError(DomainError):
+    """Unir rechaza todo PDF cifrado (con contraseña de apertura o solo de permisos), aunque la
+    sesión recuerde su contraseña: así nunca se desprotege un archivo sin querer."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED, {"name": name})
 
 
 # --- Contraseñas de PDF (nunca llevan la contraseña: ni en el texto ni en los parámetros) ---

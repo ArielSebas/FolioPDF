@@ -68,6 +68,18 @@ def try_unlock(
     return False
 
 
+def uses_encryption(document: pymupdf.Document) -> bool:
+    """El PDF está cifrado de cualquier forma, también si solo restringe permisos.
+
+    Un PDF con contraseña de propietario y sin contraseña de apertura se abre solo: ``needs_pass``
+    e ``is_encrypted`` quedan en falso, pero ``metadata["encryption"]`` sigue describiendo el cifrado.
+    """
+    if document.needs_pass or document.is_encrypted:
+        return True
+    metadata = document.metadata
+    return bool(metadata and metadata.get("encryption"))
+
+
 def open_unlocked(
     path: Path, store: SessionPasswords, explicit: Password | None = None
 ) -> tuple[pymupdf.Document, bool]:

@@ -8,7 +8,10 @@ import pymupdf
 import pytest
 
 from application.cancellation import ThreadingCancellationToken
-from domain.errors import OperationCancelledError, PasswordProtectedError
+from domain.errors import (
+    EncryptedMergeNotAllowedError,
+    OperationCancelledError,
+)
 from domain.progress import ProgressUpdate
 from infrastructure.pdf.pymupdf_adapter import PyMuPdfAdapter
 from tests.support import pdf_factory as factory
@@ -162,7 +165,7 @@ def test_merge_with_encrypted_source_raises_typed_error(
     a = factory.make_text_pdf(folder / "a.pdf")
     locked = factory.make_encrypted_pdf(folder / "c.pdf")
     dest = folder / "unido.pdf"
-    with pytest.raises(PasswordProtectedError):
+    with pytest.raises(EncryptedMergeNotAllowedError):  # Unir rechaza todo PDF cifrado
         engine.merge([a, locked], dest, Recorder(), token())
     assert not dest.exists()
     locked.unlink()  # el archivo no queda abierto

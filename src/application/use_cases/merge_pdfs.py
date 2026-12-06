@@ -13,7 +13,13 @@ from application.progress import ProgressCallback
 from application.use_cases.common import OperationResult, check_destination, controlled_errors
 from application.use_cases.validate_input import ValidateInputFile
 from domain.config import AppConfig
-from domain.errors import FolioError, InvalidMergeCountError, MergeVerificationError
+from domain.errors import (
+    EncryptedMergeNotAllowedError,
+    FolioError,
+    InvalidMergeCountError,
+    MergeVerificationError,
+    PasswordProtectedError,
+)
 from domain.operations import MIN_MERGE_FILES, build_merge_plan
 
 
@@ -64,14 +70,24 @@ class MergePdfs:
         return OperationResult((final,), (plan.expected_pages,))
 
     def _validate_all(self, sources: Sequence[Path]) -> list[PdfInfo]:
-        """Valida todos antes de escribir y reúne el problema de cada archivo."""
+        """Valida todos antes de escribir y reúne el problema de cada archivo.
+
+        Un PDF cifrado se rechaza siempre (aunque la sesión recuerde su contraseña o solo tenga
+        restricciones de permisos): hay que usar antes «Quitar contraseña»."""
         infos: list[PdfInfo] = []
         problems: list[FolioError] = []
         for path in sources:
             try:
-                infos.append(self._validator.execute(path))
+                info = self._validator.execute(path)
+            except PasswordProtectedError:
+                problems.append(EncryptedMergeNotAllowedError(path.name))
             except FolioError as error:
                 problems.append(error)
+            else:
+                if info.is_encrypted or info.uses_encryption:
+                    problems.append(EncryptedMergeNotAllowedError(path.name))
+                else:
+                    infos.append(info)
         if problems:
             raise InputProblemsError(problems)
         return infos

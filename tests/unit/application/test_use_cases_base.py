@@ -250,13 +250,29 @@ def test_merge_names_every_problem_file_and_writes_nothing(env: Env) -> None:
     with pytest.raises(InputProblemsError) as info:
         _merge(env).execute(MergeRequest([A, bad, locked, B], OUT), _noop, env.token)
     assert [p.code for p in info.value.problems] == [
-        ErrorCode.NOT_A_PDF, ErrorCode.PASSWORD_PROTECTED,
+        ErrorCode.NOT_A_PDF, ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED,  # Unir rechaza todo PDF cifrado
     ]
     message = CATALOG.message_for(info.value)
     assert "mala.pdf" in message and "secreto.pdf" in message
+    assert "Quitar contraseña" in message
     assert len(message.splitlines()) == 2
     assert not env.began_write()
     assert env.snapshot() == before
+
+
+def test_merge_rejects_an_encrypted_pdf_even_when_the_session_already_unlocked_it(env: Env) -> None:
+    unlocked = Path("C:/docs/desbloqueado.pdf")
+    restricted = Path("C:/docs/permisos.pdf")
+    env.engine.add_document(unlocked, labeled_pages("u", 2))
+    env.engine.add_document(restricted, labeled_pages("r", 2))
+    env.engine.info_overrides[unlocked] = PdfInfo(2, True, False, True)  # cifrado, ya autenticado
+    env.engine.info_overrides[restricted] = PdfInfo(2, False, False, True, uses_encryption=True)
+    before = env.snapshot()
+    with pytest.raises(InputProblemsError) as info:
+        _merge(env).execute(MergeRequest([A, unlocked, restricted, B], OUT), _noop, env.token)
+    assert [p.params["name"] for p in info.value.problems] == ["desbloqueado.pdf", "permisos.pdf"]
+    assert all(p.code is ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED for p in info.value.problems)
+    assert not env.began_write() and env.snapshot() == before
 
 
 def test_merge_rejects_destination_equal_to_a_source_ignoring_case(env: Env) -> None:

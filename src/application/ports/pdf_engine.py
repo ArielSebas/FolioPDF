@@ -37,6 +37,8 @@ class PdfInfo:
     is_encrypted: bool
     needs_password: bool
     is_structurally_valid: bool
+    uses_encryption: bool = False
+    """Cualquier cifrado, incluso solo de permisos (sin contraseña para abrir). Unir lo rechaza."""
 
 
 @dataclass(frozen=True)

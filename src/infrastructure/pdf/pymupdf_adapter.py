@@ -29,6 +29,7 @@ from application.progress import ProgressCallback
 from domain.compression import CompressionLevel
 from domain.config import DEFAULT_MAX_RENDER_PIXELS
 from domain.errors import (
+    EncryptedMergeNotAllowedError,
     FolioError,
     InputUnreadableError,
     NotAPdfError,
@@ -49,7 +50,12 @@ from domain.toc import TocEntry, normalize_toc
 from domain.watermark import WatermarkPlan
 from infrastructure.pdf.pymupdf_compression import compress_document
 from infrastructure.pdf.pymupdf_stamps import stamp_page_numbers, stamp_watermark
-from infrastructure.pdf.session_passwords import SessionPasswords, open_unlocked, try_unlock
+from infrastructure.pdf.session_passwords import (
+    SessionPasswords,
+    open_unlocked,
+    try_unlock,
+    uses_encryption,
+)
 
 STAGE_EXTRACT = "Extrayendo páginas"
 STAGE_MERGE = "Uniendo archivos"
@@ -189,11 +195,12 @@ class PyMuPdfAdapter:
     ) -> PdfInfo:
         # ``needs_pass`` no cambia al autenticar y ``is_encrypted`` sí: se mide antes.
         encrypted = bool(document.needs_pass or document.is_encrypted)
+        any_encryption = uses_encryption(document)
         if not try_unlock(document, self._passwords, path, password):
-            return PdfInfo(0, True, True, True)
+            return PdfInfo(0, True, True, True, True)
         pages = document.page_count
         valid = pages > 0 and not document.is_repaired
-        return PdfInfo(pages, encrypted, False, valid)
+        return PdfInfo(pages, encrypted, False, valid, any_encryption)
 
     def open(self, path: Path) -> PdfDocumentHandle:
         with _translated(path.name):
@@ -329,8 +336,13 @@ class PyMuPdfAdapter:
                 token.raise_if_cancelled()
                 with _translated(path.name):
                     # Cada archivo se abre aquí, en el hilo del worker, y se cierra al terminar.
-                    part, _encrypted = open_unlocked(path, self._passwords)
                     try:
+                        part, encrypted = open_unlocked(path, self._passwords)
+                    except PasswordProtectedError:
+                        raise EncryptedMergeNotAllowedError(path.name) from None
+                    try:
+                        if encrypted or uses_encryption(part):  # Unir nunca desprotege un archivo
+                            raise EncryptedMergeNotAllowedError(path.name)
                         output.insert_pdf(part)
                     finally:
                         part.close()

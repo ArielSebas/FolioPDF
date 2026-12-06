@@ -176,6 +176,17 @@ def _password_too_long(params: ErrorParams) -> str:
     return f"La contraseña es demasiado larga: el máximo es{limit}. Escribe una más corta."
 
 
+def _subject(params: ErrorParams) -> str:
+    return f"El archivo {_quoted(params)}" if params.get("name") else "El archivo"
+
+
+def _merge_encrypted(params: ErrorParams) -> str:
+    return (
+        f"{_subject(params)} está protegido con contraseña. "
+        "Usa primero «Quitar contraseña» si deseas unirlo."
+    )
+
+
 def _pdf_not_protected(params: ErrorParams) -> str:
     return "Este PDF no tiene contraseña. No hay nada que quitar."
 
@@ -337,6 +348,7 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.FILE_EMPTY: _file_empty,
     ErrorCode.NOT_A_PDF: _not_a_pdf,
     ErrorCode.PASSWORD_PROTECTED: _password_protected,
+    ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED: _merge_encrypted,
     ErrorCode.PASSWORD_EMPTY: _constant(
         "Escribe una contraseña. No puede estar vacía ni tener solo espacios."
     ),

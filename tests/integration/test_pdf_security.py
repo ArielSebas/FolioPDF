@@ -19,6 +19,7 @@ from application.use_cases.unlock_pdf import PdfProtection, UnlockRequest
 from domain.errors import (
     DestinationExistsError,
     DestinationIsSourceError,
+    EncryptedMergeNotAllowedError,
     OperationCancelledError,
     PasswordProtectedError,
     PdfNotProtectedError,
@@ -343,7 +344,8 @@ def test_other_tools_fail_with_a_clear_error_on_a_protected_pdf_not_opened(env: 
             ProgressRecorder(),
             env.token(),
         )
-    assert all(isinstance(problem, PasswordProtectedError) for problem in info.value.problems)
+    # Unir rechaza todo PDF cifrado, con o sin clave en sesión: hay que quitar la contraseña antes.
+    assert all(isinstance(problem, EncryptedMergeNotAllowedError) for problem in info.value.problems)
     env.assert_clean()
 
 

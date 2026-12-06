@@ -80,6 +80,7 @@ _COPIES_OF_OPEN_DOCUMENT: Final = frozenset(
         OperationKind.TO_WORD,
         OperationKind.TO_MARKDOWN,
         OperationKind.MAKE_SEARCHABLE,
+        OperationKind.TO_IMAGES,
         OperationKind.COMPRESS,
         OperationKind.NUMBER_PAGES,
         OperationKind.WATERMARK,
@@ -830,7 +831,8 @@ class OperationController(QObject):
         self._release_ui()
         extra = (ResultNotice.PROTECTION_NOT_KEPT,) if self._unprotected_copy else ()
         if isinstance(result, OperationResult):
-            self._window.show_result(result.outputs, (*result.notices, *extra))
+            notices = tuple(dict.fromkeys((*result.notices, *extra)))  # sin avisos repetidos
+            self._window.show_result(result.outputs, notices)
         elif isinstance(result, CompressionResult):
             self._window.show_result((result.output_path,), extra, compression_summary(result))
         elif isinstance(result, PageNumberResult):
