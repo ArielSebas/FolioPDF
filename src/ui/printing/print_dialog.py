@@ -4,12 +4,13 @@ El diálogo nativo de Windows (``QPrintDialog``) no ofrece vista previa para apl
 así que FolioPDF muestra el suyo y deja el nativo como «Más opciones de impresora…» para lo que
 solo conoce el controlador (bandeja, doble cara, calidad).
 
-La vista previa renderiza a ~120 DPI solo la hoja visible y guarda la última imagen: cambiar
-impresora, orientación o color no vuelve a renderizar.
+La vista previa renderiza a ~120 DPI solo las páginas de la hoja visible y guarda las últimas en
+una caché acotada: cambiar impresora, orientación, color o escala no vuelve a renderizar.
 """
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,11 +22,13 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -38,23 +41,37 @@ from domain.printing import (
     MAX_COPIES,
     MIN_COPIES,
     PREVIEW_DPI,
+    PagesPerSheet,
     PrintColor,
+    PrintDuplex,
     PrintOrientation,
+    PrintPageSubset,
+    PrintScale,
     PrintScope,
     PrintSettings,
     displayed_size_pt,
+    group_pages_into_sheets,
     resolve_print_pages,
     safe_print_dpi,
-    sheet_is_landscape,
+    sheet_is_landscape_for_nup,
     zoom_key_for_dpi,
 )
 from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.printing.page_image import page_image
-from ui.printing.print_preview import PrintPreview, SheetGeometry
+from ui.printing.print_preview import PreviewPage, PrintPreview, SheetGeometry
 
 _LOGGER = logging.getLogger("foliopdf.ui.print")
 _OPTIONS_WIDTH = 300
+_OPTIONS_SCROLL_WIDTH = 320  # el contenido más una barra de desplazamiento si aparece
+_PREVIEW_CACHE_PAGES = 18
+_ALL_DUPLEX = (PrintDuplex.NONE, PrintDuplex.LONG_EDGE, PrintDuplex.SHORT_EDGE)
+_DUPLEX_FROM_QT = {
+    QPrinter.DuplexMode.DuplexNone: PrintDuplex.NONE,
+    QPrinter.DuplexMode.DuplexLongSide: PrintDuplex.LONG_EDGE,
+    QPrinter.DuplexMode.DuplexShortSide: PrintDuplex.SHORT_EDGE,
+}
+_DUPLEX_TO_QT = {value: key for key, value in _DUPLEX_FROM_QT.items()}
 _CUSTOM_DEBOUNCE_MS = 250
 
 
@@ -79,6 +96,18 @@ class SystemPrinterCatalog:
 
     def create(self, name: str) -> QPrinter:
         return QPrinter(QPrinterInfo.printerInfo(name), QPrinter.PrinterMode.HighResolution)
+
+    def supported_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
+        """Modos de doble cara que declara la impresora; ``NONE`` siempre está. Nunca falla."""
+        found = {PrintDuplex.NONE}
+        try:
+            for mode in QPrinterInfo.printerInfo(name).supportedDuplexModes():
+                mapped = _DUPLEX_FROM_QT.get(mode)
+                if mapped is not None:
+                    found.add(mapped)
+        except Exception as error:
+            _LOGGER.warning("No se pudo consultar la doble cara (%s)", type(error).__name__)
+        return tuple(mode for mode in _ALL_DUPLEX if mode in found)
 
 
 @dataclass(frozen=True)
@@ -138,9 +167,11 @@ class PrintDialog(QDialog):
         self._system_options = system_options if system_options is not None else system_options_dialog
         self._printer: QPrinter | None = None
         self._pages: tuple[int, ...] = ()
-        self._position = 0
+        self._sheets: tuple[tuple[int, ...], ...] = ()
+        self._position = 0  # índice de la hoja que se ve
         self._handle: PdfDocumentHandle | None = None
-        self._cached: tuple[int, QImage] | None = None  # (página, imagen con su giro)
+        self._cache: OrderedDict[int, QImage] = OrderedDict()  # página -> imagen con su giro
+        self._chosen_scale = PrintScale.FIT  # lo que eligió la persona (N-up lo fuerza a ajustar)
         self.setWindowTitle(strings_es.Print.TITLE)
         self.setWindowIcon(load_app_icon())
         self.setModal(True)
@@ -179,6 +210,14 @@ class PrintDialog(QDialog):
         self.pages_status = QLabel()
         self.pages_status.setObjectName("printStatus")
         self.pages_status.setWordWrap(True)
+        self.subset_combo = QComboBox()
+        for subset_label, subset in (
+            (text.SUBSET_ALL, PrintPageSubset.ALL),
+            (text.SUBSET_ODD, PrintPageSubset.ODD),
+            (text.SUBSET_EVEN, PrintPageSubset.EVEN),
+        ):
+            self.subset_combo.addItem(subset_label, subset)
+        self.subset_combo.setToolTip(text.SUBSET_TOOLTIP)
 
         self.copies_spin = QSpinBox()
         self.copies_spin.setRange(MIN_COPIES, MAX_COPIES)
@@ -192,6 +231,26 @@ class PrintDialog(QDialog):
         self.color_combo = QComboBox()
         self.color_combo.addItem(text.COLOR_COLOR, PrintColor.COLOR)
         self.color_combo.addItem(text.COLOR_GRAYSCALE, PrintColor.GRAYSCALE)
+        self.pages_per_sheet_combo = QComboBox()
+        for sheet_label, per_sheet in (
+            (text.PER_SHEET_ONE, PagesPerSheet.ONE),
+            (text.PER_SHEET_TWO, PagesPerSheet.TWO),
+            (text.PER_SHEET_FOUR, PagesPerSheet.FOUR),
+            (text.PER_SHEET_SIX, PagesPerSheet.SIX),
+        ):
+            self.pages_per_sheet_combo.addItem(sheet_label, per_sheet)
+        self.pages_per_sheet_combo.setToolTip(text.PER_SHEET_TOOLTIP)
+        self.scale_combo = QComboBox()
+        self.scale_combo.addItem(text.SCALE_FIT, PrintScale.FIT)
+        self.scale_combo.addItem(text.SCALE_ACTUAL, PrintScale.ACTUAL_SIZE)
+        self.scale_combo.setToolTip(text.SCALE_TOOLTIP)
+        self.duplex_combo = QComboBox()
+        self.duplex_combo.setToolTip(text.DUPLEX_TOOLTIP)
+        self._fill_duplex_combo(_ALL_DUPLEX, PrintDuplex.NONE)
+        self.duplex_hint = QLabel(text.DUPLEX_UNSUPPORTED)
+        self.duplex_hint.setObjectName("hintText")
+        self.duplex_hint.setWordWrap(True)
+        self.duplex_hint.hide()
 
         self.preview = PrintPreview()
         self.previous_button = QPushButton(text.PREVIOUS.label)
@@ -214,6 +273,7 @@ class PrintDialog(QDialog):
     def _build_layout(self) -> None:
         text = strings_es.Print
         options = QWidget()
+        options.setObjectName("printOptionsContent")
         options.setFixedWidth(_OPTIONS_WIDTH)
         left = QVBoxLayout(options)
         left.setContentsMargins(0, 0, 0, 0)
@@ -229,6 +289,8 @@ class PrintDialog(QDialog):
         left.addWidget(self.custom_radio)
         left.addWidget(self.custom_edit)
         left.addWidget(self.pages_status)
+        left.addWidget(_section_title(text.SUBSET_LABEL))
+        left.addWidget(self.subset_combo)
         left.addSpacing(8)
         left.addWidget(_section_title(text.COPIES_LABEL))
         left.addWidget(self.copies_spin)
@@ -238,7 +300,27 @@ class PrintDialog(QDialog):
         left.addSpacing(8)
         left.addWidget(_section_title(text.COLOR_LABEL))
         left.addWidget(self.color_combo)
+        left.addSpacing(8)
+        left.addWidget(_section_title(text.PER_SHEET_LABEL))
+        left.addWidget(self.pages_per_sheet_combo)
+        left.addSpacing(8)
+        left.addWidget(_section_title(text.SCALE_LABEL))
+        left.addWidget(self.scale_combo)
+        left.addSpacing(8)
+        left.addWidget(_section_title(text.DUPLEX_LABEL))
+        left.addWidget(self.duplex_combo)
+        left.addWidget(self.duplex_hint)
         left.addStretch(1)  # el espacio sobrante queda abajo, sin huecos entre opciones
+
+        # Con pantallas bajas las opciones se desplazan; los botones Imprimir/Cancelar no se mueven.
+        self.options_scroll = QScrollArea()
+        self.options_scroll.setObjectName("printOptionsScroll")
+        self.options_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.options_scroll.setWidgetResizable(True)
+        self.options_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.options_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.options_scroll.setFixedWidth(_OPTIONS_SCROLL_WIDTH)
+        self.options_scroll.setWidget(options)
 
         navigation = QHBoxLayout()
         navigation.addWidget(self.previous_button)
@@ -251,7 +333,7 @@ class PrintDialog(QDialog):
 
         columns = QHBoxLayout()
         columns.setSpacing(16)
-        columns.addWidget(options)
+        columns.addWidget(self.options_scroll)
         columns.addLayout(right, 1)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
@@ -271,6 +353,9 @@ class PrintDialog(QDialog):
         self.custom_edit.textChanged.connect(self._on_custom_text_changed)
         self.orientation_combo.currentIndexChanged.connect(self.refresh_preview)
         self.color_combo.currentIndexChanged.connect(self.refresh_preview)
+        self.subset_combo.currentIndexChanged.connect(self._on_subset_changed)
+        self.pages_per_sheet_combo.currentIndexChanged.connect(self._on_pages_per_sheet_changed)
+        self.scale_combo.currentIndexChanged.connect(self._on_scale_changed)
         self.previous_button.clicked.connect(lambda: self.go_to_preview(self._position - 1))
         self.next_button.clicked.connect(lambda: self.go_to_preview(self._position + 1))
         self._debounce.timeout.connect(self.refresh_preview)
@@ -291,6 +376,7 @@ class PrintDialog(QDialog):
         self.more_button.setEnabled(has_printers)
         self.no_printers_label.setVisible(not has_printers)
         self._printer = self._create_printer(self.printer_combo.currentText()) if has_printers else None
+        self._apply_duplex_support()
 
     def _create_printer(self, name: str) -> QPrinter | None:
         try:
@@ -311,13 +397,19 @@ class PrintDialog(QDialog):
         return self._pages
 
     @property
+    def sheets(self) -> tuple[tuple[int, ...], ...]:
+        """Hojas planificadas: grupos de páginas (base 0) según «Páginas por hoja»."""
+        return self._sheets
+
+    @property
     def preview_position(self) -> int:
+        """Índice de la hoja que se ve (igual al de la página con 1 página por hoja)."""
         return self._position
 
     @property
     def preview_page(self) -> int | None:
-        """Página (base 0) que muestra la vista previa."""
-        return self._pages[self._position] if self._pages else None
+        """Primera página (base 0) de la hoja que muestra la vista previa."""
+        return self._sheets[self._position][0] if self._sheets else None
 
     def request(self) -> PrintRequest | None:
         """Lo elegido, o ``None`` si no se puede imprimir (sin impresora o sin páginas)."""
@@ -328,6 +420,10 @@ class PrintDialog(QDialog):
             copies=self.copies_spin.value(),
             orientation=self._orientation(),
             color=self._color(),
+            pages_per_sheet=self._pages_per_sheet(),
+            scale=self._scale(),
+            duplex=self._duplex(),
+            page_subset=self._page_subset(),
         )
         return PrintRequest(self._printer, settings)
 
@@ -338,6 +434,24 @@ class PrintDialog(QDialog):
     def _color(self) -> PrintColor:
         value = self.color_combo.currentData()
         return value if isinstance(value, PrintColor) else PrintColor.COLOR
+
+    def _page_subset(self) -> PrintPageSubset:
+        value = self.subset_combo.currentData()
+        return value if isinstance(value, PrintPageSubset) else PrintPageSubset.ALL
+
+    def _pages_per_sheet(self) -> PagesPerSheet:
+        value = self.pages_per_sheet_combo.currentData()
+        return value if isinstance(value, PagesPerSheet) else PagesPerSheet.ONE
+
+    def _scale(self) -> PrintScale:
+        """Escala efectiva: con varias páginas por hoja siempre se ajusta."""
+        if self._pages_per_sheet() is not PagesPerSheet.ONE:
+            return PrintScale.FIT
+        return self._chosen_scale
+
+    def _duplex(self) -> PrintDuplex:
+        value = self.duplex_combo.currentData()
+        return value if isinstance(value, PrintDuplex) else PrintDuplex.NONE
 
     # -- selección de páginas -------------------------------------------------------------
 
@@ -364,7 +478,66 @@ class PrintDialog(QDialog):
         if self._scope() is PrintScope.CUSTOM:
             self._debounce.start()  # la vista previa espera a que termine de escribir
 
-    def _update_selection(self, *, reset_position: bool) -> None:
+    def _on_subset_changed(self, _index: int) -> None:
+        self._update_selection(reset_position=False, anchor=self.preview_page)
+        self.refresh_preview()
+
+    def _on_pages_per_sheet_changed(self, _index: int) -> None:
+        self._sync_scale_combo()
+        self._update_selection(reset_position=False, anchor=self.preview_page)
+        self.refresh_preview()
+
+    def _on_scale_changed(self, _index: int) -> None:
+        if self.scale_combo.isEnabled():
+            value = self.scale_combo.currentData()
+            self._chosen_scale = value if isinstance(value, PrintScale) else PrintScale.FIT
+        self.refresh_preview()
+
+    def _sync_scale_combo(self) -> None:
+        """Con varias páginas por hoja la escala se ajusta sola; al volver a 1 se recupera la elegida."""
+        text = strings_es.Print
+        multi = self._pages_per_sheet() is not PagesPerSheet.ONE
+        shown = PrintScale.FIT if multi else self._chosen_scale
+        self.scale_combo.blockSignals(True)
+        self.scale_combo.setCurrentIndex(self.scale_combo.findData(shown))
+        self.scale_combo.blockSignals(False)
+        self.scale_combo.setEnabled(not multi)
+        self.scale_combo.setToolTip(text.SCALE_NUP_TOOLTIP if multi else text.SCALE_TOOLTIP)
+
+    def _sheet_index_for(self, page: int | None) -> int:
+        """Hoja que contiene ``page``; si no está, la primera que llega a esa página o después."""
+        if page is None:
+            return 0
+        for index, sheet in enumerate(self._sheets):
+            if page in sheet:
+                return index
+        for index, sheet in enumerate(self._sheets):
+            if max(sheet) >= page:
+                return index
+        return max(len(self._sheets) - 1, 0)
+
+    def _status_for_count(self) -> str:
+        text = strings_es.Print
+        count = len(self._pages)
+        if self._pages_per_sheet() is PagesPerSheet.ONE:
+            return text.COUNT_ONE if count == 1 else text.COUNT_MANY.format(count=count)
+        sheets = len(self._sheets)
+        return text.COUNT_NUP.format(
+            verb=text.COUNT_NUP_VERB_ONE if count == 1 else text.COUNT_NUP_VERB_MANY,
+            pages=text.COUNT_PAGES_ONE if count == 1 else text.COUNT_PAGES_MANY.format(count=count),
+            sheets=text.COUNT_SHEETS_ONE if sheets == 1 else text.COUNT_SHEETS_MANY.format(count=sheets),
+        )
+
+    def _empty_subset_text(self) -> str:
+        text = strings_es.Print
+        subset = self._page_subset()
+        if subset is PrintPageSubset.ODD:
+            return text.SUBSET_EMPTY_ODD
+        if subset is PrintPageSubset.EVEN:
+            return text.SUBSET_EMPTY_EVEN
+        return text.SUBSET_EMPTY
+
+    def _update_selection(self, *, reset_position: bool, anchor: int | None = None) -> None:
         context = self._context
         status = ""
         state = "ok"
@@ -379,24 +552,30 @@ class PrintDialog(QDialog):
                     context.total_pages,
                     context.current_page,
                     self.custom_edit.text(),
-                )
-                count = len(self._pages)
-                status = (
-                    strings_es.Print.COUNT_ONE
-                    if count == 1
-                    else strings_es.Print.COUNT_MANY.format(count=count)
+                    subset=self._page_subset(),
                 )
         except FolioError as error:
             self._pages = ()
             status, state = strings_es.Print.RANGE_INVALID.format(total=context.total_pages), "error"
             tooltip = context.catalog.message_for(error)
+        self._sheets = (
+            group_pages_into_sheets(self._pages, self._pages_per_sheet()) if self._pages else ()
+        )
+        if self._pages:
+            status = self._status_for_count()
+        elif not status:
+            status, state = self._empty_subset_text(), "hint"
         self.pages_status.setText(status)
         self.pages_status.setToolTip(tooltip)
         self._set_status_state(state)
         if reset_position:
             current = context.current_page - 1
-            self._position = self._pages.index(current) if current in self._pages else 0
-        self._position = min(self._position, max(len(self._pages) - 1, 0))
+            self._position = next(
+                (index for index, sheet in enumerate(self._sheets) if current in sheet), 0
+            )
+        elif anchor is not None:
+            self._position = self._sheet_index_for(anchor)
+        self._position = min(self._position, max(len(self._sheets) - 1, 0))
         self._update_print_enabled()
 
     def _set_status_state(self, state: str) -> None:
@@ -413,13 +592,58 @@ class PrintDialog(QDialog):
 
     def _on_printer_changed(self, _index: int) -> None:
         self._printer = self._create_printer(self.printer_combo.currentText())
+        self._apply_duplex_support()
         self._update_print_enabled()
         self.refresh_preview()
+
+    def _supported_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
+        """Modos de doble cara de la impresora; un catálogo sin ese método admite todos."""
+        query = getattr(self._printers, "supported_duplex", None)
+        if not callable(query):
+            return _ALL_DUPLEX
+        try:
+            modes = {mode for mode in query(name) if isinstance(mode, PrintDuplex)}
+        except Exception as error:
+            _LOGGER.warning("No se pudo consultar la doble cara (%s)", type(error).__name__)
+            return _ALL_DUPLEX
+        modes.add(PrintDuplex.NONE)
+        return tuple(mode for mode in _ALL_DUPLEX if mode in modes)
+
+    def _fill_duplex_combo(self, modes: tuple[PrintDuplex, ...], selected: PrintDuplex) -> None:
+        text = strings_es.Print
+        labels = {
+            PrintDuplex.NONE: text.DUPLEX_NONE,
+            PrintDuplex.LONG_EDGE: text.DUPLEX_LONG,
+            PrintDuplex.SHORT_EDGE: text.DUPLEX_SHORT,
+        }
+        self.duplex_combo.blockSignals(True)
+        self.duplex_combo.clear()
+        for mode in modes:
+            self.duplex_combo.addItem(labels[mode], mode)
+        self.duplex_combo.setCurrentIndex(max(self.duplex_combo.findData(selected), 0))
+        self.duplex_combo.blockSignals(False)
+
+    def _apply_duplex_support(self) -> None:
+        """Habilita la doble cara solo si la impresora la admite; si no, muestra la pista manual."""
+        has_printer = self._printer is not None
+        supported = (
+            self._supported_duplex(self.printer_combo.currentText())
+            if has_printer
+            else (PrintDuplex.NONE,)
+        )
+        current = self._duplex()
+        self._fill_duplex_combo(supported, current if current in supported else PrintDuplex.NONE)
+        only_none = supported == (PrintDuplex.NONE,)
+        self.duplex_combo.setEnabled(has_printer and not only_none)
+        self.duplex_hint.setVisible(has_printer and only_none)
 
     def open_system_options(self) -> None:
         """Opciones del controlador (bandeja, doble cara, calidad) y sincroniza lo que cambie."""
         printer = self._printer
-        if printer is None or not self._system_options(printer, self):
+        if printer is None:
+            return
+        duplex_before = self._push_duplex(printer)
+        if not self._system_options(printer, self):
             return
         name = printer.printerName()
         index = self.printer_combo.findText(name)
@@ -427,15 +651,29 @@ class PrintDialog(QDialog):
             self.printer_combo.blockSignals(True)
             self.printer_combo.setCurrentIndex(index)
             self.printer_combo.blockSignals(False)
+            self._apply_duplex_support()
         self.copies_spin.setValue(max(MIN_COPIES, min(MAX_COPIES, printer.copyCount())))
         gray = printer.colorMode() == QPrinter.ColorMode.GrayScale
         self.color_combo.setCurrentIndex(self.color_combo.findData(PrintColor.GRAYSCALE if gray else PrintColor.COLOR))
+        duplex_after = _DUPLEX_FROM_QT.get(printer.duplex())
+        if duplex_after is not None and duplex_after != duplex_before:
+            index = self.duplex_combo.findData(duplex_after)
+            if index >= 0:
+                self.duplex_combo.setCurrentIndex(index)
         self.refresh_preview()
+
+    def _push_duplex(self, printer: QPrinter) -> PrintDuplex | None:
+        """Entrega la doble cara elegida al cuadro del controlador y devuelve lo que quedó."""
+        try:
+            printer.setDuplex(_DUPLEX_TO_QT[self._duplex()])
+        except Exception as error:
+            _LOGGER.warning("No se pudo fijar la doble cara (%s)", type(error).__name__)
+        return _DUPLEX_FROM_QT.get(printer.duplex())
 
     # -- vista previa ---------------------------------------------------------------------
 
     def go_to_preview(self, position: int) -> None:
-        if 0 <= position < len(self._pages):
+        if 0 <= position < len(self._sheets):
             self._position = position
             self.refresh_preview()
 
@@ -452,34 +690,62 @@ class PrintDialog(QDialog):
         if printer is None:
             self.preview.show_message(strings_es.Print.PREVIEW_NO_PRINTER)
             return
-        index = self.preview_page
-        if index is None:
+        if not self._sheets:
             self.preview.show_message(strings_es.Print.PREVIEW_NO_PAGES)
             return
+        per_sheet = self._pages_per_sheet()
         try:
-            image = self._preview_image(index)
-            width, height = self._displayed_size(index)
-            sheet = self._sheet_for(printer, width, height)
+            indexes = self._sheets[self._position]
+            sizes = [self._displayed_size(index) for index in indexes]
+            images = [self._preview_image(index) for index in indexes]
+            landscape = sheet_is_landscape_for_nup(
+                self._orientation(), sizes[0][0], sizes[0][1], per_sheet
+            )
+            sheet = self._sheet_for(printer, landscape)
         except Exception as error:  # la vista previa nunca impide imprimir
             _LOGGER.warning("No se pudo mostrar la vista previa (%s)", type(error).__name__)
             self.preview.show_message(strings_es.Print.PREVIEW_FAILED)
             return
-        if self._color() is PrintColor.GRAYSCALE:
-            image = image.convertToFormat(QImage.Format.Format_Grayscale8)
-        self.preview.show_page(sheet, image)
+        gray = self._color() is PrintColor.GRAYSCALE
+        pages = [
+            PreviewPage(
+                image.convertToFormat(QImage.Format.Format_Grayscale8) if gray else image,
+                width,
+                height,
+            )
+            for image, (width, height) in zip(images, sizes, strict=True)
+        ]
+        self.preview.show_sheet(sheet, pages, pages_per_sheet=per_sheet, scale=self._scale())
+
+    def _describe_pages(self, sheet: tuple[int, ...]) -> str:
+        text = strings_es.Print
+        numbers = [page + 1 for page in sheet]
+        if len(numbers) == 1:
+            return text.SHEET_PAGE_ONE.format(first=numbers[0])
+        if all(b == a + 1 for a, b in zip(numbers, numbers[1:], strict=False)):
+            return text.SHEET_PAGES_RANGE.format(first=numbers[0], last=numbers[-1])
+        return text.SHEET_PAGES_LIST.format(list=", ".join(str(n) for n in numbers))
 
     def _update_navigation(self) -> None:
-        count = len(self._pages)
+        count = len(self._sheets)
         self.previous_button.setEnabled(self._position > 0)
         self.next_button.setEnabled(self._position < count - 1)
-        if count:
+        if not count:
+            self.position_label.setText("")
+        elif self._pages_per_sheet() is PagesPerSheet.ONE:
             self.position_label.setText(
                 strings_es.Print.PREVIEW_POSITION.format(
                     position=self._position + 1, count=count, page=self._pages[self._position] + 1
                 )
             )
         else:
-            self.position_label.setText("")
+            self.position_label.setText(
+                strings_es.Print.PREVIEW_POSITION_SHEET.format(
+                    position=self._position + 1,
+                    count=count,
+                    pages=self._describe_pages(self._sheets[self._position]),
+                )
+            )
 
     def _ensure_handle(self) -> PdfDocumentHandle:
         if self._handle is None:
@@ -491,22 +757,25 @@ class PrintDialog(QDialog):
         return displayed_size_pt(width, height, self._context.rotations.get(index, 0))
 
     def _preview_image(self, index: int) -> QImage:
-        """Página a ~120 DPI con su giro sin guardar; solo se renderiza si cambió de página."""
-        if self._cached is not None and self._cached[0] == index:
-            return self._cached[1]
+        """Página a ~120 DPI con su giro sin guardar; la caché acotada evita renderizar de nuevo."""
+        cached = self._cache.get(index)
+        if cached is not None:
+            self._cache.move_to_end(index)
+            return cached
         width, height = self._displayed_size(index)
         dpi = safe_print_dpi(PREVIEW_DPI, width, height)
         rendered = self._context.engine.render_page(
             self._ensure_handle(), index, zoom_key_for_dpi(dpi)
         )
         image = page_image(rendered, self._context.rotations.get(index, 0))
-        self._cached = (index, image)
+        self._cache[index] = image
+        while len(self._cache) > _PREVIEW_CACHE_PAGES:
+            self._cache.popitem(last=False)
         return image
 
-    def _sheet_for(self, printer: QPrinter, width: float, height: float) -> SheetGeometry:
-        """Hoja de la impresora con la orientación que tendrá esta página al imprimirse."""
+    def _sheet_for(self, printer: QPrinter, landscape: bool) -> SheetGeometry:
+        """Hoja de la impresora con la orientación que tendrá al imprimirse."""
         layout = QPageLayout(printer.pageLayout())
-        landscape = sheet_is_landscape(self._orientation(), width, height)
         layout.setOrientation(
             QPageLayout.Orientation.Landscape if landscape else QPageLayout.Orientation.Portrait
         )
@@ -518,7 +787,7 @@ class PrintDialog(QDialog):
     def close_resources(self) -> None:
         self._debounce.stop()
         handle, self._handle = self._handle, None
-        self._cached = None
+        self._cache.clear()
         if handle is not None:
             try:
                 handle.close()

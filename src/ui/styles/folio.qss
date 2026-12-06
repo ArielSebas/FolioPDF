@@ -1050,6 +1050,13 @@ QLabel#printStatus[state="error"] {
 QLabel#printStatus[state="hint"] {
     color: @TEXT_HINT@;
 }
+QScrollArea#printOptionsScroll {
+    background: transparent;
+    border: none;
+}
+QScrollArea#printOptionsScroll > QWidget > QWidget#printOptionsContent {
+    background: transparent;
+}
 QPushButton#printMoreOptions {
     padding: 2px 4px;
     border: 1px solid transparent;

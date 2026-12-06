@@ -1,7 +1,7 @@
-"""Trabajo de impresión: una página por turno del bucle de eventos, con cancelación inmediata.
+"""Trabajo de impresión: una hoja por turno del bucle de eventos, con cancelación inmediata.
 
 Qt exige pintar en un ``QPrinter`` desde el hilo de la interfaz. Para no congelar la ventana el
-trabajo renderiza e imprime una página por cada vuelta de un ``QTimer`` de 0 ms y, además,
+trabajo renderiza e imprime una hoja (1, 2, 4 o 6 páginas) por cada vuelta de un ``QTimer`` de 0 ms y, además,
 atiende los eventos pendientes antes de renderizar y antes de pintar cada página, de modo que
 el clic en «Cancelar» responde enseguida aunque una página tarde.
 
@@ -24,20 +24,30 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QRectF, QTimer, Signal
-from PySide6.QtGui import QPageLayout, QPainter
+from PySide6.QtGui import QImage, QPageLayout, QPainter
 from PySide6.QtPrintSupport import QPrinter
 
 from application.messages_es import MessageCatalog
 from application.ports.pdf_engine import PdfDocumentHandle, PdfEnginePort
 from domain.errors import FolioError
 from domain.printing import (
+    POINTS_PER_INCH,
+    PagesPerSheet,
     PrintColor,
+    PrintDuplex,
+    PrintScale,
     PrintSettings,
+    actual_size_centered,
     displayed_size_pt,
-    expand_copies,
+    expand_sheet_copies,
     fit_centered,
+    group_pages_into_sheets,
+    nup_cell_rects,
+    nup_gap,
+    nup_grid,
+    safe_nup_cell_dpi,
     safe_print_dpi,
-    sheet_is_landscape,
+    sheet_is_landscape_for_nup,
     zoom_key_for_dpi,
 )
 from ui import strings_es
@@ -46,6 +56,11 @@ from ui.printing.page_image import page_image
 
 _LOGGER = logging.getLogger("foliopdf.ui.print")
 _EVENTS_BUDGET_MS = 15
+_DUPLEX_MODES = {
+    PrintDuplex.NONE: QPrinter.DuplexMode.DuplexNone,
+    PrintDuplex.LONG_EDGE: QPrinter.DuplexMode.DuplexLongSide,
+    PrintDuplex.SHORT_EDGE: QPrinter.DuplexMode.DuplexShortSide,
+}
 
 
 class _PrinterError(Exception):
@@ -81,7 +96,7 @@ class PrintJob(QObject):
         self._settings = settings
         self._rotations = dict(rotations or {})
         self._catalog = catalog if catalog is not None else MessageCatalog()
-        self._sequence: tuple[int, ...] = ()
+        self._sheets: tuple[tuple[int, ...], ...] = ()
         self._handle: PdfDocumentHandle | None = None
         self._painter = QPainter()
         self._position = 0
@@ -104,7 +119,7 @@ class PrintJob(QObject):
 
     @property
     def total(self) -> int:
-        return len(self._sequence)
+        return len(self._sheets)
 
     # -- ciclo de vida --------------------------------------------------------------------
 
@@ -112,12 +127,13 @@ class PrintJob(QObject):
         """Abre el documento y la impresora; las páginas se imprimen con ``step``."""
         if self._finished:
             return
-        self._sequence = self._plan_sequence()
+        self._sheets = self._plan_sheets()
         self._remember_output()
         try:
             self._handle = self._engine.open(self._source)
-            width, height = self._displayed_size(self._sequence[0])
+            width, height = self._displayed_size(self._sheets[0][0])
             self._apply_orientation(width, height)
+            self._printer.setDuplex(_DUPLEX_MODES[self._settings.duplex])
             self._printer.setColorMode(
                 QPrinter.ColorMode.GrayScale
                 if self._settings.color is PrintColor.GRAYSCALE
@@ -161,14 +177,15 @@ class PrintJob(QObject):
 
     # -- planificación --------------------------------------------------------------------
 
-    def _plan_sequence(self) -> tuple[int, ...]:
-        """Páginas por imprimir; si la impresora no hace copias, se repiten aquí."""
+    def _plan_sheets(self) -> tuple[tuple[int, ...], ...]:
+        """Hojas por imprimir; si la impresora no hace copias, se repiten aquí (hojas completas)."""
+        sheets = group_pages_into_sheets(self._settings.pages, self._settings.pages_per_sheet)
         copies = self._settings.copies
         if self._printer.supportsMultipleCopies():
             self._printer.setCopyCount(copies)
-            return tuple(self._settings.pages)
+            return sheets
         self._printer.setCopyCount(1)
-        return expand_copies(self._settings.pages, copies)
+        return expand_sheet_copies(sheets, copies)
 
     def _remember_output(self) -> None:
         name = self._printer.outputFileName()
@@ -189,7 +206,9 @@ class PrintJob(QObject):
         """Hoja horizontal o vertical: la elegida, o la que pide cada página en automático."""
         wanted = (
             QPageLayout.Orientation.Landscape
-            if sheet_is_landscape(self._settings.orientation, width, height)
+            if sheet_is_landscape_for_nup(
+                self._settings.orientation, width, height, self._settings.pages_per_sheet
+            )
             else QPageLayout.Orientation.Portrait
         )
         if self._printer.pageLayout().orientation() != wanted:
@@ -204,7 +223,7 @@ class PrintJob(QObject):
         if self._cancel_requested:
             return
         try:
-            if not self._print_page(self._position):
+            if not self._print_sheet(self._position):
                 return
         except _PrinterError:
             self._fail(strings_es.Print.PRINTER_UNAVAILABLE)
@@ -217,36 +236,107 @@ class PrintJob(QObject):
             self._fail(strings_es.Print.PRINT_FAILED)
             return
         self._position += 1
-        self.progress.emit(self._position, len(self._sequence))
-        if self._position >= len(self._sequence):
+        self.progress.emit(self._position, len(self._sheets))
+        if self._position >= len(self._sheets):
             self._close_resources()
             self.completed.emit()
 
-    def _print_page(self, position: int) -> bool:
-        """Imprime una página. ``False`` si se pidió cancelar antes de pintarla."""
+    def _render(self, index: int, dpi: int) -> QImage:
         assert self._handle is not None
+        rendered = self._engine.render_page(self._handle, index, zoom_key_for_dpi(dpi))
+        return page_image(
+            rendered,
+            self._rotations.get(index, 0),
+            grayscale=self._settings.color is PrintColor.GRAYSCALE,
+        )
+
+    def _print_sheet(self, position: int) -> bool:
+        """Imprime una hoja. ``False`` si se pidió cancelar antes de pintarla."""
         if self._pump_events():
             return False
-        index = self._sequence[position]
-        angle = self._rotations.get(index, 0)
-        width_pt, height_pt = self._displayed_size(index)
+        sheet = self._sheets[position]
+        sizes = [self._displayed_size(index) for index in sheet]
+        first_width, first_height = sizes[0]
+        # La orientación se fija antes de renderizar para conocer el área real de la hoja.
+        self._apply_orientation(first_width, first_height)
+        per_sheet = self._settings.pages_per_sheet
+        if per_sheet is PagesPerSheet.ONE:
+            return self._print_single(position, sheet[0], first_width, first_height)
+        return self._print_nup(position, sheet, sizes, per_sheet)
+
+    def _new_sheet(self, position: int) -> None:
+        if position > 0 and not self._printer.newPage():
+            raise _PrinterError
+
+    def _print_single(self, position: int, index: int, width_pt: float, height_pt: float) -> bool:
         dpi = safe_print_dpi(self._printer.resolution(), width_pt, height_pt)
-        rendered = self._engine.render_page(self._handle, index, zoom_key_for_dpi(dpi))
-        image = page_image(
-            rendered, angle, grayscale=self._settings.color is PrintColor.GRAYSCALE
-        )
+        image = self._render(index, dpi)
         if self._pump_events():
             return False  # cancelado mientras se renderizaba: nada se manda a la impresora
-        if position > 0:
-            self._apply_orientation(width_pt, height_pt)
-            if not self._printer.newPage():
-                raise _PrinterError
+        self._new_sheet(position)
         area = self._printer.pageRect(QPrinter.Unit.DevicePixel)
-        x, y, width, height = fit_centered(image.width(), image.height(), area.width(), area.height())
         self._painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self._settings.effective_scale is PrintScale.ACTUAL_SIZE:
+            self._draw_actual_size(image, width_pt, height_pt, area)
+            return True
+        x, y, width, height = fit_centered(image.width(), image.height(), area.width(), area.height())
         self._painter.drawImage(QRectF(x, y, width, height), image)
         return True
 
+    def _draw_actual_size(
+        self, image: QImage, width_pt: float, height_pt: float, area: QRectF
+    ) -> None:
+        """Página a su tamaño físico, centrada; lo que excede el área imprimible se recorta."""
+        printable_pt = self._printer.pageLayout().paintRect(QPageLayout.Unit.Point)
+        x, y, width, height = actual_size_centered(
+            width_pt, height_pt, printable_pt.width(), printable_pt.height()
+        )
+        px_per_pt_x = area.width() / printable_pt.width()
+        px_per_pt_y = area.height() / printable_pt.height()
+        self._painter.save()
+        self._painter.setClipRect(QRectF(0, 0, area.width(), area.height()))
+        self._painter.drawImage(
+            QRectF(x * px_per_pt_x, y * px_per_pt_y, width * px_per_pt_x, height * px_per_pt_y),
+            image,
+        )
+        self._painter.restore()
+
+    def _print_nup(
+        self,
+        position: int,
+        sheet: tuple[int, ...],
+        sizes: list[tuple[float, float]],
+        per_sheet: PagesPerSheet,
+    ) -> bool:
+        device_dpi = self._printer.resolution()
+        cells = self._nup_cells(self._printer.pageRect(QPrinter.Unit.DevicePixel), per_sheet)
+        images: list[QImage] = []
+        for index, (width_pt, height_pt), cell in zip(sheet, sizes, cells, strict=False):
+            cell_w_pt = cell.width() / device_dpi * POINTS_PER_INCH
+            cell_h_pt = cell.height() / device_dpi * POINTS_PER_INCH
+            dpi = safe_nup_cell_dpi(
+                device_dpi, width_pt, height_pt, cell_w_pt, cell_h_pt, per_sheet
+            )
+            images.append(self._render(index, dpi))
+            if self._pump_events():
+                return False  # cancelado a mitad de hoja: no se pinta nada de ella
+        self._new_sheet(position)
+        cells = self._nup_cells(self._printer.pageRect(QPrinter.Unit.DevicePixel), per_sheet)
+        self._painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        for image, cell in zip(images, cells, strict=False):
+            x, y, width, height = fit_centered(
+                image.width(), image.height(), cell.width(), cell.height()
+            )
+            self._painter.drawImage(QRectF(cell.x() + x, cell.y() + y, width, height), image)
+        return True
+
+    def _nup_cells(self, area: QRectF, per_sheet: PagesPerSheet) -> list[QRectF]:
+        cols, rows = nup_grid(per_sheet, area.width() > area.height())
+        gap = nup_gap(area.width(), per_sheet)
+        return [
+            QRectF(x, y, w, h)
+            for x, y, w, h in nup_cell_rects(area.width(), area.height(), cols, rows, gap)
+        ]
     # -- cierre ---------------------------------------------------------------------------
 
     def _request_stop(self, *, silent: bool) -> None:
