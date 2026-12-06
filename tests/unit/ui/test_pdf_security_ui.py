@@ -101,7 +101,7 @@ def test_the_buttons_trigger_their_actions(qtbot: QtBot) -> None:
     assert window.open_pdf(DOC)
     calls: list[str] = []
     names = (
-        "add_merge_files", "merge", "split", "extract", "delete", "rotate", "to_word",
+        "add_merge_files", "merge", "split", "extract", "delete", "rotate", "to_word", "to_markdown",
         "make_searchable", "to_images", "from_images", "feedback", "shutdown", "compress",
     )  # fmt: skip
     actions = SimpleNamespace(

@@ -84,6 +84,9 @@ class Ribbon:
     SAVE_ROTATION_NEEDS_PREVIEW: Final = "Primero pulsa «Girar páginas» para ver el giro"
 
     TO_WORD: Final = ToolText("PDF a Word", "Convierte el PDF en un documento de Word")
+    TO_MARKDOWN: Final = ToolText(
+        "PDF a Markdown", "Convierte el PDF en un archivo de texto Markdown (.md)"
+    )
     MAKE_SEARCHABLE: Final = ToolText(
         "Detectar texto\n(escaneados)",  # 2 líneas en la cinta; el diálogo usa una sola
         "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF",
@@ -131,7 +134,7 @@ class Ribbon:
         CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
         SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
-        TO_WORD, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
+        TO_WORD, TO_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
     )  # fmt: skip
@@ -514,6 +517,50 @@ class WordDialog:
     CONVERT: Final = "Convertir"
 
 
+class MarkdownDialog:
+    """Diálogo «PDF a Markdown». Las páginas escaneadas sin OCR no aportan texto al ``.md``."""
+
+    TITLE: Final = "PDF a Markdown"
+    ANALYZING: Final = "Buscando páginas escaneadas…"
+    RANGE_LABEL: Final = "Páginas (vacío = todas):"
+    PAGE_BREAKS: Final = ToolText(
+        "Separar páginas con una línea (---)",
+        "Pone una línea horizontal entre el texto de una página y el de la siguiente.",
+    )
+    SCANNED_INTRO_ONE: Final = (
+        "Este PDF tiene 1 página escaneada (es una imagen). "
+        "Sin reconocer su texto, no aportará nada al archivo .md."
+    )
+    SCANNED_INTRO: Final = (
+        "Este PDF tiene {count} páginas escaneadas (son imágenes). "
+        "Sin reconocer su texto, no aportarán nada al archivo .md."
+    )
+    OPTION_OCR: Final = ToolText(
+        "Reconocer su texto con OCR",
+        "Lee el texto de las páginas escaneadas para incluirlo en el archivo Markdown.",
+    )
+    OPTION_SKIP: Final = ToolText(
+        "Omitir las páginas escaneadas (sin texto)",
+        "Las páginas escaneadas no aportan texto al archivo Markdown. Es lo más rápido.",
+    )
+    PICKER_HINT: Final = (
+        "Quita la marca de las páginas que quieras omitir, por ejemplo fotos o capturas."
+    )
+    PICKER_COUNT: Final = "{selected} de {total} se reconocerán con OCR"
+    PICKER_EMPTY: Final = "No hay páginas escaneadas en ese rango."
+    MARK_ALL: Final = ToolText("Marcar todas", "Reconoce con OCR todas las páginas escaneadas")
+    UNMARK_ALL: Final = ToolText("Desmarcar todas", "Omite todas las páginas escaneadas")
+    PICKER_CAPTION: Final = "Página {page}"
+    PICKER_ITEM_TOOLTIP: Final = "Marcada: se reconoce con OCR. Sin marca: se omite."
+    ADVANCED: Final = "Opciones avanzadas"
+    FORCE_OCR: Final = ToolText(
+        "Forzar OCR en todas las páginas",
+        "Para PDF con texto defectuoso: reconoce el texto de todas las páginas. Es más lento.",
+    )
+    FORCE_OCR_NOTE: Final = "Se reconocerá el texto de todas las páginas del rango."
+    CONVERT: Final = "Convertir"
+
+
 class PagePicker:
     """Selector visual de páginas (cuadrícula de miniaturas) junto al campo «Páginas»."""
     HINT: Final = "Haz clic en las páginas que quieras. Con Shift + clic marcas un rango."
@@ -815,6 +862,8 @@ class FileDialogs:
     WORD_FILTER: Final = "Documentos de Word (*.docx)"
     SAVE_PDF_TITLE: Final = "Guardar PDF como"
     SAVE_WORD_TITLE: Final = "Guardar documento de Word como"
+    MARKDOWN_FILTER: Final = "Markdown (*.md)"
+    SAVE_MARKDOWN_TITLE: Final = "Guardar como Markdown"
     PICK_PDFS_TITLE: Final = "Agregar PDFs"
     CHOOSE_FOLDER_TITLE: Final = "Elegir la carpeta donde guardar"
     NO_SCANNED_TITLE: Final = "Sin páginas escaneadas"

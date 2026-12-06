@@ -416,6 +416,10 @@ _NOTICES: Final[dict[ResultNotice, str]] = {
         "Algunas páginas están escaneadas y, sin reconocimiento de texto, "
         "podrían quedar como imágenes en el documento de Word."
     ),
+    ResultNotice.SCANNED_PAGES_WITHOUT_TEXT: (
+        "Algunas páginas están escaneadas y, sin reconocimiento de texto, "
+        "no aparecerán en el archivo Markdown."
+    ),
     ResultNotice.PROTECTION_NOT_KEPT: (
         "El PDF original tenía contraseña, pero esta copia no la conserva. "
         "Usa «Proteger PDF» si quieres protegerla."

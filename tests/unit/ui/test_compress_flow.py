@@ -88,7 +88,7 @@ def test_clicking_the_button_calls_the_compress_action(qtbot: QtBot) -> None:
         **{
             name: (lambda *a, **k: None)
             for name in (
-                "add_merge_files", "merge", "split", "extract", "delete", "rotate", "to_word",
+                "add_merge_files", "merge", "split", "extract", "delete", "rotate", "to_word", "to_markdown",
                 "make_searchable", "to_images", "from_images", "feedback", "shutdown", "protect", "unlock",
             )
         },

@@ -61,6 +61,7 @@ module = [
     "infrastructure.pdf.pymupdf_stamps",
     "infrastructure.pdf.session_passwords",
     "infrastructure.docx.pdf2docx_adapter",
+    "infrastructure.markdown.pymupdf_markdown_adapter",
     "infrastructure.images.pillow_adapter",
 ]
 disallow_untyped_calls = false

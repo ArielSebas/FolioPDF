@@ -402,6 +402,27 @@ QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off {
     image: url("@RESOURCES@/spin_down@SPIN_VARIANT@_disabled.png");
 }
 
+/* Lista desplegable: se estiliza el botón y su flecha (si no, Fusion deja una raya gris bajo la
+   flecha). Misma flecha y variante clara u oscura que el cuadro numérico. */
+QComboBox {
+    padding-right: 26px;
+    min-height: 22px;
+}
+QComboBox::drop-down {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 24px;
+    border: none;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    image: url("@RESOURCES@/spin_down@SPIN_VARIANT@.png");
+    width: 10px;
+    height: 6px;
+}
+QComboBox::down-arrow:disabled {
+    image: url("@RESOURCES@/spin_down@SPIN_VARIANT@_disabled.png");
+}
 QComboBox QAbstractItemView {
     background-color: @SURFACE@;
     color: @TEXT_PRIMARY@;

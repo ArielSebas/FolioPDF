@@ -26,6 +26,7 @@ from application.use_cases.analyze_scanned_pages import (
 )
 from application.use_cases.common import OperationResult, ResultNotice, range_errors_with_total
 from application.use_cases.compress_pdf import CompressPdfUseCase, CompressRequest
+from application.use_cases.convert_to_markdown import ConvertToMarkdown, MarkdownRequest
 from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages, PageSelectionRequest
@@ -41,6 +42,7 @@ from application.use_cases.unlock_pdf import PdfProtection, UnlockPdfUseCase, Un
 from domain.compression import CompressionResult
 from domain.errors import ErrorCode, FolioError, UnexpectedError
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
+from domain.markdown import MarkdownOptions
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
 from domain.operations import build_delete_plan, build_extract_plan, build_split_plan
 from domain.page_range import parse_page_ranges
@@ -53,6 +55,7 @@ from ui.compression_text import compression_summary
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
 from ui.dialogs.password_dialogs import PasswordVerifier
+from ui.dialogs.markdown_choice import MarkdownChoice
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
 from ui.dialogs.searchable_choice import SearchableChoice
 from ui.dialogs.word_choice import WordChoice
@@ -64,6 +67,7 @@ from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, 
 
 _PDF: Final = ".pdf"
 _DOCX: Final = ".docx"
+_MARKDOWN: Final = ".md"
 _OCR_ERROR_CODES: Final = frozenset(
     {ErrorCode.OCR_UNAVAILABLE, ErrorCode.OCR_FAILED, ErrorCode.SEARCHABLE_NEEDS_OCR}
 )
@@ -74,6 +78,7 @@ _COPIES_OF_OPEN_DOCUMENT: Final = frozenset(
         OperationKind.DELETE,
         OperationKind.ROTATE,
         OperationKind.TO_WORD,
+        OperationKind.TO_MARKDOWN,
         OperationKind.MAKE_SEARCHABLE,
         OperationKind.COMPRESS,
         OperationKind.NUMBER_PAGES,
@@ -99,6 +104,8 @@ class UseCases(Protocol):
     def rotate(self) -> RotatePages: ...
     @property
     def convert_to_word(self) -> ConvertToWord: ...
+    @property
+    def convert_to_markdown(self) -> ConvertToMarkdown: ...
     @property
     def analyze_scanned_pages(self) -> AnalyzeScannedPages: ...
     @property
@@ -138,6 +145,9 @@ class Dialogs(Protocol):
     def word_options(
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> WordChoice | None: ...
+    def markdown_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> MarkdownChoice | None: ...
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
     def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None: ...
     def compress_options(
@@ -360,6 +370,15 @@ class OperationController(QObject):
     def to_word(self) -> None:
         """Primero averigua (en segundo plano, cancelable) qué páginas son escaneadas; con ese
         dato abre el diálogo de opciones y, si la persona acepta, lanza la conversión."""
+        self._analyze_scanned_then(strings_es.WordDialog.ANALYZING, self._ask_word_options)
+
+    def to_markdown(self) -> None:
+        """Mismo flujo en dos pasos que Word: análisis de escaneadas y luego el diálogo."""
+        self._analyze_scanned_then(strings_es.MarkdownDialog.ANALYZING, self._ask_markdown_options)
+
+    def _analyze_scanned_then(
+        self, message: str, ask: Callable[[Path, ScanAnalysis], None]
+    ) -> None:
         source = self._window.document_path
         if source is None:
             return
@@ -367,7 +386,7 @@ class OperationController(QObject):
             self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
             return
         use_case = self._cases.analyze_scanned_pages
-        self._window.begin_progress(strings_es.WordDialog.ANALYZING)
+        self._window.begin_progress(message)
         self._window.set_operation_running(True)
 
         def job(progress: ProgressCallback, token: CancellationToken) -> object:
@@ -382,17 +401,23 @@ class OperationController(QObject):
         self._current = handle
         self._window.progress_panel.bind(handle)
         signals = handle.signals
-        signals.succeeded.connect(lambda result: self._on_scan_analyzed(handle, source, result))
+        signals.succeeded.connect(lambda result: self._on_scan_analyzed(handle, source, result, ask))
         signals.failed.connect(lambda info: self._on_scan_analysis_failed(handle, info))
         signals.cancelled.connect(lambda: self._on_scan_analysis_cancelled(handle))
         signals.finished.connect(lambda: self._on_finished(handle))
 
-    def _on_scan_analyzed(self, handle: OperationHandle, source: Path, result: object) -> None:
+    def _on_scan_analyzed(
+        self,
+        handle: OperationHandle,
+        source: Path,
+        result: object,
+        ask: Callable[[Path, ScanAnalysis], None] | None = None,
+    ) -> None:
         if handle is not self._current:
             return
         self._release_ui()
         if isinstance(result, ScanAnalysis):
-            self._ask_word_options(source, result)
+            (ask if ask is not None else self._ask_word_options)(source, result)
 
     def _on_scan_analysis_failed(self, handle: OperationHandle, info: ErrorInfo) -> None:
         if handle is not self._current:
@@ -426,6 +451,36 @@ class OperationController(QObject):
                     range_text=choice.range_text,
                     mode=choice.mode,
                     keep_as_image=choice.keep_as_image,
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def _ask_markdown_options(self, source: Path, analysis: ScanAnalysis) -> None:
+        choice = self._dialogs.markdown_options(
+            source, analysis.page_count, analysis.scanned_pages
+        )
+        if choice is None:
+            return
+        destination = self._ask_destination(
+            strings_es.FileDialogs.SAVE_MARKDOWN_TITLE,
+            source.with_suffix(_MARKDOWN),
+            strings_es.FileDialogs.MARKDOWN_FILTER,
+            _MARKDOWN,
+        )
+        if destination is None:
+            return
+        use_case = self._cases.convert_to_markdown
+        self._start(
+            _Pending(
+                OperationKind.TO_MARKDOWN,
+                MarkdownRequest(
+                    source=source,
+                    destination=destination,
+                    range_text=choice.range_text,
+                    mode=choice.mode,
+                    skip_ocr_pages=choice.skip_ocr_pages,
+                    options=MarkdownOptions(include_page_breaks=choice.include_page_breaks),
                 ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
@@ -857,17 +912,17 @@ class OperationController(QObject):
         return None
 
     def _with_new_destination(self, pending: _Pending, current: Path) -> _Pending | None:
-        extension = _DOCX if current.suffix.lower() == _DOCX else _PDF
-        title = (
-            strings_es.FileDialogs.SAVE_WORD_TITLE
-            if extension == _DOCX
-            else strings_es.FileDialogs.SAVE_PDF_TITLE
-        )
-        file_filter = (
-            strings_es.FileDialogs.WORD_FILTER
-            if extension == _DOCX
-            else strings_es.FileDialogs.PDF_FILTER
-        )
+        extension = current.suffix.lower()
+        if extension == _DOCX:
+            title = strings_es.FileDialogs.SAVE_WORD_TITLE
+            file_filter = strings_es.FileDialogs.WORD_FILTER
+        elif extension == _MARKDOWN:
+            title = strings_es.FileDialogs.SAVE_MARKDOWN_TITLE
+            file_filter = strings_es.FileDialogs.MARKDOWN_FILTER
+        else:
+            extension = _PDF
+            title = strings_es.FileDialogs.SAVE_PDF_TITLE
+            file_filter = strings_es.FileDialogs.PDF_FILTER
         chosen = self._ask_destination(title, current, file_filter, extension)
         if chosen is None:
             return None
@@ -875,6 +930,9 @@ class OperationController(QObject):
 
     def _on_ocr_problem(self, pending: _Pending, info: ErrorInfo) -> _Pending | None:
         choice = self._dialogs.ocr_fallback(pending.kind, info.message)
-        if choice is OcrFallback.CONTINUE_WITHOUT_OCR and pending.kind is OperationKind.TO_WORD:
+        if choice is OcrFallback.CONTINUE_WITHOUT_OCR and pending.kind in (
+            OperationKind.TO_WORD,
+            OperationKind.TO_MARKDOWN,
+        ):
             return pending.changed(mode=OcrMode.DISABLED, completed_without_ocr=True)
         return None

@@ -123,7 +123,7 @@ def test_stylesheet_defines_spinbox_buttons_and_arrow_images(qtbot: QtBot) -> No
     sheet = read_stylesheet()
     assert "@RESOURCES@" not in sheet  # el cargador rellena la ruta
     images = [line for line in sheet.splitlines() if "image: url(" in line and "spin_" in line]
-    assert len(images) == 4
+    assert len(images) == 6  # 4 del cuadro numérico + 2 de la lista desplegable
     for line in images:
         path = Path(line.split('url("')[1].split('")')[0])
         assert path.is_file(), path

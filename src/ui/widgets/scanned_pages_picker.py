@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QMouseEvent, QPixmap
@@ -89,9 +89,13 @@ class ScannedPagesPicker(QWidget):
         source: Path | None,
         scanned_pages: Sequence[int],
         parent: QWidget | None = None,
+        *,
+        texts: Any = None,
     ) -> None:
         super().__init__(parent)
-        text = strings_es.WordDialog
+        # Word y Markdown usan el mismo selector con sus propios textos (mismos nombres).
+        text = texts if texts is not None else strings_es.WordDialog
+        self._text = text
         self._engine = engine
         self._source = source
         self._pages = sorted(set(scanned_pages))
@@ -232,7 +236,7 @@ class ScannedPagesPicker(QWidget):
     def _refresh(self) -> None:
         total = len(self._visible)
         self.count_label.setText(
-            strings_es.WordDialog.PICKER_COUNT.format(selected=len(self.checked_pages()), total=total)
+            self._text.PICKER_COUNT.format(selected=len(self.checked_pages()), total=total)
         )
         self.empty_label.setVisible(total == 0)
         self.list.setVisible(total > 0)

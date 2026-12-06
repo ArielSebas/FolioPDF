@@ -72,6 +72,10 @@ def test_use_cases_share_the_same_adapters_and_config(env: dict[str, Path]) -> N
     container = build(env)
     assert container.merge._engine is container.pdf_engine  # type: ignore[attr-defined]
     assert container.convert_to_word._converter is container.docx_converter  # type: ignore[attr-defined]
+    assert container.convert_to_markdown._converter is container.markdown_converter  # type: ignore[attr-defined]
+    assert container.markdown_converter._passwords is container.pdf_engine._passwords  # type: ignore[attr-defined]
+    assert container.convert_to_markdown._converter is container.markdown_converter  # type: ignore[attr-defined]
+    assert container.markdown_converter._passwords is container.pdf_engine._passwords  # type: ignore[attr-defined]
     assert container.images_to_pdf._converter is container.image_converter  # type: ignore[attr-defined]
     assert container.send_feedback._port is container.feedback  # type: ignore[attr-defined]
     assert container.merge._config is container.config  # type: ignore[attr-defined]

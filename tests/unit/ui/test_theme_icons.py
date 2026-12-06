@@ -66,6 +66,38 @@ def test_appearance_icon_exists_and_is_drawn() -> None:
     assert has_color(img, LIGHT.accent)
 
 
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["claro", "oscuro"])
+def test_markdown_icon_exists_and_follows_the_theme(tokens: object) -> None:
+    assert "markdown" in ICON_NAMES
+    icon = make_icon("markdown", tokens)  # type: ignore[arg-type]
+    img = image(icon)
+    assert any(img.pixelColor(x, y).alpha() > 0 for x in range(img.width()) for y in range(img.height()))
+    assert has_color(img, tokens.accent)  # type: ignore[attr-defined]
+    assert has_color(img, tokens.text_secondary)  # type: ignore[attr-defined]
+    assert has_color(image(icon, QIcon.Mode.Disabled), tokens.text_disabled)  # type: ignore[attr-defined]
+
+
+def test_markdown_icon_is_a_different_drawing_from_word() -> None:
+    assert image(make_icon("markdown", LIGHT)) != image(make_icon("word", LIGHT))
+    assert image(make_icon("markdown", LIGHT)) != image(make_icon("markdown", VIOLET))
+
+
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["claro", "oscuro"])
+def test_markdown_icon_exists_and_follows_the_theme(tokens: object) -> None:
+    assert "markdown" in ICON_NAMES
+    icon = make_icon("markdown", tokens)  # type: ignore[arg-type]
+    img = image(icon)
+    assert any(img.pixelColor(x, y).alpha() > 0 for x in range(img.width()) for y in range(img.height()))
+    assert has_color(img, tokens.accent)  # type: ignore[attr-defined]
+    assert has_color(img, tokens.text_secondary)  # type: ignore[attr-defined]
+    assert has_color(image(icon, QIcon.Mode.Disabled), tokens.text_disabled)  # type: ignore[attr-defined]
+
+
+def test_markdown_icon_is_a_different_drawing_from_word() -> None:
+    assert image(make_icon("markdown", LIGHT)) != image(make_icon("word", LIGHT))
+    assert image(make_icon("markdown", LIGHT)) != image(make_icon("markdown", VIOLET))
+
+
 def test_unknown_icon_is_an_error() -> None:
     with pytest.raises(KeyError):
         make_icon("no_existe")

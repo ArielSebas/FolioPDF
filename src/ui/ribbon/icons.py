@@ -126,6 +126,12 @@ def _word(p: QPainter, ink: QColor, accent: QColor) -> None:
     _poly(p, (10.5, 11), (13, 21), (16, 13.5), (19, 21), (21.5, 11))
 
 
+def _markdown(p: QPainter, ink: QColor, accent: QColor) -> None:
+    _page(p, ink)
+    p.setPen(_pen(accent, 2.0))
+    _poly(p, (10.5, 21), (10.5, 11), (16, 17), (21.5, 11), (21.5, 21))
+
+
 def _searchable(p: QPainter, ink: QColor, accent: QColor) -> None:
     _page(p, ink, 5, 4, 16, 24)
     p.setPen(_pen(ink))
@@ -367,6 +373,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "delete": _delete,
     "rotate": _rotate,
     "word": _word,
+    "markdown": _markdown,
     "searchable": _searchable,
     "to_images": _to_images,
     "from_images": _from_images,

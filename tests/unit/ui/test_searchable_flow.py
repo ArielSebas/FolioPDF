@@ -168,11 +168,22 @@ def test_long_label_fits_the_convert_tab_without_widening_the_window(qtbot: QtBo
         for line in button.text().split("\n"):  # cada línea cabe entera: sin «…»
             assert metrics.horizontalAdvance(line) < button.width()
         assert button.height() >= button.sizeHint().height()  # las 2 líneas caben en alto
-        buttons = (tab.to_word_button, button, tab.to_images_button, tab.from_images_button)
+        buttons = (
+            tab.to_word_button,
+            tab.to_markdown_button,
+            button,
+            tab.to_images_button,
+            tab.from_images_button,
+        )
         assert len({b.height() for b in buttons}) == 1 and len({b.y() for b in buttons}) == 1
         lefts = [b.x() for b in buttons]
         assert lefts == sorted(lefts)
-        # Con el mismo icono en los 4, el icono empieza en la misma fila de píxeles.
+        # Los 5 botones caben dentro de la pestaña (y esta dentro del ancho mínimo de la ventana).
+        assert buttons[-1].geometry().right() < tab.width() <= MIN_WINDOW_WIDTH
+        for each in buttons:
+            for part in each.text().split("\n"):
+                assert each.fontMetrics().horizontalAdvance(part) < each.width()  # sin «…»
+        # Con el mismo icono en los 5, el icono empieza en la misma fila de píxeles.
         icon = tab.to_word_button.icon()
         for other in buttons[1:]:
             other.setIcon(icon)

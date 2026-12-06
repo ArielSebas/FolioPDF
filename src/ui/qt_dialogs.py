@@ -33,6 +33,8 @@ from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
 from ui.dialogs.page_numbers_dialog import PageNumbersDialog
+from ui.dialogs.markdown_choice import MarkdownChoice
+from ui.dialogs.markdown_options_dialog import MarkdownOptionsDialog
 from ui.dialogs.password_dialogs import PasswordVerifier, UnlockPdfDialog
 from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
@@ -145,6 +147,23 @@ class QtDialogs:
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> WordChoice | None:
         dialog = WordOptionsDialog(
+            total_pages,
+            scanned_pages,
+            engine=self._engine,
+            source=source,
+            initial_pages=self._initial_pages(),
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        try:
+            return dialog.choice() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def markdown_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> MarkdownChoice | None:
+        dialog = MarkdownOptionsDialog(
             total_pages,
             scanned_pages,
             engine=self._engine,
