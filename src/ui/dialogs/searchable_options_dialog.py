@@ -4,11 +4,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -29,6 +31,7 @@ class SearchableOptionsDialog(QDialog):
     def __init__(
         self,
         total_pages: int,
+        scanned_pages: Sequence[int] = (),
         *,
         engine: PdfEnginePort | None = None,
         source: Path | None = None,
@@ -39,6 +42,7 @@ class SearchableOptionsDialog(QDialog):
         super().__init__(parent)
         text = strings_es.SearchableDialog
         self._total = total_pages
+        self.scanned_pages = sorted({p for p in scanned_pages if 0 <= p < total_pages})
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self.setWindowTitle(text.TITLE)
         self.setModal(True)
@@ -64,6 +68,22 @@ class SearchableOptionsDialog(QDialog):
             self.range_edit.setText(format_page_selection(chosen, total_pages))
         self.page_picker = PagePickerWidget(total_pages, engine, source, chosen)
         self.page_picker.bind_line_edit(self.range_edit)
+        # Qué páginas son escaneadas (el análisis ya se hizo antes de abrir este diálogo).
+        self.scanned_summary_label = QLabel()
+        self.scanned_summary_label.setWordWrap(True)
+        self.select_scanned_button = QPushButton(text.SELECT_SCANNED.label)
+        self.select_scanned_button.setToolTip(text.SELECT_SCANNED.tooltip)
+        self.select_scanned_button.clicked.connect(self.select_scanned)
+        if self.scanned_pages:
+            pages = format_page_selection(self.scanned_pages, total_pages)
+            count = len(self.scanned_pages)
+            self.scanned_summary_label.setText(
+                text.SCANNED_SUMMARY_ONE.format(pages=pages)
+                if count == 1
+                else text.SCANNED_SUMMARY.format(count=count, pages=pages)
+            )
+        self.scanned_summary_label.setVisible(bool(self.scanned_pages))
+        self.select_scanned_button.setVisible(bool(self.scanned_pages))
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -81,11 +101,20 @@ class SearchableOptionsDialog(QDialog):
         layout.addWidget(self.range_edit)
         layout.addWidget(total_hint)
         layout.addWidget(self.note_label)
+        layout.addWidget(self.scanned_summary_label)
+        layout.addWidget(self.select_scanned_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.page_picker, 1)  # lo único que absorbe el espacio sobrante
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
+
+    def select_scanned(self) -> None:
+        """Marca en el selector (y en el campo de rango) las páginas escaneadas detectadas."""
+        if not self.scanned_pages:
+            return
+        self.page_picker.set_selected_pages(self.scanned_pages)
+        self.range_edit.setText(self.page_picker.range_text())
 
     def range_text(self) -> str:
         """Rango escrito; vacío significa todas las páginas."""

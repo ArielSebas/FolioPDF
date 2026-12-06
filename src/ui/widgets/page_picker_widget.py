@@ -8,22 +8,23 @@ copiable. Con ``bind_line_edit`` la selección y el texto se mantienen sincroniz
 - Escribir un rango válido en el campo marca las miniaturas. Un texto a medio escribir o
   inválido no cambia la selección.
 
-Las miniaturas se piden de forma diferida (solo las visibles más un margen) a un hilo
-secundario que abre su propio manejador del documento mediante el puerto ``PdfEnginePort``; el
-hilo no toca Qt: deja cada página en un ``UiDispatcher`` y el ``QPixmap`` se crea en la
-interfaz. Mientras llegan, cada página muestra un marcador gris. ``shutdown`` cancela los
-trabajos pendientes (los diálogos lo llaman al cerrarse).
+Las miniaturas se piden de forma diferida (solo las visibles más un margen) a un
+``ThumbnailScheduler``: un hilo de prioridad baja con un manejador del documento que se abre una
+sola vez y una cola priorizada (cada pedido reemplaza la anterior y las visibles van primero),
+con una pausa corta entre miniaturas para no quitarle el GIL a la interfaz. El hilo no toca Qt:
+el ``QPixmap`` se crea en la interfaz. Mientras llegan, cada página muestra un marcador gris.
+``shutdown`` cancela los trabajos pendientes y cierra el documento (los diálogos lo llaman al
+cerrarse).
 """
 from __future__ import annotations
 
-import threading
-import weakref
-from collections.abc import Callable, Iterable, Sequence
+from bisect import bisect_left
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QIcon, QImage, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -46,7 +47,7 @@ from domain.page_range import format_page_selection, parse_page_ranges
 from ui import strings_es
 from ui.styles.loader import current_tokens, is_theme_change
 from ui.viewer.thumbnail_panel import fit_in_box, thumbnail_zoom_key
-from ui.workers.ui_dispatcher import DispatchedTask, UiDispatcher
+from ui.viewer.thumbnail_scheduler import ThumbnailScheduler
 
 PAGE_ROLE: Final = Qt.ItemDataRole.UserRole
 ICON_WIDTH: Final = 64
@@ -59,15 +60,11 @@ LOAD_DELAY_MS: Final = 80
 WAIT_ON_CLOSE_MS: Final = 5000
 
 
-class _Cancel:
+class _Generation:
+    """Contador compartido con el planificador: al cambiar, los resultados viejos se descartan."""
+
     def __init__(self) -> None:
-        self._event = threading.Event()
-
-    def set(self) -> None:
-        self._event.set()
-
-    def is_set(self) -> bool:
-        return self._event.is_set()
+        self.value = 0
 
 
 def _placeholder_icon() -> QIcon:
@@ -205,11 +202,21 @@ class PagePickerWidget(QWidget):
         self._anchor: int | None = None
         self._syncing = False
         self._rendered: set[int] = set()
-        self._cancel = _Cancel()
         self._edit: QLineEdit | None = None
-        self._pool = QThreadPool(self)
-        self._pool.setMaxThreadCount(1)
-        self._dispatcher = UiDispatcher(parent=self)
+        self._generation = _Generation()
+        self._document_opened = False
+        self._closed = False
+        self._scheduler: ThumbnailScheduler | None = (
+            ThumbnailScheduler(
+                engine,
+                self._generation,
+                self._deliver,
+                self,
+                zoom_resolver=thumbnail_zoom_key,
+            )
+            if engine is not None and source is not None
+            else None
+        )
         self._load_timer = QTimer(self)
         self._load_timer.setSingleShot(True)
         self._load_timer.setInterval(LOAD_DELAY_MS)
@@ -403,11 +410,17 @@ class PagePickerWidget(QWidget):
         viewport = self.grid.viewport()
         height = viewport.height()
         area = QRect(0, -margin * height, viewport.width(), height * (1 + 2 * margin))
-        rows: list[int] = []
-        for index, item in enumerate(self._items):
-            if area.intersects(self.grid.visualItemRect(item)):
-                rows.append(index)
-        return rows
+        # Las filas de la cuadrícula crecen con el índice: dos búsquedas binarias dan el primer y
+        # el último elemento visibles sin consultar la geometría de los cientos de páginas.
+        count = len(self._items)
+        indices = range(count)
+        first = bisect_left(
+            indices, True, key=lambda i: self.grid.visualItemRect(self._items[i]).bottom() >= area.top()
+        )
+        last = bisect_left(
+            indices, True, key=lambda i: self.grid.visualItemRect(self._items[i]).top() > area.bottom()
+        )
+        return list(range(first, last))
 
     def _on_scrolled(self, _value: int) -> None:
         self._schedule_load()
@@ -417,45 +430,29 @@ class PagePickerWidget(QWidget):
             self._load_timer.start()
 
     def load_visible(self) -> None:
-        """Pide las miniaturas que faltan de las páginas visibles (cancela el pedido anterior)."""
-        engine, source = self._engine, self._source
-        if engine is None or source is None or self._total <= 0:
+        """Pide las miniaturas que faltan de las páginas visibles. Cada pedido reemplaza al
+        anterior: lo que salió de la ventana sin renderizarse se descarta, y las páginas que se
+        ven ahora van primero."""
+        scheduler = self._scheduler
+        if scheduler is None or self._closed or self._source is None or self._total <= 0:
             return
-        pending = [page for page in self.visible_rows() if page not in self._rendered]
+        visible = self.visible_rows(0)
+        nearby = self.visible_rows()
+        pending = [page for page in nearby if page not in self._rendered]
         if not pending:
             return
-        self._cancel.set()
-        self._cancel = cancel = _Cancel()
-        dispatcher = self._dispatcher
-        # El hilo solo guarda una referencia débil: nunca es el último dueño del widget, así el
-        # envoltorio de Qt no se destruye fuera del hilo de la interfaz.
-        owner = weakref.ref(self)
+        if not self._document_opened:
+            scheduler.open(self._source)  # una sola apertura del documento por selector
+            self._document_opened = True
+        centre = visible[len(visible) // 2] if visible else pending[0]
+        shown = set(visible)
+        pending.sort(key=lambda page: (page not in shown, abs(page - centre)))
+        scheduler.request([(page, 0) for page in pending])  # zoom 0: según el ancho de cada página
 
-        def work() -> None:
-            try:
-                handle = engine.open(source)
-            except Exception:
-                return
-            try:
-                for page in pending:
-                    if cancel.is_set():
-                        return
-                    try:
-                        width = engine.page_size_pt(handle, page)[0]
-                        rendered: RenderedPage | None = engine.render_page(
-                            handle, page, thumbnail_zoom_key(width)
-                        )
-                    except Exception:
-                        rendered = None
-                    dispatcher.post(_deliverer(owner, page, rendered, cancel))
-            finally:
-                handle.close()
-
-        dispatcher.begin()
-        self._pool.start(DispatchedTask(work, dispatcher))
-
-    def _show(self, page: int, rendered: RenderedPage | None, cancel: _Cancel) -> None:
-        if rendered is None or cancel.is_set() or not 0 <= page < self._total:
+    def _deliver(self, generation: int, page: int, rendered: RenderedPage | None) -> None:
+        if rendered is None or generation != self._generation.value or self._closed:
+            return
+        if not 0 <= page < self._total:
             return
         image = QImage(
             rendered.pixels,
@@ -473,16 +470,21 @@ class PagePickerWidget(QWidget):
 
     def wait_for_thumbnails(self, timeout_ms: int = WAIT_ON_CLOSE_MS) -> bool:
         """Espera a los trabajos en curso y entrega sus resultados (pruebas y cierre)."""
-        finished = self._pool.waitForDone(timeout_ms)
-        self._dispatcher.flush()
-        return finished
+        return True if self._scheduler is None else self._scheduler.wait_idle(timeout_ms)
 
     def shutdown(self) -> None:
-        """Cancela el renderizado pendiente y espera al hilo. Llamar antes de destruir."""
+        """Cancela el renderizado pendiente, cierra el documento y espera al hilo. Llamar antes
+        de destruir."""
         self._load_timer.stop()
-        self._cancel.set()
-        self._pool.waitForDone(WAIT_ON_CLOSE_MS)
-        self._dispatcher.flush()
+        self._closed = True
+        self._generation.value += 1
+        if self._scheduler is not None:
+            self._scheduler.shutdown()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - firma de Qt
+        # Usado como ventana propia (o al cerrarlo las pruebas): nada queda en cola ni abierto.
+        self.shutdown()
+        super().closeEvent(event)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -498,14 +500,3 @@ def initial_selection(pages: Sequence[int], total_pages: int) -> list[int]:
     marcadas; con una sola (la página actual) o ninguna, el selector abre vacío."""
     valid = sorted({page for page in pages if 0 <= page < total_pages})
     return valid if len(valid) >= 2 else []
-
-
-def _deliverer(
-    owner: weakref.ref[PagePickerWidget], page: int, rendered: RenderedPage | None, cancel: _Cancel
-) -> Callable[[], None]:
-    def deliver() -> None:
-        picker = owner()
-        if picker is not None:
-            picker._show(page, rendered, cancel)
-
-    return deliver

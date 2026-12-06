@@ -40,7 +40,7 @@ from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.split_pdf import SplitPdf, SplitRequest
 from application.use_cases.unlock_pdf import PdfProtection, UnlockPdfUseCase, UnlockRequest
 from domain.compression import CompressionResult
-from domain.errors import ErrorCode, FolioError, UnexpectedError
+from domain.errors import ErrorCode, FolioError, NoScannedPagesError, UnexpectedError
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.markdown import MarkdownOptions
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
@@ -151,7 +151,9 @@ class Dialogs(Protocol):
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> MarkdownChoice | None: ...
     def image_options(self, total_pages: int) -> tuple[ImageExportOptions, str | None] | None: ...
-    def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None: ...
+    def searchable_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int] = ()
+    ) -> SearchableChoice | None: ...
     def compress_options(
         self, source: Path, total_pages: int, size_bytes: int
     ) -> CompressChoice | None: ...
@@ -274,11 +276,21 @@ class OperationController(QObject):
         answer = ask(source.name)
         if isinstance(answer, tuple):
             answer = UnprotectedCopyDecision(bool(answer[0]), bool(answer[1]))
+        elif not isinstance(answer, UnprotectedCopyDecision):
+            return True  # dobles de prueba que responden a todo con ``None``
         if not answer.proceed:
             return False
         if answer.remember:
             self._unprotected_acknowledged = source
         return True
+
+    def _ready_for_unprotected_copy(self, source: Path) -> bool:
+        """Herramientas con su propio diálogo de opciones: sin otra operación en curso y con el
+        aviso previo de copia sin contraseña aceptado."""
+        if self._current is not None:
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return False
+        return self._proceed_with_unprotected_copy(source)
 
     # -- acciones del Ribbon -------------------------------------------------------------------
 
@@ -530,14 +542,30 @@ class OperationController(QObject):
         )
 
     def make_searchable(self) -> None:
-        source = self._window.document_path
-        if source is None:
-            return
-        if not self._proceed_with_unprotected_copy(source):
-            return
-        choice = self._dialogs.searchable_options(source, self._window.total_pages)
-        if choice is None:
-            return
+        """Primero analiza (en segundo plano, cancelable) qué páginas son escaneadas; con ese dato
+        avisa de inmediato si no hay ninguna o abre el diálogo de opciones. Solo después pide el
+        destino."""
+        self._analyze_scanned_then(strings_es.SearchableDialog.ANALYZING, self._ask_searchable_options)
+
+    def _ask_searchable_options(self, source: Path, analysis: ScanAnalysis) -> None:
+        scanned = tuple(analysis.scanned_pages)
+        range_text: str | None = None
+        without_scanned = False
+        if not scanned:
+            if not self._confirm_no_scanned_pages():
+                return
+            without_scanned = True
+        else:
+            choice = self._dialogs.searchable_options(source, analysis.page_count, scanned)
+            if choice is None:
+                return
+            range_text = choice.range_text
+            if range_text is not None and not self._range_has_scanned(
+                range_text, analysis.page_count, scanned
+            ):
+                if not self._confirm_no_scanned_pages():
+                    return
+                without_scanned = True
         destination = self._ask_pdf_destination(
             suggest_destination(source, strings_es.FileDialogs.SUFFIX_SEARCHABLE)
         )
@@ -548,11 +576,31 @@ class OperationController(QObject):
             _Pending(
                 OperationKind.MAKE_SEARCHABLE,
                 SearchableRequest(
-                    source=source, destination=destination, range_text=choice.range_text
+                    source=source,
+                    destination=destination,
+                    range_text=range_text,
+                    continue_without_scanned=without_scanned,
                 ),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )
+
+    def _confirm_no_scanned_pages(self) -> bool:
+        """Aviso «Sin páginas escaneadas»: ``True`` si la persona prefiere continuar igual."""
+        return self._dialogs.confirm(
+            strings_es.FileDialogs.NO_SCANNED_TITLE,
+            self._catalog.message_for(NoScannedPagesError()),
+        )
+
+    @staticmethod
+    def _range_has_scanned(range_text: str, total_pages: int, scanned: Sequence[int]) -> bool:
+        """Si el rango contiene alguna página escaneada (un rango inválido se deja pasar: el
+        caso de uso lo explica)."""
+        try:
+            chosen = parse_page_ranges(range_text, total_pages)
+        except FolioError:
+            return True
+        return bool(set(chosen) & set(scanned))
 
     def to_images(self) -> None:
         source = self._window.document_path
@@ -604,6 +652,8 @@ class OperationController(QObject):
         """Pide el nivel, el destino (``<nombre>_comprimido.pdf``) y comprime en segundo plano."""
         source = self._window.document_path
         if source is None:
+            return
+        if not self._ready_for_unprotected_copy(source):
             return
         size = self._files.stat_input(source).size_bytes
         choice = self._dialogs.compress_options(source, self._window.total_pages, size)
@@ -657,6 +707,8 @@ class OperationController(QObject):
         source = self._window.document_path
         if source is None:
             return
+        if not self._ready_for_unprotected_copy(source):
+            return
         options = self._dialogs.page_number_options(source, self._window.total_pages)
         if options is None:
             return
@@ -679,6 +731,8 @@ class OperationController(QObject):
         en segundo plano. El PDF original no cambia."""
         source = self._window.document_path
         if source is None:
+            return
+        if not self._ready_for_unprotected_copy(source):
             return
         options = self._dialogs.watermark_options(source, self._window.total_pages)
         if options is None:

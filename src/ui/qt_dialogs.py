@@ -195,9 +195,12 @@ class QtDialogs:
         finally:
             _dispose(dialog)
 
-    def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None:
+    def searchable_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int] = ()
+    ) -> SearchableChoice | None:
         dialog = SearchableOptionsDialog(
             total_pages,
+            scanned_pages,
             engine=self._engine,
             source=source,
             initial_pages=self._initial_pages(),

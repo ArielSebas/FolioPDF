@@ -22,11 +22,16 @@ MAX_HEADING_CHARS: Final = 140
 _LONG_SENTENCE_CHARS: Final = 40
 PAGE_BREAK: Final = "\n\n---\n\n"
 
-_BULLETS: Final = "•●◦▪–—"
-_BULLET_RE: Final = re.compile(rf"^(\s*)[{_BULLETS}]\s+(?=\S)")
+_BULLET_SYMBOLS: Final = "•●◦▪▫‣⁃∙○■□\uf0b7\uf0a7\uf0d8\uf076\uf0fc"
+"""Viñetas que no son texto normal: valen con o sin espacio detrás (Word las separa por posición).
+Incluye las de las fuentes Symbol y Wingdings (área de uso privado de Unicode)."""
+_BULLET_DASHES: Final = "–—"
+"""Rayas: solo son viñeta si hay un espacio detrás (``–5 °C`` o ``—Hola`` no lo son)."""
+_BULLET_SYMBOL_RE: Final = re.compile(rf"^(\s*)[{_BULLET_SYMBOLS}]\s*(?=\S)")
+_BULLET_DASH_RE: Final = re.compile(rf"^(\s*)[{_BULLET_DASHES}]\s+(?=\S)")
 _NUMBER_PAREN_RE: Final = re.compile(r"^(\s*)(\d{1,3})\)\s+(?=\S)")
 _LIST_ITEM_RE: Final = re.compile(r"^\s*(?:[-*+]|\d{1,3}\.)\s+\S")
-_SPACES_RE: Final = re.compile(r"[ \t\u00a0]+")
+_SPACES_RE: Final = re.compile(r"[ \t\u00a0\u2000-\u200a\u202f\u205f\u3000]+")
 _BLANK_RUN_RE: Final = re.compile(r"\n{3,}")
 _NEWLINES_RE: Final = re.compile(r"\r\n|\r|\n")
 
@@ -179,9 +184,10 @@ def format_line(line: MarkdownLine) -> str:
 
 def normalize_list_line(text: str) -> str:
     """Viñetas de PDF (``• ● ◦ ▪ – —``) a ``- `` y ``1)`` a ``1. ``; el resto no cambia."""
-    bullet = _BULLET_RE.sub(r"\1- ", text, count=1)
-    if bullet != text:
-        return bullet
+    for pattern in (_BULLET_SYMBOL_RE, _BULLET_DASH_RE):
+        bullet = pattern.sub(r"\1- ", text, count=1)
+        if bullet != text:
+            return bullet
     return _NUMBER_PAREN_RE.sub(r"\1\2. ", text, count=1)
 
 
@@ -212,6 +218,30 @@ def _is_list_item(text: str) -> bool:
     return _LIST_ITEM_RE.match(text) is not None
 
 
+def _strip_leading_bullet(line: MarkdownLine) -> tuple[bool, MarkdownLine]:
+    """Separa la viñeta inicial de la línea (también si va en su propio span, con otro estilo o
+    pegada al texto) y devuelve la línea sin ella. Así el énfasis nunca envuelve la viñeta
+    (``**●**``) ni queda sin convertir."""
+    spans = list(line.spans)
+    for index, span in enumerate(spans):
+        stripped = span.text.lstrip()
+        if not stripped:
+            continue  # espacios sueltos antes de la viñeta
+        char, rest = stripped[0], stripped[1:]
+        has_next = any(other.text.strip() for other in spans[index + 1 :])
+        symbol = char in _BULLET_SYMBOLS
+        dash = char in _BULLET_DASHES and (rest[:1].isspace() or (not rest and has_next))
+        if not (symbol or dash):
+            return False, line
+        remaining = rest.lstrip()
+        if remaining:
+            spans[index] = span.model_copy(update={"text": remaining})
+        else:
+            del spans[index]
+        return True, line.model_copy(update={"spans": tuple(spans)})
+    return False, line
+
+
 def _render_lines(
     lines: Sequence[MarkdownLine], body_size: float, is_ocr: bool
 ) -> list[tuple[str, str]]:
@@ -219,6 +249,7 @@ def _render_lines(
     chunks: list[tuple[str, str]] = []
     paragraph: list[str] = []
     items: list[str] = []
+    pending_bullet = False  # viñeta sola en su línea: el texto llega en la siguiente
 
     def flush_paragraph() -> None:
         if paragraph:
@@ -230,8 +261,20 @@ def _render_lines(
             chunks.append(("list", "\n".join(items)))
             items.clear()
 
-    for line in lines:
+    for raw_line in lines:
+        if not raw_line.text.strip():
+            continue
+        is_bullet, line = _strip_leading_bullet(raw_line)
         plain = _SPACES_RE.sub(" ", line.text).strip()
+        if is_bullet and not plain:
+            pending_bullet = True
+            continue
+        if pending_bullet:
+            is_bullet, pending_bullet = True, False
+        if is_bullet:
+            flush_paragraph()
+            items.append(f"- {format_line(line)}")
+            continue
         if not plain:
             continue
         level = heading_level(line.font_size, body_size, plain, is_ocr=is_ocr)

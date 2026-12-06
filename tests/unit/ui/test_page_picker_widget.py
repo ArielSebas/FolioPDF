@@ -312,7 +312,9 @@ def test_thumbnails_load_lazily_off_the_ui_thread(qtbot: QtBot) -> None:
     picker.wait_for_thumbnails()
     assert 0 < picker.loaded_thumbnails() < 300  # solo lo visible, no todo el documento
     assert threading.current_thread().name not in engine.threads
-    assert all(handle.closed for handle in engine.handles)
+    assert len(engine.handles) == 1 and not engine.handles[0].closed  # un solo manejador, abierto
+    picker.shutdown()
+    assert all(handle.closed for handle in engine.handles)  # y cerrado al terminar
     assert not picker.grid.item(299).icon().isNull()  # el marcador gris ya está puesto
     visible = picker.visible_rows(0)
     assert visible and set(visible) <= set(range(300))

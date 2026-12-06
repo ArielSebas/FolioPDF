@@ -126,6 +126,18 @@ def _run_images(c: OperationController) -> None:
     c.to_images()
 
 
+def _run_compress(c: OperationController) -> None:
+    c.compress()
+
+
+def _run_number_pages(c: OperationController) -> None:
+    c.number_pages()
+
+
+def _run_watermark(c: OperationController) -> None:
+    c.watermark()
+
+
 WITH_POPUP: dict[str, tuple[Callable[[OperationController], None], str]] = {
     "split": (_run_split, "choose_folder"),
     "extract": (_run_extract, "save_file"),
@@ -135,7 +147,16 @@ WITH_POPUP: dict[str, tuple[Callable[[OperationController], None], str]] = {
     "markdown": (_run_markdown, "markdown_options"),
     "searchable": (_run_searchable, "searchable_options"),
     "images": (_run_images, "image_options"),
+    "compress": (_run_compress, "compress_options"),
+    "number_pages": (_run_number_pages, "page_number_options"),
+    "watermark": (_run_watermark, "watermark_options"),
 }
+
+
+def test_the_popup_covers_exactly_the_eleven_copy_operations() -> None:
+    from ui.operation_controller import _COPIES_OF_OPEN_DOCUMENT
+
+    assert len(WITH_POPUP) == len(_COPIES_OF_OPEN_DOCUMENT) == 11
 
 
 def settle(qtbot: QtBot, controller: OperationController) -> None:
@@ -218,10 +239,28 @@ def test_reopening_the_same_document_or_closing_it_forgets_the_choice(qtbot: QtB
     assert controller._unprotected_acknowledged is None
 
 
+def test_all_eleven_tools_share_one_acknowledgement_per_document(qtbot: QtBot) -> None:
+    dialogs = _Dialogs(UnprotectedCopyDecision(True, remember=True))
+    _window, controller, _ = make(qtbot, dialogs)
+    for run, _first in WITH_POPUP.values():
+        run(controller)
+        qtbot.waitUntil(lambda: not controller.is_running, timeout=5000)
+    assert dialogs.events.count("confirm") == 1 and dialogs.events[0] == "confirm"
+
+
+def test_compress_number_and_watermark_keep_their_inner_yellow_banner(qtbot: QtBot) -> None:
+    import inspect
+
+    from ui.qt_dialogs import QtDialogs
+
+    source = inspect.getsource(QtDialogs)
+    assert source.count("source_is_protected") >= 3
+
+
 @pytest.mark.parametrize(
-    "tool", ["compress", "number_pages", "watermark", "protect", "unlock"]
+    "tool", ["protect", "unlock", "merge", "from_images"]
 )
-def test_tools_with_their_own_banner_or_without_copies_never_show_the_popup(
+def test_tools_that_create_no_unprotected_copy_never_show_the_popup(
     qtbot: QtBot, tool: str
 ) -> None:
     dialogs = _Dialogs()
@@ -230,7 +269,10 @@ def test_tools_with_their_own_banner_or_without_copies_never_show_the_popup(
         unlock=_Unlock(PdfProtection.NEEDS_PASSWORD),
     )
     _window, controller, _ = make(qtbot, dialogs, cases=cases)
-    getattr(controller, tool)()
+    if tool == "merge":
+        controller.merge([Path("C:/docs/a.pdf"), Path("C:/docs/b.pdf")])
+    else:
+        getattr(controller, tool)()
     qtbot.wait(100)
     assert "confirm" not in dialogs.events
     assert dialogs.events  # la herramienta sí siguió con su propio flujo

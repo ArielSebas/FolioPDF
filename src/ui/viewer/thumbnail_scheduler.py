@@ -50,8 +50,12 @@ class ThumbnailScheduler(QObject):
         parent: QObject | None = None,
         *,
         yield_interval_s: float = YIELD_INTERVAL_S,
+        zoom_resolver: Callable[[float], int] | None = None,
     ) -> None:
+        """Con ``zoom_resolver`` (ancho de página en puntos -> zoom_key), los trabajos con
+        ``zoom_key <= 0`` calculan su zoom en el hilo con el tamaño real de cada página."""
         super().__init__(parent)
+        self._zoom_resolver = zoom_resolver
         self._yield_interval_s = yield_interval_s
         self._sleep: Callable[[float], None] = time.sleep  # inyectable en pruebas
         self._engine = engine
@@ -171,6 +175,8 @@ class ThumbnailScheduler(QObject):
             result: RenderedPage | None = None
             if handle is not None:
                 try:
+                    if zoom_key <= 0 and self._zoom_resolver is not None:
+                        zoom_key = self._zoom_resolver(self._engine.page_size_pt(handle, page)[0])
                     result = self._engine.render_page(handle, page, zoom_key)
                 except Exception:  # noqa: BLE001
                     result = None

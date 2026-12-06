@@ -50,6 +50,7 @@ from domain.toc import TocEntry, normalize_toc
 from domain.watermark import WatermarkPlan
 from infrastructure.pdf.pymupdf_compression import compress_document
 from infrastructure.pdf.pymupdf_stamps import stamp_page_numbers, stamp_watermark
+from infrastructure.pdf.gil_yield import GilYield
 from infrastructure.pdf.session_passwords import (
     SessionPasswords,
     open_unlocked,
@@ -167,7 +168,9 @@ class PyMuPdfAdapter:
         self,
         max_render_pixels: int = DEFAULT_MAX_RENDER_PIXELS,
         passwords: SessionPasswords | None = None,
+        gil_yield: GilYield | None = None,
     ) -> None:
+        self._gil = gil_yield if gil_yield is not None else GilYield()
         self._max_render_pixels = max_render_pixels
         self._passwords = passwords if passwords is not None else SessionPasswords()
 
@@ -241,6 +244,9 @@ class PyMuPdfAdapter:
             page = _check_page(document, page_index)
             chars = count_non_blank(page.get_text("text"))
             images = len(page.get_images())
+        # «Analizando páginas» llama a esto una vez por página: cede el GIL por tiempo para que
+        # la interfaz (scroll del visor) no se congele en documentos de cientos de páginas.
+        self._gil.tick()
         return PageMetrics(non_blank_chars=chars, raster_images=images)
 
     def page_size_pt(self, doc: PdfDocumentHandle, page_index: int) -> tuple[float, float]:

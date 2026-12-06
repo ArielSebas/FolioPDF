@@ -232,3 +232,76 @@ def test_join_pages_collapses_blank_runs_and_ends_with_one_newline() -> None:
 def test_join_pages_without_text_is_empty() -> None:
     assert join_pages_markdown([], MarkdownOptions()) == ""
     assert join_pages_markdown(["", " \n "], MarkdownOptions(include_page_breaks=True)) == ""
+
+
+# -- viñetas reales de PDF (Word, Symbol, Wingdings) ---------------------------------------------
+
+
+@pytest.mark.parametrize("bullet", ["●", "•", "◦", "▪", "\uf0b7", "\uf0a7", "\uf0d8"])
+def test_a_bullet_in_its_own_span_becomes_a_dash_even_without_a_space(bullet: str) -> None:
+    for separated in (" Cuando se utilicen", "Cuando se utilicen"):  # Word separa por posición
+        blocks = [MarkdownBlock(lines=(line(span(bullet), span(separated)),))]
+        assert render_page_markdown(blocks, 11.0) == "- Cuando se utilicen"
+
+
+def test_the_bullet_is_never_wrapped_in_emphasis() -> None:
+    bold_bullet = line(span("●", bold=True), span(" Cuando se utilicen"))
+    italic_bullet = line(span("●", italic=True), span(" texto"))
+    mono_bullet = line(span("●", monospace=True), span(" texto"))
+    for source, expected in (
+        (bold_bullet, "- Cuando se utilicen"),
+        (italic_bullet, "- texto"),
+        (mono_bullet, "- texto"),
+    ):
+        assert render_page_markdown([MarkdownBlock(lines=(source,))], 11.0) == expected
+
+
+def test_the_text_after_the_bullet_keeps_its_own_emphasis() -> None:
+    blocks = [MarkdownBlock(lines=(line(span("●"), span(" Importante", bold=True), span(" y más")),))]
+    assert render_page_markdown(blocks, 11.0) == "- **Importante** y más"
+
+
+@pytest.mark.parametrize("space", ["\u00a0", "\u2009", "\u202f", "\t", " "])
+def test_unicode_spaces_after_the_bullet_are_accepted(space: str) -> None:
+    blocks = [MarkdownBlock(lines=(line(span(f"●{space}Cuando se utilicen")),))]
+    assert render_page_markdown(blocks, 11.0) == "- Cuando se utilicen"
+    assert normalize_list_line(f"●{space}Cuando") == "- Cuando"
+
+
+def test_a_bullet_glued_to_the_text_in_a_single_span() -> None:
+    assert normalize_list_line("●Cuando") == "- Cuando"
+    assert render_page_markdown([MarkdownBlock(lines=(line(span("●Cuando")),))], 11.0) == "- Cuando"
+
+
+def test_a_bullet_alone_in_its_line_takes_the_next_line_as_its_text() -> None:
+    blocks = [MarkdownBlock(lines=(line(span("●")), line(span("Cuando se utilicen"))))]
+    assert render_page_markdown(blocks, 11.0) == "- Cuando se utilicen"
+
+
+def test_consecutive_bulleted_lines_form_one_list_and_a_following_paragraph_stays_apart() -> None:
+    blocks = [
+        MarkdownBlock(lines=(line(span("●"), span(" uno")), line(span("●"), span(" dos")))),
+        MarkdownBlock(lines=(line(span("Texto normal")),)),
+    ]
+    assert render_page_markdown(blocks, 11.0) == "- uno\n- dos\n\nTexto normal"
+
+
+def test_a_bullet_line_is_never_promoted_to_a_heading() -> None:
+    blocks = [MarkdownBlock(lines=(line(span("●", 24.0), span(" Texto grande", 24.0)),))]
+    assert render_page_markdown(blocks, 11.0) == "- Texto grande"
+
+
+def test_dashes_without_a_space_and_dialogue_are_not_bullets() -> None:
+    for text in ("–5 °C a la sombra", "—Hola, dijo", "-guion"):
+        assert render_page_markdown([MarkdownBlock(lines=(line(span(text)),))], 11.0) == text
+    assert render_page_markdown([MarkdownBlock(lines=(line(span("– punto uno")),))], 11.0) == "- punto uno"
+    split = [MarkdownBlock(lines=(line(span("–"), span("punto uno")),))]
+    assert render_page_markdown(split, 11.0) == "- punto uno"
+
+
+def test_a_heading_or_plain_text_that_starts_like_a_symbol_in_the_middle_is_unchanged() -> None:
+    blocks = [
+        MarkdownBlock(lines=(line(span("Capítulo ● uno", 24.0)),)),
+        MarkdownBlock(lines=(line(span("Texto con ● en medio")),)),
+    ]
+    assert render_page_markdown(blocks, 11.0) == "# Capítulo ● uno\n\nTexto con ● en medio"

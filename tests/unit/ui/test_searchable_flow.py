@@ -2,6 +2,7 @@
 y rango opcional."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,14 +14,18 @@ from pytestqt.qtbot import QtBot
 from application.messages_es import MessageCatalog
 from application.operation_registry import OperationRegistry
 from application.ports.pdf_engine import PdfInfo
+from application.use_cases.analyze_scanned_pages import ScanAnalysis, ScanAnalysisRequest
 from application.use_cases.common import OperationResult
 from application.use_cases.make_searchable import SearchableRequest
 from ui import strings_es
 from ui.dialogs.searchable_choice import SearchableChoice
+from ui.dialogs.searchable_options_dialog import SearchableOptionsDialog
 from ui.main_window import MainWindow
 from ui.operation_controller import FeedbackServices, OperationController
 from ui.ribbon.tab_convert import ConvertTab
 from ui.workers.qt_operation_runner import QtOperationRunner
+
+from .test_word_flow import _Analyzer
 
 TOOLTIP = "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF"
 
@@ -60,19 +65,37 @@ def test_shortcuts_group_covers_both_lists(qtbot: QtBot) -> None:
 
 
 class _Dialogs:
-    def __init__(self, choice: SearchableChoice | None, destination: str = "C:/s/out.pdf") -> None:
+    def __init__(
+        self,
+        choice: SearchableChoice | None,
+        destination: str = "C:/s/out.pdf",
+        *,
+        confirm: bool = True,
+    ) -> None:
         self.choice = choice
         self.destination = destination
-        self.asked: list[tuple[Path, int]] = []
+        self.confirm_answer = confirm
+        self.asked: list[tuple[Path, int, tuple[int, ...]]] = []
+        self.events: list[str] = []
+        self.confirms: list[tuple[str, str]] = []
         self.saved = 0
 
-    def searchable_options(self, source: Path, total_pages: int) -> SearchableChoice | None:
-        self.asked.append((source, total_pages))
+    def searchable_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int] = ()
+    ) -> SearchableChoice | None:
+        self.events.append("searchable_options")
+        self.asked.append((source, total_pages, tuple(scanned_pages)))
         return self.choice
 
     def save_file(self, title: str, suggested: Path, file_filter: str) -> Path | None:
+        self.events.append("save_file")
         self.saved += 1
         return Path(self.destination)
+
+    def confirm(self, title: str, message: str) -> bool:
+        self.events.append("confirm")
+        self.confirms.append((title, message))
+        return self.confirm_answer
 
     def __getattr__(self, name: str) -> Any:
         return lambda *args, **kwargs: None
@@ -88,15 +111,28 @@ class _Recorder:
 
 
 def _controller(
-    qtbot: QtBot, dialogs: _Dialogs, recorder: _Recorder
+    qtbot: QtBot,
+    dialogs: _Dialogs,
+    recorder: _Recorder,
+    scanned: tuple[int, ...] = (1, 2),
+    *,
+    analyzer: _Analyzer | None = None,
 ) -> OperationController:
     window = MainWindow(validate_pdf=lambda path: PdfInfo(3, False, False, True))
     qtbot.addWidget(window)
     assert window.open_pdf(Path("doc.pdf"))
     runner = QtOperationRunner(OperationRegistry(), MessageCatalog(), parent=window)
     feedback = FeedbackServices(send=None, copy=None, app_version="0", mail_configured=False)  # type: ignore[arg-type]
-    cases = SimpleNamespace(make_searchable=recorder)
+    cases = SimpleNamespace(
+        make_searchable=recorder,
+        analyze_scanned_pages=analyzer if analyzer is not None else _Analyzer(ScanAnalysis(3, scanned)),
+    )
     return OperationController(window, runner, cases, object(), feedback, dialogs)  # type: ignore[arg-type]
+
+
+def _run(qtbot: QtBot, controller: OperationController, done: Any) -> None:
+    controller.make_searchable()
+    qtbot.waitUntil(lambda: done() and not controller.is_running, timeout=5000)
 
 
 @pytest.mark.parametrize("range_text", [None, "1-2, 3"])
@@ -105,20 +141,157 @@ def test_make_searchable_passes_the_chosen_range_to_the_use_case(
 ) -> None:
     dialogs, recorder = _Dialogs(SearchableChoice(range_text)), _Recorder()
     controller = _controller(qtbot, dialogs, recorder)
-    controller.make_searchable()
-    qtbot.waitUntil(lambda: bool(recorder.requests) and not controller.is_running, timeout=5000)
+    _run(qtbot, controller, lambda: bool(recorder.requests))
     request = recorder.requests[0]
     assert isinstance(request, SearchableRequest)
     assert request.range_text == range_text
     assert request.source == Path("doc.pdf") and request.destination == Path("C:/s/out.pdf")
-    assert dialogs.asked == [(Path("doc.pdf"), 3)]
+    assert request.continue_without_scanned is False
+    assert dialogs.asked == [(Path("doc.pdf"), 3, (1, 2))]  # el diálogo recibe las escaneadas
+    assert dialogs.confirms == []
+
+
+def test_the_analysis_runs_first_then_the_options_then_the_destination(qtbot: QtBot) -> None:
+    analyzer = _Analyzer(ScanAnalysis(3, (1,)))
+    dialogs, recorder = _Dialogs(SearchableChoice(None)), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, analyzer=analyzer)
+    controller.make_searchable()
+    assert controller.is_running  # el análisis corre en segundo plano
+    qtbot.waitUntil(lambda: bool(recorder.requests) and not controller.is_running, timeout=5000)
+    assert analyzer.requests == [ScanAnalysisRequest(Path("doc.pdf"))]
+    assert dialogs.events == ["searchable_options", "save_file"]
 
 
 def test_cancelling_the_options_dialog_asks_nothing_more_and_starts_nothing(qtbot: QtBot) -> None:
     dialogs, recorder = _Dialogs(None), _Recorder()
     controller = _controller(qtbot, dialogs, recorder)
-    controller.make_searchable()
+    _run(qtbot, controller, lambda: bool(dialogs.events))
     assert dialogs.saved == 0 and recorder.requests == [] and not controller.is_running
+
+
+def test_a_pdf_without_scanned_pages_warns_before_options_and_destination(qtbot: QtBot) -> None:
+    dialogs, recorder = _Dialogs(SearchableChoice(None), confirm=True), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, scanned=())
+    _run(qtbot, controller, lambda: bool(recorder.requests))
+    assert dialogs.events == ["confirm", "save_file"]  # el selector de páginas ni se abre
+    assert dialogs.asked == []
+    assert dialogs.confirms[0][0] == strings_es.FileDialogs.NO_SCANNED_TITLE
+    assert "no tiene páginas escaneadas" in dialogs.confirms[0][1]
+    request = recorder.requests[0]
+    assert request.continue_without_scanned is True and request.range_text is None
+
+
+def test_cancelling_the_no_scanned_warning_asks_no_destination_and_runs_nothing(qtbot: QtBot) -> None:
+    dialogs, recorder = _Dialogs(SearchableChoice(None), confirm=False), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, scanned=())
+    _run(qtbot, controller, lambda: bool(dialogs.events))
+    assert dialogs.events == ["confirm"]
+    assert dialogs.saved == 0 and recorder.requests == [] and not controller.is_running
+
+
+def test_a_range_without_scanned_pages_warns_before_the_destination(qtbot: QtBot) -> None:
+    dialogs, recorder = _Dialogs(SearchableChoice("1"), confirm=True), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, scanned=(2,))
+    _run(qtbot, controller, lambda: bool(recorder.requests))
+    assert dialogs.events == ["searchable_options", "confirm", "save_file"]
+    request = recorder.requests[0]
+    assert request.range_text == "1" and request.continue_without_scanned is True
+
+
+def test_cancelling_the_warning_for_a_range_without_scanned_pages_stops(qtbot: QtBot) -> None:
+    dialogs, recorder = _Dialogs(SearchableChoice("1"), confirm=False), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, scanned=(2,))
+    _run(qtbot, controller, lambda: bool(dialogs.events) and "confirm" in dialogs.events)
+    assert dialogs.events == ["searchable_options", "confirm"] and recorder.requests == []
+
+
+def test_a_range_that_includes_a_scanned_page_does_not_warn(qtbot: QtBot) -> None:
+    dialogs, recorder = _Dialogs(SearchableChoice("2-3")), _Recorder()
+    controller = _controller(qtbot, dialogs, recorder, scanned=(2,))
+    _run(qtbot, controller, lambda: bool(recorder.requests))
+    assert dialogs.confirms == [] and recorder.requests[0].continue_without_scanned is False
+
+
+def test_the_analysis_failure_shows_a_message_and_opens_nothing(qtbot: QtBot) -> None:
+    from domain.errors import InputUnreadableError
+    from domain.file_policy import InputProblem
+
+    messages: list[str] = []
+    dialogs, recorder = _Dialogs(SearchableChoice(None)), _Recorder()
+    dialogs.message = messages.append  # type: ignore[method-assign]
+    analyzer = _Analyzer(InputUnreadableError("doc.pdf", InputProblem.NOT_FOUND))
+    controller = _controller(qtbot, dialogs, recorder, analyzer=analyzer)
+    controller.make_searchable()
+    qtbot.waitUntil(lambda: bool(messages) and not controller.is_running, timeout=5000)
+    assert dialogs.events == [] and recorder.requests == []
+
+
+# -- el diálogo de opciones ---------------------------------------------------------------------
+
+
+def test_the_dialog_summarises_the_scanned_pages(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(40, [11, 12, 13, 14, 20])
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.scanned_summary_label.text() == "Se detectaron 5 páginas escaneadas: 12-15, 21"
+    assert dialog.select_scanned_button.text() == "Elegir escaneadas"
+    assert not dialog.select_scanned_button.isHidden()
+
+
+def test_the_dialog_summary_for_a_single_page(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(10, [4])
+    qtbot.addWidget(dialog)
+    assert dialog.scanned_summary_label.text() == "Se detectó 1 página escaneada: 5"
+
+
+def test_without_scanned_pages_the_summary_and_button_are_hidden(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(10)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.scanned_summary_label.isHidden() and dialog.select_scanned_button.isHidden()
+    dialog.select_scanned()  # sin escaneadas no hace nada
+    assert dialog.range_text() == ""
+
+
+def test_the_pick_scanned_button_marks_them_in_the_picker_and_the_field(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(10, [3, 4, 7])
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.range_text() == ""  # al abrir no se marca nada por su cuenta
+    dialog.select_scanned_button.click()
+    assert dialog.page_picker.selected_pages() == [3, 4, 7]
+    assert dialog.range_text() == "4-5, 8"
+    assert dialog.choice() == SearchableChoice("4-5, 8")
+
+
+def test_initial_pages_from_the_side_panel_are_kept_until_the_button_is_pressed(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(10, [3, 4, 7], initial_pages=[0, 1, 2])
+    qtbot.addWidget(dialog)
+    assert dialog.range_text() == "1-3" and dialog.page_picker.selected_pages() == [0, 1, 2]
+    dialog.select_scanned_button.click()
+    assert dialog.page_picker.selected_pages() == [3, 4, 7]
+
+
+def test_scanned_pages_outside_the_document_are_ignored(qtbot: QtBot) -> None:
+    dialog = SearchableOptionsDialog(5, [2, 9, -1])
+    qtbot.addWidget(dialog)
+    assert dialog.scanned_pages == [2]
+
+
+def test_the_controller_passes_scanned_pages_to_the_real_dialog(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ui.qt_dialogs import QtDialogs
+
+    parent = MainWindow()
+    qtbot.addWidget(parent)
+    seen: dict[str, Any] = {}
+
+    def fake_exec(self: SearchableOptionsDialog) -> int:
+        seen["scanned"] = self.scanned_pages
+        return 0
+
+    monkeypatch.setattr(SearchableOptionsDialog, "exec", fake_exec)
+    assert QtDialogs(parent).searchable_options(Path("d.pdf"), 10, (1, 2)) is None
+    assert seen["scanned"] == [1, 2]
 
 
 def test_suggested_file_name_uses_the_new_wording() -> None:

@@ -581,6 +581,12 @@ class SearchableDialog:
         "Si eliges páginas concretas, el resto del documento se conserva intacto en el PDF final."
     )
     CREATE: Final = "Crear PDF"
+    ANALYZING: Final = "Buscando páginas escaneadas…"
+    SCANNED_SUMMARY_ONE: Final = "Se detectó 1 página escaneada: {pages}"
+    SCANNED_SUMMARY: Final = "Se detectaron {count} páginas escaneadas: {pages}"
+    SELECT_SCANNED: Final = ToolText(
+        "Elegir escaneadas", "Marca en el selector las páginas escaneadas detectadas"
+    )
 
 
 class CompressDialog:
