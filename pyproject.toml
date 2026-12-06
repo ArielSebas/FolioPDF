@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "folio-pdf"
-version = "0.2.0"
+version = "0.3.0"
 description = "FolioPDF: operaciones sobre PDF 100% offline"
 readme = "README.md"
 license = "AGPL-3.0-only"

@@ -2,6 +2,44 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado semántico.
 
+## [0.3.0]
+
+Fases 1–4. FolioPDF sigue siendo 100 % offline: la aplicación no hace ninguna conexión de red.
+
+### Añadido
+- **Apariencia** (botón junto a «?»): tema claro, oscuro o «Seguir a Windows», que sigue en vivo los cambios del sistema en Windows 11. Colores de acento, incluido el de Windows, con aviso de contraste WCAG 2.1 y ajuste automático que conserva el matiz.
+- **Lectura nocturna** (`Ctrl+Shift+N`): oscurece las páginas solo en pantalla, sin modificar el PDF, con las miniaturas sincronizadas.
+- **Impresión avanzada** (`Ctrl+P`):
+  - Varias páginas por hoja (1, 2, 4 o 6), con vista previa por hojas.
+  - Escala «Tamaño real (100 %)», recortada al área imprimible de la hoja.
+  - Doble cara nativa (borde largo o corto) cuando la impresora la admite; si no, una pista sugiere «Solo impares» y «Solo pares».
+  - Subconjunto de páginas: «Todas», «Solo impares» o «Solo pares».
+- **PDF a Markdown** (`.md`) en la pestaña Convertir:
+  - Archivo UTF-8 con encabezados, negrita y cursiva, listas, tablas GFM y separadores `---` opcionales entre páginas.
+  - Rango con el selector visual de páginas.
+  - OCR selectivo de las páginas escaneadas con el mismo motor que «PDF a Word».
+- «Detectar texto (escaneados)»: muestra cuáles páginas son escaneadas y ofrece el botón «Elegir escaneadas».
+
+### Cambiado
+- «Detectar texto (escaneados)» analiza las páginas antes de pedir opciones y destino. Si no hay páginas escaneadas, o el rango elegido no incluye ninguna, avisa antes de pedir dónde guardar.
+- Fluidez:
+  - Compresión y estimación del peso con barra de progreso.
+  - Visor con cola priorizada de miniaturas.
+  - Análisis de páginas que cede tiempo a la interfaz.
+  - Selector visual de páginas con un solo documento abierto por diálogo y las miniaturas visibles primero.
+- Vista previa de Dividir, Extraer y Eliminar: la cuadrícula suma columnas al ensanchar el diálogo. En «Eliminar páginas» el alto se ajusta al contenido.
+- Versión 0.2.0 → 0.3.0 en `pyproject.toml`, `folio_app.__version__`, `packaging/installer/folio.iss` y los recursos de versión de PyInstaller.
+
+### Corregido
+- Listas desplegables: sin la raya gris bajo la flecha, en tema claro y oscuro.
+- Se restauraron las acciones «Numerar páginas» y «Marca de agua».
+- PDF a Markdown: las viñetas de Word (`●`, `•` y las de las fuentes Symbol y Wingdings) se convierten en `- ` aunque vayan en un fragmento aparte, con otro estilo o sin espacio detrás.
+
+### Seguridad
+- «Unir» rechaza todo PDF cifrado, con contraseña de apertura o solo con restricciones de permisos, aunque su contraseña esté recordada en la sesión. Lo rechaza al arrastrarlo o agregarlo, sin dejarlo entrar a la lista, y lo vuelve a comprobar al unir. El aviso indica usar antes «Quitar contraseña».
+- Con un PDF protegido abierto, las 11 herramientas que crean un archivo derivado sin contraseña muestran antes el aviso «Copia sin contraseña», con la casilla «No volver a avisar para este documento en esta sesión». Son Dividir, Extraer, Eliminar, Guardar giro, PDF a Word, PDF a Markdown, Detectar texto, PDF a imágenes, Comprimir, Numerar páginas y Marca de agua.
+- Al terminar esas herramientas, el panel de resultado recuerda que la copia no conserva la contraseña.
+
 ## [0.2.0]
 
 Fases 1–8. FolioPDF sigue siendo 100 % offline: la aplicación no hace ninguna conexión de red.

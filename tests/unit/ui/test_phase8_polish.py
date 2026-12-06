@@ -166,11 +166,11 @@ def test_releases_url_is_the_repository_releases_page_and_is_allowed() -> None:
 
 
 def test_about_shows_the_installed_version_and_the_updates_button(qtbot: QtBot) -> None:
-    assert __version__ == "0.2.0"
+    assert __version__ == "0.3.0"
     dialog = AboutDialog(__version__, lambda url: True)
     qtbot.addWidget(dialog)
     text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
-    assert "Versión 0.2.0" in text
+    assert "Versión 0.3.0" in text
     button = dialog.updates_button
     assert button.text() == "Buscar actualizaciones"
     assert 0 < len(button.toolTip()) <= strings_es.RIBBON_TOOLTIP_MAX_CHARS

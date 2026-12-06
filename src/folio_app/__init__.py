@@ -2,4 +2,4 @@
 from __future__ import annotations
 
 APP_NAME = "FolioPDF"
-__version__ = "0.2.0"  # debe coincidir con ``project.version`` de ``pyproject.toml``
+__version__ = "0.3.0"  # debe coincidir con ``project.version`` de ``pyproject.toml``

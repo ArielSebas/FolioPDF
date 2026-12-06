@@ -2,7 +2,7 @@
 
 # FolioPDF
 
-Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias con PDF: ver, buscar, imprimir, unir, cortar, convertir a Word, hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.2.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
+Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias con PDF: ver (con tema claro u oscuro y lectura nocturna), buscar, imprimir, unir, cortar, convertir a Word o a Markdown, hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.3.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
 
 ## Qué problema resuelve
 
@@ -19,10 +19,10 @@ Muchas personas en Windows se acostumbraron a una interfaz tipo Nitro PDF u Offi
 
 | Pestaña | Qué permite |
 | --- | --- |
-| **Inicio / Ver** | Visor fluido con zoom (deslizador y «Ajustar al ancho»), miniaturas, índice (marcadores) del documento, navegación por páginas y arrastrar y soltar. «Recientes» (menú con los últimos PDFs), «Buscar» con todas las coincidencias resaltadas y «Imprimir» (`Ctrl+P`). |
-| **Unir** | Unir varios PDFs con reordenamiento visual. |
+| **Inicio / Ver** | Visor fluido con zoom (deslizador y «Ajustar al ancho»), miniaturas, índice (marcadores) del documento, navegación por páginas y arrastrar y soltar. «Recientes» (menú con los últimos PDFs), «Buscar» con todas las coincidencias resaltadas y «Lectura nocturna» (`Ctrl+Shift+N`), que oscurece las páginas solo en pantalla. «Imprimir» (`Ctrl+P`) con vista previa por hojas: varias páginas por hoja (1, 2, 4 o 6), «Tamaño real (100 %)», doble cara si la impresora la admite y «Solo impares» o «Solo pares». El botón «Apariencia», junto a «?», elige tema claro, oscuro o «Seguir a Windows» y el color de acento. |
+| **Unir** | Unir varios PDFs con reordenamiento visual. Los PDFs con contraseña o con restricciones de permisos no se aceptan: hay que quitarles la contraseña antes. |
 | **Cortar y Organizar** | Dividir por rangos, extraer, eliminar y rotar páginas, con vista previa antes de guardar. |
-| **Convertir** | PDF a Word (.docx) con detección de páginas escaneadas y OCR offline en español e inglés; PDF buscable (OCR); PDF a imágenes (PNG/JPG); imágenes a PDF. |
+| **Convertir** | PDF a Word (.docx) y PDF a Markdown (.md) con detección de páginas escaneadas y OCR offline en español e inglés. «Detectar texto (escaneados)» crea un PDF buscable (OCR) y, antes de pedir opciones, muestra qué páginas son escaneadas. PDF a imágenes (PNG/JPG); imágenes a PDF. |
 | **Herramientas** | **Comprimir** sin conexión (tres niveles y «Personalizada» con deslizador), con peso estimado real y «Peso objetivo»; **Proteger** con contraseña (cifrado AES-256) y **Quitar contraseña**; **Numerar páginas** (posición, formato, tamaño, alcance y vista previa en vivo); **Marca de agua** de texto vectorial con vista previa. |
 
 Al terminar cada operación, un aviso ofrece «Abrir archivo» y «Abrir carpeta». Nunca se sobrescribe el original: se escribe en archivos temporales y se mueve al destino al final.
@@ -41,6 +41,7 @@ Lista verificada contra el código (`QShortcut` registrados en `src/ui/main_wind
 | `Ctrl++` (o `Ctrl+=`) | Acercar |
 | `Ctrl+-` | Alejar |
 | `Ctrl` + rueda del ratón | Acercar o alejar en el visor |
+| `Ctrl+Shift+N` | Lectura nocturna (oscurece las páginas solo en pantalla) |
 
 Los atajos se desactivan mientras hay una operación en curso. El diálogo «Atajos de teclado» (desde «Acerca de» o el icono del teclado) lista además los gestos del ratón.
 
@@ -57,11 +58,14 @@ Las dependencias apuntan hacia adentro y `tools/check_layers.py` las verifica an
 ```
 src/
   domain/          Lógica pura: rangos de páginas, planes, política de detección de escaneados,
-                   modelo de sugerencias y errores. Sin PySide6, PyMuPDF ni sistema de archivos.
+                   reglas de impresión y de Markdown, tema y contraste WCAG, modelo de
+                   sugerencias y errores. Sin PySide6, PyMuPDF ni sistema de archivos.
   application/     Casos de uso, puertos (PdfEnginePort, OcrEnginePort, DocxConverterPort,
-                   ImageConverterPort, FeedbackPort) y catálogo de mensajes en español.
-  infrastructure/  Adaptadores: PyMuPDF, Tesseract (subproceso sin shell), pdf2docx, Pillow,
-                   sugerencias por GitHub Issues o mailto, archivos temporales y caché LRU.
+                   MarkdownConverterPort, ImageConverterPort, FeedbackPort, SystemThemePort,
+                   AppearanceStorePort) y catálogo de mensajes en español.
+  infrastructure/  Adaptadores: PyMuPDF (también para Markdown), Tesseract (subproceso sin
+                   shell), pdf2docx, Pillow, tema de Windows, sugerencias por GitHub Issues o
+                   mailto, archivos temporales y caché LRU.
   ui/              Interfaz PySide6 con cinta de opciones, visor con lazy rendering y
                    workers con cancelación (QThreadPool).
   folio_app/       Composición y punto de entrada (python -m folio_app).
@@ -69,11 +73,11 @@ tests/
   unit/  property/  integration/
 ```
 
-Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2 y Tesseract OCR portable (`tessdata_fast`, `spa+eng`).
+Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2, NumPy (filtro de lectura nocturna) y Tesseract OCR portable (`tessdata_fast`, `spa+eng`).
 
 ## Pruebas y calidad
 
-- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa (v0.2.0): 2926 pasaron, 1 quedó omitida y 0 advertencias.
+- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa (v0.3.0): 3857 pasaron, 1 quedó omitida y 0 advertencias.
 - `mypy --strict` sobre todo `src/`.
 - `tools/check_layers.py` impide dependencias entre capas en dirección prohibida.
 - Pruebas de interfaz con `pytest-qt`, incluido el ancho mínimo de la ventana (960 px) con todos los botones de la cinta visibles.
@@ -86,7 +90,9 @@ Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2
 - Tesseract se ejecuta como subproceso aislado, sin `shell=True`, y su binario se verifica con SHA-256 al empaquetar.
 - Una sola instancia a la vez mediante un candado de instancia.
 - Los enlaces que la app abre son constantes validadas (`https` y host `github.com`).
-- Las copias comprimidas, numeradas o con marca de agua de un PDF con contraseña se guardan sin ella, y la app lo avisa.
+- «Unir» rechaza todo PDF cifrado, con contraseña de apertura o solo con restricciones de permisos, aunque su contraseña esté recordada en la sesión. Lo rechaza al arrastrarlo o agregarlo y lo vuelve a comprobar al unir, para no quitarle la protección por accidente.
+- Con un PDF protegido abierto, las 11 herramientas que crean un archivo derivado (Dividir, Extraer, Eliminar, Guardar giro, PDF a Word, PDF a Markdown, Detectar texto, PDF a imágenes, Comprimir, Numerar páginas y Marca de agua) avisan antes de empezar que la copia no conservará la contraseña. Al terminar, el panel de resultado lo recuerda. «No volver a avisar» vale solo para ese documento y esa sesión.
+- Las contraseñas de los PDFs abiertos solo se guardan en memoria durante la sesión, nunca en disco ni en los registros.
 
 ## Compilar y ejecutar
 
