@@ -53,6 +53,8 @@ Los atajos se desactivan mientras hay una operación en curso. El diálogo «Ata
 
 ## Arquitectura por capas
 
+Para el mapa interno de módulos, flujo de una operación y guía para añadir nuevas herramientas, consulta [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+
 Las dependencias apuntan hacia adentro y `tools/check_layers.py` las verifica analizando los imports.
 
 ```
