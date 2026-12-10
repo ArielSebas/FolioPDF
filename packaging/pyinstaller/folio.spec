@@ -13,7 +13,7 @@ en ``sys._MEIPASS``. UPX desactivado: provoca falsos positivos de antivirus.
 Uso: ``scripts/build_pyinstaller.ps1``.
 """
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -56,6 +56,8 @@ excludes = [
     "PySide6.QtPositioning",
     "pymupdf4llm",
     "pymupdf_layout",
+    "mypy",  # solo herramienta de desarrollo; ``mypy_extensions`` se deja por si algo lo importa
+    "mypyc",
 ]
 
 a = Analysis(  # noqa: F821
@@ -66,6 +68,20 @@ a = Analysis(  # noqa: F821
     excludes=excludes,
     noarchive=False,
 )
+
+
+def _is_mupdf_devel(entry: tuple[str, ...]) -> bool:
+    """True si la ruta de destino u origen de una entrada ``(dest, src, ...)`` pasa por ``mupdf-devel``
+    (cabeceras y bibliotecas de desarrollo de PyMuPDF que no hacen falta en ejecución)."""
+    return any(
+        part.lower() == "mupdf-devel"
+        for field in entry[:2]
+        for part in PureWindowsPath(str(field)).parts
+    )
+
+
+a.datas[:] = [entry for entry in a.datas if not _is_mupdf_devel(entry)]
+a.binaries[:] = [entry for entry in a.binaries if not _is_mupdf_devel(entry)]
 pyz = PYZ(a.pure)  # noqa: F821
 
 gui = EXE(  # noqa: F821

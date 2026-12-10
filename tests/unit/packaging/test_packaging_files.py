@@ -105,6 +105,37 @@ def test_spec_uses_shared_bundle_list_and_excludes_network_modules() -> None:
         assert f'"{module}"' in content
 
 
+def test_spec_excludes_mypy_and_filters_mupdf_devel_from_the_bundle() -> None:
+    tree = ast.parse(text(SPEC))
+    excludes: list[object] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "excludes" for target in node.targets
+        ):
+            assert isinstance(node.value, ast.List)
+            excludes = [item.value for item in node.value.elts if isinstance(item, ast.Constant)]
+    assert "mypy" in excludes and "mypyc" in excludes
+    assert "mypy_extensions" not in excludes
+    assert "PySide6.QtPrintSupport" not in excludes
+
+    content = text(SPEC)
+    assert "a.datas[:] = [entry for entry in a.datas if not _is_mupdf_devel(entry)]" in content
+    assert "a.binaries[:] = [entry for entry in a.binaries if not _is_mupdf_devel(entry)]" in content
+
+    # El helper se ejecuta de verdad: detecta el segmento en destino u origen, sin distinguir mayúsculas.
+    helper = next(
+        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_is_mupdf_devel"
+    )
+    namespace: dict[str, object] = {"PureWindowsPath": __import__("pathlib").PureWindowsPath}
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(SPEC), "exec"), namespace)  # noqa: S102
+    is_devel = namespace["_is_mupdf_devel"]
+    assert callable(is_devel)
+    assert is_devel(("pymupdf/mupdf-devel/include/mupdf.h", "C:/x/mupdf.h", "DATA"))
+    assert is_devel(("a.dll", "C:\\env\\pymupdf\\MuPDF-Devel\\lib\\a.dll", "BINARY"))
+    assert not is_devel(("pymupdf/_mupdf.pyd", "C:/env/pymupdf/_mupdf.pyd", "EXTENSION"))
+    assert not is_devel(("mupdf-devel-notes.txt", "C:/env/notes.txt", "DATA"))
+
+
 def test_launcher_runs_main_and_guards_missing_streams() -> None:
     content = text(LAUNCHER)
     assert "from folio_app.__main__ import main" in content
