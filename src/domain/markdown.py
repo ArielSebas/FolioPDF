@@ -22,7 +22,7 @@ MAX_HEADING_CHARS: Final = 140
 _LONG_SENTENCE_CHARS: Final = 40
 PAGE_BREAK: Final = "\n\n---\n\n"
 
-_BULLET_SYMBOLS: Final = "•●◦▪▫‣⁃∙○■□\uf0b7\uf0a7\uf0d8\uf076\uf0fc"
+_BULLET_SYMBOLS: Final = "•●◦▪▫‣⁃∙○■□\uf0b7\uf0a7\uf0d8\uf076\uf0fc\uf06c\uf06e\uf06f\uf071\uf075\uf0a8\uf0e0\uf0fe"
 """Viñetas que no son texto normal: valen con o sin espacio detrás (Word las separa por posición).
 Incluye las de las fuentes Symbol y Wingdings (área de uso privado de Unicode)."""
 _BULLET_DASHES: Final = "–—"

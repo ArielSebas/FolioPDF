@@ -237,7 +237,13 @@ def test_join_pages_without_text_is_empty() -> None:
 # -- viñetas reales de PDF (Word, Symbol, Wingdings) ---------------------------------------------
 
 
-@pytest.mark.parametrize("bullet", ["●", "•", "◦", "▪", "\uf0b7", "\uf0a7", "\uf0d8"])
+@pytest.mark.parametrize(
+    "bullet",
+    [
+        "●", "•", "◦", "▪", "\uf0b7", "\uf0a7", "\uf0d8",
+        "\uf06c", "\uf06e", "\uf06f", "\uf071", "\uf075", "\uf0a8", "\uf0e0", "\uf0fe",
+    ],
+)
 def test_a_bullet_in_its_own_span_becomes_a_dash_even_without_a_space(bullet: str) -> None:
     for separated in (" Cuando se utilicen", "Cuando se utilicen"):  # Word separa por posición
         blocks = [MarkdownBlock(lines=(line(span(bullet), span(separated)),))]
@@ -305,3 +311,62 @@ def test_a_heading_or_plain_text_that_starts_like_a_symbol_in_the_middle_is_unch
         MarkdownBlock(lines=(line(span("Texto con ● en medio")),)),
     ]
     assert render_page_markdown(blocks, 11.0) == "# Capítulo ● uno\n\nTexto con ● en medio"
+
+def test_the_wingdings_bullet_f06c_works_in_list_lines_and_pages() -> None:
+    assert normalize_list_line("\uf06c elemento") == "- elemento"
+    assert normalize_list_line("\uf06celemento") == "- elemento"
+    glued = [MarkdownBlock(lines=(line(span("\uf06cCuando se utilicen")),))]
+    assert render_page_markdown(glued, 11.0) == "- Cuando se utilicen"
+    spaced = [MarkdownBlock(lines=(line(span("\uf06c elemento")),))]
+    assert render_page_markdown(spaced, 11.0) == "- elemento"
+    bold_bullet = line(span("\uf06c", bold=True), span(" Cuando se utilicen"))
+    assert render_page_markdown([MarkdownBlock(lines=(bold_bullet,))], 11.0) == "- Cuando se utilicen"
+
+
+@pytest.mark.parametrize("glyph", ["\uf02d", "\uf0b0"])
+def test_private_glyphs_that_are_not_bullets_stay_untouched(glyph: str) -> None:
+    assert normalize_list_line(f"{glyph} texto") == f"{glyph} texto"
+    assert normalize_list_line(f"{glyph}5") == f"{glyph}5"
+    blocks = [MarkdownBlock(lines=(line(span(f"{glyph}5 de margen")),))]
+    assert render_page_markdown(blocks, 11.0) == f"{glyph}5 de margen"
+    split = [MarkdownBlock(lines=(line(span(glyph), span("texto")),))]
+    assert "-" not in render_page_markdown(split, 11.0).replace(glyph, "")
+
+
+def test_f06c_in_the_middle_of_a_sentence_or_heading_is_unchanged() -> None:
+    assert normalize_list_line("Texto \uf06c en medio") == "Texto \uf06c en medio"
+    blocks = [
+        MarkdownBlock(lines=(line(span("Capítulo \uf06c uno", 24.0)),)),
+        MarkdownBlock(lines=(line(span("Texto con \uf06c en medio")),)),
+    ]
+    assert render_page_markdown(blocks, 11.0) == "# Capítulo \uf06c uno\n\nTexto con \uf06c en medio"
+
+
+def test_the_wingdings_bullet_f06c_works_in_list_lines_and_pages() -> None:
+    assert normalize_list_line("\uf06c elemento") == "- elemento"
+    assert normalize_list_line("\uf06celemento") == "- elemento"
+    glued = [MarkdownBlock(lines=(line(span("\uf06cCuando se utilicen")),))]
+    assert render_page_markdown(glued, 11.0) == "- Cuando se utilicen"
+    spaced = [MarkdownBlock(lines=(line(span("\uf06c elemento")),))]
+    assert render_page_markdown(spaced, 11.0) == "- elemento"
+    bold_bullet = line(span("\uf06c", bold=True), span(" Cuando se utilicen"))
+    assert render_page_markdown([MarkdownBlock(lines=(bold_bullet,))], 11.0) == "- Cuando se utilicen"
+
+
+@pytest.mark.parametrize("glyph", ["\uf02d", "\uf0b0"])
+def test_private_glyphs_that_are_not_bullets_stay_untouched(glyph: str) -> None:
+    assert normalize_list_line(f"{glyph} texto") == f"{glyph} texto"
+    assert normalize_list_line(f"{glyph}5") == f"{glyph}5"
+    blocks = [MarkdownBlock(lines=(line(span(f"{glyph}5 de margen")),))]
+    assert render_page_markdown(blocks, 11.0) == f"{glyph}5 de margen"
+    split = [MarkdownBlock(lines=(line(span(glyph), span("texto")),))]
+    assert not render_page_markdown(split, 11.0).startswith("- ")
+
+
+def test_f06c_in_the_middle_of_a_sentence_or_heading_is_unchanged() -> None:
+    assert normalize_list_line("Texto \uf06c en medio") == "Texto \uf06c en medio"
+    blocks = [
+        MarkdownBlock(lines=(line(span("Cap\u00edtulo \uf06c uno", 24.0)),)),
+        MarkdownBlock(lines=(line(span("Texto con \uf06c en medio")),)),
+    ]
+    assert render_page_markdown(blocks, 11.0) == "# Cap\u00edtulo \uf06c uno\n\nTexto con \uf06c en medio"
