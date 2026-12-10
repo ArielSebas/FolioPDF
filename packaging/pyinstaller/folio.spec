@@ -56,6 +56,7 @@ excludes = [
     "PySide6.QtPositioning",
     "pymupdf4llm",
     "pymupdf_layout",
+    "pymupdf.layout",  # modelos ONNX (~49 MB) que arrastra hook-pymupdf; el núcleo de PyMuPDF se queda
     "mypy",  # solo herramienta de desarrollo; ``mypy_extensions`` se deja por si algo lo importa
     "mypyc",
 ]
@@ -70,18 +71,21 @@ a = Analysis(  # noqa: F821
 )
 
 
-def _is_mupdf_devel(entry: tuple[str, ...]) -> bool:
-    """True si la ruta de destino u origen de una entrada ``(dest, src, ...)`` pasa por ``mupdf-devel``
-    (cabeceras y bibliotecas de desarrollo de PyMuPDF que no hacen falta en ejecución)."""
-    return any(
-        part.lower() == "mupdf-devel"
-        for field in entry[:2]
-        for part in PureWindowsPath(str(field)).parts
-    )
+def _is_excluded_pymupdf_entry(entry: tuple[str, ...]) -> bool:
+    """True si el destino u origen de una entrada ``(dest, src, ...)`` pasa por ``mupdf-devel``
+    (cabeceras y bibliotecas de desarrollo) o por ``pymupdf/layout`` (modelos ONNX de diseño).
+    Una carpeta ``layout`` que no cuelga directamente de ``pymupdf`` (Qt, etc.) no se toca."""
+    for field in entry[:2]:
+        parts = [part.lower() for part in PureWindowsPath(str(field)).parts]
+        if "mupdf-devel" in parts:
+            return True
+        if any(pair == ("pymupdf", "layout") for pair in zip(parts, parts[1:])):
+            return True
+    return False
 
 
-a.datas[:] = [entry for entry in a.datas if not _is_mupdf_devel(entry)]
-a.binaries[:] = [entry for entry in a.binaries if not _is_mupdf_devel(entry)]
+a.datas[:] = [entry for entry in a.datas if not _is_excluded_pymupdf_entry(entry)]
+a.binaries[:] = [entry for entry in a.binaries if not _is_excluded_pymupdf_entry(entry)]
 pyz = PYZ(a.pure)  # noqa: F821
 
 gui = EXE(  # noqa: F821

@@ -105,7 +105,7 @@ def test_spec_uses_shared_bundle_list_and_excludes_network_modules() -> None:
         assert f'"{module}"' in content
 
 
-def test_spec_excludes_mypy_and_filters_mupdf_devel_from_the_bundle() -> None:
+def test_spec_excludes_mypy_and_filters_mupdf_devel_and_pymupdf_layout_from_the_bundle() -> None:
     tree = ast.parse(text(SPEC))
     excludes: list[object] = []
     for node in tree.body:
@@ -114,25 +114,33 @@ def test_spec_excludes_mypy_and_filters_mupdf_devel_from_the_bundle() -> None:
         ):
             assert isinstance(node.value, ast.List)
             excludes = [item.value for item in node.value.elts if isinstance(item, ast.Constant)]
-    assert "mypy" in excludes and "mypyc" in excludes
+    assert "mypy" in excludes and "mypyc" in excludes and "pymupdf.layout" in excludes
     assert "mypy_extensions" not in excludes
     assert "PySide6.QtPrintSupport" not in excludes
 
     content = text(SPEC)
-    assert "a.datas[:] = [entry for entry in a.datas if not _is_mupdf_devel(entry)]" in content
-    assert "a.binaries[:] = [entry for entry in a.binaries if not _is_mupdf_devel(entry)]" in content
+    assert "a.datas[:] = [entry for entry in a.datas if not _is_excluded_pymupdf_entry(entry)]" in content
+    assert "a.binaries[:] = [entry for entry in a.binaries if not _is_excluded_pymupdf_entry(entry)]" in content
 
     # El helper se ejecuta de verdad: detecta el segmento en destino u origen, sin distinguir mayúsculas.
     helper = next(
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_is_mupdf_devel"
+        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_is_excluded_pymupdf_entry"
     )
     namespace: dict[str, object] = {"PureWindowsPath": __import__("pathlib").PureWindowsPath}
     exec(compile(ast.Module(body=[helper], type_ignores=[]), str(SPEC), "exec"), namespace)  # noqa: S102
-    is_devel = namespace["_is_mupdf_devel"]
+    is_devel = namespace["_is_excluded_pymupdf_entry"]
     assert callable(is_devel)
     assert is_devel(("pymupdf/mupdf-devel/include/mupdf.h", "C:/x/mupdf.h", "DATA"))
     assert is_devel(("a.dll", "C:\\env\\pymupdf\\MuPDF-Devel\\lib\\a.dll", "BINARY"))
+    layout = "pymupdf/layout/resources/onnx/layout_imf1.onnx"
+    assert is_devel((layout, "C:/x/model.onnx", "DATA"))  # en destino
+    assert is_devel(("model.onnx", "C:/env/" + layout, "DATA"))  # en origen
+    assert is_devel(("pymupdf\\layout\\a.onnx", "C:\\x\\a.onnx", "DATA"))
+    assert is_devel(("a.onnx", "C:\\env\\PyMuPDF\\Layout\\a.onnx", "DATA"))
+    assert not is_devel(("PySide6/layout/ejemplo.dat", "C:/env/PySide6/layout/ejemplo.dat", "DATA"))
+    assert not is_devel(("layout/a.dat", "C:/x/layout/a.dat", "DATA"))
     assert not is_devel(("pymupdf/_mupdf.pyd", "C:/env/pymupdf/_mupdf.pyd", "EXTENSION"))
+    assert not is_devel(("pymupdf/mupdfcpp64.dll", "C:/env/pymupdf/mupdfcpp64.dll", "BINARY"))
     assert not is_devel(("mupdf-devel-notes.txt", "C:/env/notes.txt", "DATA"))
 
 
