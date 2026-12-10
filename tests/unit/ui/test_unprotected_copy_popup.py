@@ -248,13 +248,26 @@ def test_all_eleven_tools_share_one_acknowledgement_per_document(qtbot: QtBot) -
     assert dialogs.events.count("confirm") == 1 and dialogs.events[0] == "confirm"
 
 
-def test_compress_number_and_watermark_keep_their_inner_yellow_banner(qtbot: QtBot) -> None:
+def test_compress_number_and_watermark_no_longer_have_an_inner_yellow_banner(qtbot: QtBot) -> None:
     import inspect
 
+    from PySide6.QtWidgets import QWidget
+
+    from ui.dialogs.compress_options_dialog import CompressOptionsDialog
+    from ui.dialogs.page_numbers_dialog import PageNumbersDialog
+    from ui.dialogs.watermark_dialog import WatermarkDialog
     from ui.qt_dialogs import QtDialogs
 
-    source = inspect.getsource(QtDialogs)
-    assert source.count("source_is_protected") >= 3
+    assert "document_protected" not in inspect.signature(QtDialogs.__init__).parameters
+    assert "source_is_protected" not in inspect.getsource(QtDialogs)
+    for dialog in (
+        CompressOptionsDialog("a.pdf", 3, 1000),
+        PageNumbersDialog("a.pdf", 3),
+        WatermarkDialog("a.pdf", 3),
+    ):
+        qtbot.addWidget(dialog)
+        assert "source_is_protected" not in inspect.signature(type(dialog).__init__).parameters
+        assert [w for w in dialog.findChildren(QWidget) if w.objectName() == "protectionBanner"] == []
 
 
 @pytest.mark.parametrize(

@@ -651,9 +651,6 @@ class CompressDialog:
         "Calcular peso", "Calcula el peso que tendría el PDF con la opción elegida"
     )
     CUSTOM_WARNING: Final = "La compresión forzada puede volver borrosas fotos y escaneos."
-    PROTECTED_SOURCE_NOTICE: Final = (
-        "Este PDF tiene contraseña. La copia comprimida se guardará sin contraseña."
-    )
     NOTE: Final = "Conserva texto e índice · tu PDF original no cambia."
     COMPRESS: Final = "Comprimir"
     TOOLS: Final = (LEVEL_LOW, LEVEL_MEDIUM, LEVEL_HIGH, LEVEL_CUSTOM, ESTIMATE_BUTTON, TARGET_BUTTON)
@@ -716,9 +713,6 @@ class PageNumbersDialog:
     FILE_INFO: Final = "{name} · {pages}"
     PAGES_ONE: Final = "1 página"
     PAGES_MANY: Final = "{count} páginas"
-    PROTECTED_SOURCE_NOTICE: Final = (
-        "Este PDF tiene contraseña. La copia numerada se guardará sin contraseña."
-    )
     POSITION_LABEL: Final = "Posición"
     POSITIONS: Final = (
         ("TOP_LEFT", "Arriba a la izquierda"),
@@ -752,9 +746,6 @@ class WatermarkDialog:
     FILE_INFO: Final = "{name} · {pages}"
     PAGES_ONE: Final = "1 página"
     PAGES_MANY: Final = "{count} páginas"
-    PROTECTED_SOURCE_NOTICE: Final = (
-        "Este PDF tiene contraseña. La copia con marca de agua se guardará sin contraseña."
-    )
     TEXT_LABEL: Final = "Texto"
     TEXT_PLACEHOLDER: Final = "Ej: CONFIDENCIAL o BORRADOR"
     LAYOUT_LABEL: Final = "Disposición"

@@ -73,8 +73,6 @@ class WatermarkDialog(QDialog):
         page_count: int,
         parent: QWidget | None = None,
         catalog: MessageCatalog | None = None,
-        *,
-        source_is_protected: bool = False,
     ) -> None:
         super().__init__(parent)
         text = strings_es.WatermarkDialog
@@ -86,12 +84,10 @@ class WatermarkDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
-        self.file_label, self.protection_box, self.protection_label = add_header(
+        self.file_label = add_header(
             self,
             layout,
             text.FILE_INFO.format(name=file_name, pages=pages_text(page_count)),
-            text.PROTECTED_SOURCE_NOTICE,
-            source_is_protected,
         )
 
         body = QHBoxLayout()

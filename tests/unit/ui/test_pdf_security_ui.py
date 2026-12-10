@@ -1021,46 +1021,37 @@ def test_qt_dialogs_passes_the_verifier_to_the_real_dialog(
     assert seen == [(False, WRONG_TEXT), (True, "")] and attempts == ["mala", SECRET]
 
 
-# --- «Comprimir PDF»: aviso ámbar cuando el PDF abierto tiene contraseña ----------------------------
+# --- «Comprimir PDF»: sin recuadro ámbar interno (el aviso vive en el popup y en la franja final) ----
 
 
-def make_compress(qtbot: QtBot, protected: bool) -> Any:
+def make_compress(qtbot: QtBot) -> Any:
     from ui.dialogs.compress_options_dialog import CompressOptionsDialog
 
-    dialog = CompressOptionsDialog("informe.pdf", 7, 1_000_000, source_is_protected=protected)
+    dialog = CompressOptionsDialog("informe.pdf", 7, 1_000_000)
     qtbot.addWidget(dialog)
     return dialog
 
 
-def test_the_compress_dialog_warns_when_the_source_is_protected(qtbot: QtBot) -> None:
-    from ui.dialogs.compress_options_dialog import DIALOG_WIDTH as COMPRESS_WIDTH
+def test_the_compress_dialog_has_no_inner_protection_banner(qtbot: QtBot) -> None:
+    import inspect
 
+    from ui.dialogs.compress_options_dialog import DIALOG_WIDTH as COMPRESS_WIDTH
+    from ui.dialogs.compress_options_dialog import CompressOptionsDialog
+
+    assert "source_is_protected" not in inspect.signature(CompressOptionsDialog.__init__).parameters
     app = QApplication.instance()
     assert isinstance(app, QApplication) and apply_stylesheet(app)
     try:
         before = visible_top_levels()
-        plain = make_compress(qtbot, False)
-        plain.show()
-        plain_height = plain.height()
-        assert not plain.protection_box.isVisibleTo(plain)
-
-        dialog = make_compress(qtbot, True)
+        dialog = make_compress(qtbot)
         for widget in dialog.findChildren(QWidget):
             assert widget.parent() is not None, widget
         dialog.show()
         qtbot.wait(20)
-        assert dialog.protection_box.isVisibleTo(dialog)
-        assert dialog.protection_label.text() == (
-            "Este PDF tiene contraseña. La copia comprimida se guardará sin contraseña."
-        )
-        assert dialog.protection_box.objectName() == "protectionBanner"
+        assert not hasattr(dialog, "protection_box") and not hasattr(dialog, "protection_label")
+        assert [w for w in dialog.findChildren(QWidget) if w.objectName() == "protectionBanner"] == []
         assert dialog.minimumWidth() == dialog.maximumWidth() == COMPRESS_WIDTH == 520
-        assert dialog.height() > plain_height  # el alto se recalculó para dar sitio al aviso
-        label = dialog.protection_label
-        assert label.height() >= label.heightForWidth(label.width())  # sin recortes
-        box = dialog.protection_box
-        assert box.geometry().bottom() < dialog.height() and box.width() <= dialog.width()
-        assert visible_top_levels() - before == {id(plain), id(dialog)}  # ninguna ventana suelta
+        assert visible_top_levels() - before == {id(dialog)}  # ninguna ventana suelta
     finally:
         app.setStyleSheet("")
 
@@ -1074,27 +1065,6 @@ def test_the_amber_band_is_distinct_from_the_red_quality_warning() -> None:
     assert "#92400e" in qss[qss.index("QLabel#protectionText"):].split("}")[0]
     red = qss[qss.index("QFrame#warningBanner"):].split("}")[0]
     assert "#fef2f2" in red and "#fffbeb" not in red
-
-
-def test_qt_dialogs_tells_the_compress_dialog_when_the_document_is_protected(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ui.dialogs.compress_options_dialog import CompressOptionsDialog
-    from ui.qt_dialogs import QtDialogs
-
-    parent = QWidget()
-    qtbot.addWidget(parent)
-    shown: list[bool] = []
-
-    def fake_exec(self: CompressOptionsDialog) -> int:
-        shown.append(self.protection_box.isVisibleTo(self))
-        return 0
-
-    monkeypatch.setattr(CompressOptionsDialog, "exec", fake_exec)
-    for flag in (True, False):
-        QtDialogs(parent, document_protected=lambda flag=flag: flag).compress_options(DOC, 3, 1000)
-    QtDialogs(parent).compress_options(DOC, 3, 1000)  # sin saber: no hay aviso
-    assert shown == [True, False, False]
 
 
 # --- panel de confirmación: copia sin contraseña en un recuadro ámbar -------------------------------------

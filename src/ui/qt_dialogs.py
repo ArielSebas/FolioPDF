@@ -69,7 +69,6 @@ class QtDialogs:
         pdf_engine: PdfEnginePort | None = None,
         selected_pages: Callable[[], Sequence[int]] | None = None,
         document_path: Callable[[], Path | None] | None = None,
-        document_protected: Callable[[], bool] | None = None,
         estimate_compression: EstimatePdfCompressionUseCase | None = None,
         find_target_strength: FindTargetStrengthUseCase | None = None,
     ) -> None:
@@ -78,7 +77,6 @@ class QtDialogs:
         self._parent = parent
         self._selected_pages = selected_pages
         self._document_path = document_path
-        self._document_protected = document_protected
         self._engine = pdf_engine
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._max_side = max_image_side_px
@@ -244,7 +242,6 @@ class QtDialogs:
             self._parent,
             progress_estimator=estimator,
             progress_searcher=searcher,
-            source_is_protected=bool(self._document_protected and self._document_protected()),
         )
         try:
             return dialog.choice() if dialog.exec() else None
@@ -264,7 +261,6 @@ class QtDialogs:
             total_pages,
             self._parent,
             self._catalog,
-            source_is_protected=bool(self._document_protected and self._document_protected()),
         )
         try:
             return dialog.options() if dialog.exec() else None
@@ -277,7 +273,6 @@ class QtDialogs:
             total_pages,
             self._parent,
             self._catalog,
-            source_is_protected=bool(self._document_protected and self._document_protected()),
         )
         try:
             return dialog.options() if dialog.exec() else None

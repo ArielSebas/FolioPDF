@@ -153,8 +153,7 @@ class _WindowSpy(QObject):
         return False
 
 
-@pytest.mark.parametrize("protected", [False, True])
-def test_the_dialogs_never_create_extra_top_level_windows(qtbot: QtBot, protected: bool) -> None:
+def test_the_dialogs_never_create_extra_top_level_windows(qtbot: QtBot) -> None:
     app = QApplication.instance()
     assert isinstance(app, QApplication)
     before = set(app.topLevelWidgets())
@@ -162,8 +161,8 @@ def test_the_dialogs_never_create_extra_top_level_windows(qtbot: QtBot, protecte
     app.installEventFilter(spy)
     try:
         for dialog in (
-            PageNumbersDialog("a.pdf", 10, source_is_protected=protected),
-            WatermarkDialog("a.pdf", 10, source_is_protected=protected),
+            PageNumbersDialog("a.pdf", 10),
+            WatermarkDialog("a.pdf", 10),
         ):
             qtbot.addWidget(dialog)
             assert spy.shown == []
@@ -190,8 +189,8 @@ def test_the_dialogs_never_create_extra_top_level_windows(qtbot: QtBot, protecte
 # --- PageNumbersDialog -------------------------------------------------------------------------
 
 
-def numbers_dialog(qtbot: QtBot, pages: int = 34, protected: bool = False) -> PageNumbersDialog:
-    dialog = PageNumbersDialog("informe largo.pdf", pages, source_is_protected=protected)
+def numbers_dialog(qtbot: QtBot, pages: int = 34) -> PageNumbersDialog:
+    dialog = PageNumbersDialog("informe largo.pdf", pages)
     qtbot.addWidget(dialog)
     return dialog
 
@@ -270,17 +269,18 @@ def test_numbers_preview_updates_live(qtbot: QtBot) -> None:
     preview.grab()  # se pinta sin errores
 
 
-def test_numbers_dialog_protected_banner_only_when_protected(qtbot: QtBot) -> None:
-    for protected in (False, True):
-        dialog = numbers_dialog(qtbot, protected=protected)
-        dialog.show()
-        assert dialog.protection_box.objectName() == "protectionBanner"
-        assert dialog.protection_box.isVisible() is protected
-        assert "sin contraseña" in dialog.protection_label.text()
+def test_numbers_dialog_has_no_inner_protection_banner(qtbot: QtBot) -> None:
+    import inspect
+
+    assert "source_is_protected" not in inspect.signature(PageNumbersDialog.__init__).parameters
+    dialog = numbers_dialog(qtbot)
+    dialog.show()
+    assert [w for w in dialog.findChildren(QWidget) if w.objectName() == "protectionBanner"] == []
+    assert not hasattr(dialog, "protection_box") and not hasattr(dialog, "protection_label")
 
 
 def test_numbers_dialog_has_a_stable_fixed_width(qtbot: QtBot) -> None:
-    dialog = numbers_dialog(qtbot, protected=True)
+    dialog = numbers_dialog(qtbot)
     dialog.show()
     assert 480 <= dialog.width() == NUMBERS_WIDTH <= 520
     dialog.custom_radio.setChecked(True)
@@ -291,8 +291,8 @@ def test_numbers_dialog_has_a_stable_fixed_width(qtbot: QtBot) -> None:
 # --- WatermarkDialog -------------------------------------------------------------------------------
 
 
-def watermark_dialog(qtbot: QtBot, pages: int = 12, protected: bool = False) -> WatermarkDialog:
-    dialog = WatermarkDialog("contrato.pdf", pages, source_is_protected=protected)
+def watermark_dialog(qtbot: QtBot, pages: int = 12) -> WatermarkDialog:
+    dialog = WatermarkDialog("contrato.pdf", pages)
     qtbot.addWidget(dialog)
     return dialog
 
@@ -370,14 +370,16 @@ def test_watermark_preview_updates_live(qtbot: QtBot) -> None:
     preview.grab()
 
 
-def test_watermark_dialog_protected_banner_and_fixed_width(qtbot: QtBot) -> None:
-    for protected in (False, True):
-        dialog = watermark_dialog(qtbot, protected=protected)
-        dialog.show()
-        assert dialog.protection_box.objectName() == "protectionBanner"
-        assert dialog.protection_box.isVisible() is protected
-        assert 480 <= dialog.width() == WATERMARK_WIDTH <= 520
-        assert dialog.minimumWidth() == dialog.maximumWidth()
+def test_watermark_dialog_has_no_inner_protection_banner_and_fixed_width(qtbot: QtBot) -> None:
+    import inspect
+
+    assert "source_is_protected" not in inspect.signature(WatermarkDialog.__init__).parameters
+    dialog = watermark_dialog(qtbot)
+    dialog.show()
+    assert [w for w in dialog.findChildren(QWidget) if w.objectName() == "protectionBanner"] == []
+    assert not hasattr(dialog, "protection_box") and not hasattr(dialog, "protection_label")
+    assert 480 <= dialog.width() == WATERMARK_WIDTH <= 520
+    assert dialog.minimumWidth() == dialog.maximumWidth()
 
 
 # --- flujo del controlador -----------------------------------------------------------------------

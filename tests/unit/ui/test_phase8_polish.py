@@ -147,14 +147,6 @@ def test_custom_warning_is_one_clear_line_and_the_layout_is_kept(qtbot: QtBot, s
     assert warning.height() <= warning.fontMetrics().lineSpacing() * 1.5  # una sola línea
     assert dialog.width() == 520 and dialog.minimumSize() == dialog.maximumSize()
     assert dialog.slider.isVisibleTo(dialog)
-    assert dialog.protection_box.isHidden()
-
-
-def test_protected_source_keeps_the_amber_band(qtbot: QtBot) -> None:
-    dialog = CompressOptionsDialog("informe.pdf", 7, MIB, source_is_protected=True)
-    qtbot.addWidget(dialog)
-    dialog.show()
-    assert dialog.protection_box.isVisible()
 
 
 # -- Acerca de: «Buscar actualizaciones» sin red -----------------------------------------------
