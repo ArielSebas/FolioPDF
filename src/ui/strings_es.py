@@ -854,6 +854,66 @@ class ImagesToPdfDialog:
     PICK_FILTER: Final = "Imágenes (*.png *.jpg *.jpeg)"
 
 
+class InsertPagesDialog:
+    """«Insertar páginas»: PDFs, imágenes y capturas que se meten dentro del PDF abierto."""
+
+    TITLE: Final = "Insertar páginas"
+    POSITION_LABEL: Final = "¿Dónde quieres insertarlas?"
+    BEGINNING: Final = "Al principio"
+    BEFORE: Final = "Antes de la página"
+    AFTER: Final = "Después de la página"
+    END: Final = "Al final"
+    PAGE_SPIN_SUFFIX: Final = " de {total}"
+    PAGE_SPIN_TOOLTIP: Final = "Número de página del PDF abierto que sirve de referencia"
+    CONTENT_LABEL: Final = "Qué quieres insertar (en este orden)"
+    ADD_PDF: Final = ToolText("Añadir PDF…", "Elige uno o más PDF para insertar sus páginas")
+    ADD_IMAGES: Final = ToolText("Añadir imágenes…", "Elige imágenes: cada una será una página")
+    PASTE: Final = ToolText(
+        "Pegar (Ctrl+V)", "Pega una captura de pantalla o archivos copiados", "Ctrl+V"
+    )
+    UP: Final = ToolText("Subir", "Sube el elemento elegido")
+    DOWN: Final = ToolText("Bajar", "Baja el elemento elegido")
+    REMOVE: Final = ToolText("Quitar", "Quita de la lista el elemento elegido")
+    CLEAR: Final = ToolText("Vaciar", "Quita todos los elementos de la lista")
+    CHOOSE_PAGES: Final = ToolText(
+        "Elegir páginas…", "Elige qué páginas de este PDF se insertan (doble clic)"
+    )
+    EMPTY_HINT: Final = "Aún no hay nada. Añade PDF o imágenes, o pega una captura con Ctrl+V."
+    KIND_PDF: Final = "PDF"
+    KIND_IMAGE: Final = "Imagen"
+    ROW: Final = "{name} · {kind} · {pages}"
+    PAGES_ALL: Final = "Todas ({count} págs.)"
+    PAGES_SUBSET: Final = "Páginas: {range} ({count} págs.)"
+    PAGES_IMAGE: Final = "1 pág."
+    CAPTURE_LABEL: Final = "Captura del portapapeles #{number}"
+    SUMMARY_NONE: Final = "Todavía no hay páginas para insertar."
+    SUMMARY: Final = "Se insertarán {new} páginas nuevas. El PDF quedará con {total} páginas."
+    SUMMARY_ONE: Final = "Se insertará 1 página nueva. El PDF quedará con {total} páginas."
+    INSERT: Final = "Insertar páginas"
+    PICK_PDF_TITLE: Final = "Elegir PDF para insertar"
+    PICK_PDF_FILTER: Final = "Archivos PDF (*.pdf)"
+    PICK_IMAGES_TITLE: Final = "Elegir imágenes para insertar"
+    PICK_IMAGES_FILTER: Final = "Imágenes (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.webp)"
+    CLIPBOARD_EMPTY: Final = (
+        "No hay nada que pegar. Copia una captura de pantalla o archivos PDF o de imagen."
+    )
+    CLIPBOARD_UNSUPPORTED: Final = (
+        "No se pegó «{name}»: solo se admiten PDF e imágenes PNG, JPG, BMP, TIFF, GIF o WEBP."
+    )
+    CLIPBOARD_NETWORK: Final = (
+        "No se pegó «{name}»: está en una carpeta de red. Cópialo primero a tu equipo."
+    )
+    CLIPBOARD_BAD_IMAGE: Final = "La captura del portapapeles está vacía o no se pudo leer."
+    CLIPBOARD_WRITE_FAILED: Final = (
+        "No se pudo guardar la captura para insertarla. Revisa el espacio del disco e inténtalo de nuevo."
+    )
+    SELECT_PAGES_TITLE: Final = "Elegir páginas de «{name}»"
+    ALL_PAGES: Final = "Todas las páginas ({count})"
+    SOME_PAGES: Final = "Solo estas páginas"
+    RANGE_PLACEHOLDER: Final = "Por ejemplo: 1-3, 5"
+    PAGES_EMPTY: Final = "Elige al menos una página o marca «Todas las páginas»."
+
+
 class FileDialogs:
     PDF_FILTER: Final = "Archivos PDF (*.pdf)"
     WORD_FILTER: Final = "Documentos de Word (*.docx)"
