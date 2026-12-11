@@ -9,6 +9,7 @@ from domain import errors
 from domain.errors import (
     CannotDeleteAllPagesError,
     DomainError,
+    EncryptedInsertNotAllowedError,
     ErrorCode,
     FolioError,
     InvalidRangeSyntax,
@@ -66,3 +67,11 @@ def test_errors_are_exceptions_in_one_hierarchy() -> None:
         raise PageOutOfBounds(page=1, total=0)
     assert isinstance(info.value, DomainError)
     assert info.value.code is ErrorCode.PAGE_OUT_OF_BOUNDS
+
+
+def test_encrypted_insert_error_keeps_the_file_name_and_has_its_own_code() -> None:
+    err = EncryptedInsertNotAllowedError("externo.pdf")
+    assert err.code is ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED
+    assert err.params == {"name": "externo.pdf"} and err.name == "externo.pdf"
+    assert ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED is not ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED
+    assert isinstance(err, DomainError)

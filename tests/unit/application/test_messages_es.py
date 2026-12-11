@@ -9,6 +9,8 @@ from application.messages_es import MessageCatalog, format_size
 from application.ports.feedback import DeliveryStatus
 from domain import errors
 from domain.errors import (
+    EncryptedInsertNotAllowedError,
+    EncryptedMergeNotAllowedError,
     ErrorCode,
     FolioError,
     InvalidJpgQualityError,
@@ -158,3 +160,14 @@ def test_page_too_large_text_does_not_tie_the_image_option_to_searchable_pdf() -
         "página como imagen sin reconocer su texto."
     )
     assert "buscable" not in text
+
+
+def test_insert_encrypted_message_says_what_to_do_first() -> None:
+    text = CATALOG.message_for(EncryptedInsertNotAllowedError("externo.pdf"))
+    assert text == (
+        "El archivo «externo.pdf» está protegido con contraseña o con restricciones, "
+        "así que no se pueden insertar sus páginas. "
+        "Usa primero «Quitar contraseña» si deseas insertarlo."
+    )
+    assert "Quitar contraseña" in CATALOG.message(ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED)
+    assert text != CATALOG.message_for(EncryptedMergeNotAllowedError("externo.pdf"))

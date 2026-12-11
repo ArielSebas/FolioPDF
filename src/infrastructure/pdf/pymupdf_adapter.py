@@ -29,6 +29,7 @@ from application.progress import ProgressCallback
 from domain.compression import CompressionLevel
 from domain.config import DEFAULT_MAX_RENDER_PIXELS
 from domain.errors import (
+    EncryptedInsertNotAllowedError,
     EncryptedMergeNotAllowedError,
     FolioError,
     InputUnreadableError,
@@ -60,6 +61,7 @@ from infrastructure.pdf.session_passwords import (
 
 STAGE_EXTRACT = "Extrayendo páginas"
 STAGE_MERGE = "Uniendo archivos"
+STAGE_INSERT = "Insertando páginas"
 STAGE_ROTATE = "Girando páginas"
 STAGE_OVERLAY = "Creando PDF buscable"
 STAGE_PROTECT = "Protegiendo con contraseña"
@@ -357,6 +359,60 @@ class PyMuPdfAdapter:
                 _save(output, dest)
         finally:
             output.close()
+
+    def insert_pages(
+        self,
+        doc: PdfDocumentHandle,
+        insert_at: int,
+        parts: Sequence[tuple[Path, Sequence[int]]],
+        dest: Path,
+        progress: ProgressCallback,
+        token: CancellationToken,
+    ) -> None:
+        """Documento nuevo: base ``[0, insert_at)``, cada parte externa y base ``[insert_at, fin)``.
+
+        Una parte cifrada (aunque la sesión recuerde su contraseña o solo tenga permisos) se
+        rechaza. La copia se guarda sin contraseña y ningún original se modifica.
+        """
+        handle = _handle_of(doc)
+        total = sum(len(indices) for _path, indices in parts)
+        if not parts or any(len(indices) < 1 for _path, indices in parts):
+            raise UnexpectedError
+        with _translated(handle.name), handle.use() as source:
+            base_pages = int(source.page_count)
+            if not 0 <= insert_at <= base_pages:
+                raise UnexpectedError
+            output = pymupdf.open()
+            try:
+                token.raise_if_cancelled()
+                if insert_at > 0:
+                    output.insert_pdf(source, from_page=0, to_page=insert_at - 1)
+                done = 0
+                for part_path, indices in parts:
+                    token.raise_if_cancelled()
+                    with _translated(part_path.name):
+                        try:
+                            part, encrypted = open_unlocked(part_path, self._passwords)
+                        except PasswordProtectedError:
+                            raise EncryptedInsertNotAllowedError(part_path.name) from None
+                        try:
+                            if encrypted or uses_encryption(part):
+                                raise EncryptedInsertNotAllowedError(part_path.name)
+                            for index in indices:
+                                _check_page(part, index)
+                                token.raise_if_cancelled()
+                                output.insert_pdf(part, from_page=index, to_page=index)
+                                done += 1
+                                progress(ProgressUpdate.of(done, total, STAGE_INSERT))
+                        finally:
+                            part.close()
+                token.raise_if_cancelled()
+                if insert_at < base_pages:
+                    output.insert_pdf(source, from_page=insert_at, to_page=base_pages - 1)
+                token.raise_if_cancelled()
+                _save(output, dest)
+            finally:
+                output.close()
 
     def set_rotations(
         self,

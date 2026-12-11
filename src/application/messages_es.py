@@ -187,6 +187,14 @@ def _merge_encrypted(params: ErrorParams) -> str:
     )
 
 
+def _insert_encrypted(params: ErrorParams) -> str:
+    return (
+        f"{_subject(params)} está protegido con contraseña o con restricciones, "
+        "así que no se pueden insertar sus páginas. "
+        "Usa primero «Quitar contraseña» si deseas insertarlo."
+    )
+
+
 def _pdf_not_protected(params: ErrorParams) -> str:
     return "Este PDF no tiene contraseña. No hay nada que quitar."
 
@@ -349,6 +357,7 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.NOT_A_PDF: _not_a_pdf,
     ErrorCode.PASSWORD_PROTECTED: _password_protected,
     ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED: _merge_encrypted,
+    ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED: _insert_encrypted,
     ErrorCode.PASSWORD_EMPTY: _constant(
         "Escribe una contraseña. No puede estar vacía ni tener solo espacios."
     ),

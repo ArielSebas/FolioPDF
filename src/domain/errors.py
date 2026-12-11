@@ -45,6 +45,7 @@ class ErrorCode(StrEnum):
     NOT_A_PDF = "NOT_A_PDF"
     PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
     MERGE_ENCRYPTED_NOT_ALLOWED = "MERGE_ENCRYPTED_NOT_ALLOWED"
+    INSERT_ENCRYPTED_NOT_ALLOWED = "INSERT_ENCRYPTED_NOT_ALLOWED"
     PASSWORD_EMPTY = "PASSWORD_EMPTY"
     PASSWORD_TOO_LONG = "PASSWORD_TOO_LONG"
     PASSWORD_MISMATCH = "PASSWORD_MISMATCH"
@@ -197,6 +198,15 @@ class EncryptedMergeNotAllowedError(DomainError):
     def __init__(self, name: str) -> None:
         self.name = name
         super().__init__(ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED, {"name": name})
+
+
+class EncryptedInsertNotAllowedError(DomainError):
+    """Insertar páginas rechaza todo PDF externo cifrado (con contraseña de apertura o solo de
+    permisos), aunque la sesión recuerde su contraseña: nunca se desprotege un archivo sin querer."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED, {"name": name})
 
 
 # --- Contraseñas de PDF (nunca llevan la contraseña: ni en el texto ni en los parámetros) ---
