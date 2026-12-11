@@ -175,3 +175,17 @@ def test_button_refreshes_when_the_application_palette_changes(qtbot: QtBot, app
     apply_theme(app, tokens=CUSTOM)
     assert image(button.icon()) == image(make_icon("merge", CUSTOM))
     assert has_color(image(button.icon()), CUSTOM.accent)
+
+
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["claro", "oscuro"])
+def test_insert_pages_icon_exists_and_follows_the_theme(tokens: object) -> None:
+    assert "insert_pages" in ICON_NAMES
+    img = image(make_icon("insert_pages", tokens))  # type: ignore[arg-type]
+    assert any(img.pixelColor(x, y).alpha() > 0 for x in range(img.width()) for y in range(img.height()))
+    assert has_color(img, tokens.accent)  # type: ignore[attr-defined]  # el «+» lleva el acento
+    assert has_color(img, tokens.text_secondary)  # type: ignore[attr-defined]  # y la hoja, la tinta
+
+
+def test_insert_pages_icon_is_muted_when_disabled() -> None:
+    img = image(make_icon("insert_pages", LIGHT), QIcon.Mode.Disabled)
+    assert has_color(img, LIGHT.text_disabled) and not has_color(img, LIGHT.accent)

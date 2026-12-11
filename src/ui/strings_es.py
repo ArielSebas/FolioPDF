@@ -76,6 +76,9 @@ class Ribbon:
         "Extraer a 1 PDF", "Junta todas las páginas indicadas en un único PDF nuevo"
     )
     DELETE: Final = ToolText("Eliminar páginas", "Quita las páginas elegidas y guarda una copia")
+    INSERT_PAGES: Final = ToolText(
+        "Insertar", "Inserta páginas de otros PDF, imágenes o capturas en este PDF"
+    )
     ROTATE: Final = ToolText(
         "Girar páginas", "Gira 90° en pantalla (vacío = todas). La flecha ofrece más giros"
     )
@@ -133,7 +136,7 @@ class Ribbon:
     TOOLS: Final = (
         CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
-        SPLIT, EXTRACT, DELETE, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
+        SPLIT, EXTRACT, DELETE, INSERT_PAGES, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, TO_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
@@ -926,6 +929,7 @@ class FileDialogs:
     NO_SCANNED_TITLE: Final = "Sin páginas escaneadas"
     SUFFIX_MERGED: Final = "unido"
     SUFFIX_EXTRACTED: Final = "extraído"
+    SUFFIX_INSERTED: Final = "insertado"
     SUFFIX_DELETED: Final = "editado"
     SUFFIX_ROTATED: Final = "girado"
     SUFFIX_SEARCHABLE: Final = "copiable"

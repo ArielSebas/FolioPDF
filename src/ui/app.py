@@ -130,6 +130,11 @@ def build_main_window(
             document_path=lambda: window.document_path,
             estimate_compression=container.estimate_compression,
             find_target_strength=container.find_target_strength,
+            max_pages=config.max_pages,
+            max_image_bytes=config.max_image_bytes,
+            max_image_pixels=config.max_image_pixels,
+            validate_pdf=container.validate_input.execute,
+            files=container.files,
         )
     )
     controller = OperationController(

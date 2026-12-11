@@ -103,6 +103,17 @@ def _extract(p: QPainter, ink: QColor, accent: QColor) -> None:
     _arrow_head(p, 28, 15, 1, 0)
 
 
+def _insert_pages(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Página con un «+»: páginas nuevas que entran en el documento."""
+    _page(p, ink, 4, 4, 15, 22)
+    p.setPen(_pen(ink, 1.4))
+    _line(p, 8, 11, 15, 11)
+    _line(p, 8, 15, 12, 15)
+    p.setPen(_pen(accent, 2.4))
+    _line(p, 23, 17, 23, 27)
+    _line(p, 18, 22, 28, 22)
+
+
 def _delete(p: QPainter, ink: QColor, accent: QColor) -> None:
     p.setPen(_pen(ink))
     _line(p, 7, 9, 25, 9)
@@ -370,6 +381,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "merge": _merge,
     "split": _split,
     "extract": _extract,
+    "insert_pages": _insert_pages,
     "delete": _delete,
     "rotate": _rotate,
     "word": _word,

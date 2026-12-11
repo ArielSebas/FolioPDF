@@ -30,6 +30,7 @@ class OperationKind(StrEnum):
     UNLOCK = "UNLOCK"
     NUMBER_PAGES = "NUMBER_PAGES"
     WATERMARK = "WATERMARK"
+    INSERT_PAGES = "INSERT_PAGES"
 
 
 class OcrFallback(StrEnum):

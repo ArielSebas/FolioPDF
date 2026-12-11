@@ -46,6 +46,7 @@ from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages
 from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.images_to_pdf import ImagesToPdf
+from application.use_cases.insert_pages import InsertPages
 from application.use_cases.make_searchable import MakeSearchablePdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
@@ -144,6 +145,7 @@ class AppContainer:
     make_searchable: MakeSearchablePdf
     pdf_to_images: PdfToImages
     images_to_pdf: ImagesToPdf
+    insert_pages: InsertPages
     send_feedback: SendFeedback
     cleanup_orphans: CleanupOrphans
     recent_files: RecentFiles
@@ -275,6 +277,7 @@ def build_container(
         make_searchable=MakeSearchablePdf(validator, engine, ocr, files, config),
         pdf_to_images=PdfToImages(validator, engine, images, files, config),
         images_to_pdf=ImagesToPdf(images, files, config),
+        insert_pages=InsertPages(validator, engine, images, files, config),
         send_feedback=SendFeedback(feedback),
         cleanup_orphans=CleanupOrphans(files, clock, config, instance_lock),
         recent_files=RecentFiles(JsonRecentFilesStore(data / RECENT_FILE_NAME, files), files),

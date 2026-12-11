@@ -83,9 +83,13 @@ def _run(qtbot: QtBot, kind: OperationKind, *, protected: bool) -> bool:
 
     window.show_result = spy  # type: ignore[method-assign]
     result = _result_for(kind)
-    controller._start(
-        _Pending(kind, SimpleNamespace(source=DOC, destination=OUT), lambda request, progress, token: result)
+    # «Insertar páginas» parte del PDF abierto como ``base_source`` (no como ``source``).
+    request = (
+        SimpleNamespace(base_source=DOC, items=(), destination=OUT)
+        if kind is OperationKind.INSERT_PAGES
+        else SimpleNamespace(source=DOC, destination=OUT)
     )
+    controller._start(_Pending(kind, request, lambda request, progress, token: result))
     qtbot.waitUntil(lambda: bool(shown) and not controller.is_running, timeout=5000)
     panel = window.confirmation_panel
     assert panel is not None
@@ -106,6 +110,7 @@ COPY_KINDS = (
     OperationKind.COMPRESS,
     OperationKind.NUMBER_PAGES,
     OperationKind.WATERMARK,
+    OperationKind.INSERT_PAGES,
 )
 NOT_COPIES = (
     OperationKind.PROTECT,  # el resultado sí lleva contraseña

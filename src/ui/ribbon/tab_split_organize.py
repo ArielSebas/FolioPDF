@@ -31,6 +31,7 @@ class SplitOrganizeTab(QWidget):
     split_requested = Signal(str)  # texto del rango
     extract_requested = Signal(str)
     delete_requested = Signal(str)
+    insert_requested = Signal()
     rotate_preview_requested = Signal(str, int)  # rango (vacío = todas) y ángulo elegido
     save_rotation_requested = Signal()
     discard_preview_requested = Signal()
@@ -74,6 +75,7 @@ class SplitOrganizeTab(QWidget):
         self.split_button = RibbonToolButton(ribbon.SPLIT, "split")
         self.extract_button = RibbonToolButton(ribbon.EXTRACT, "extract")
         self.delete_button = RibbonToolButton(ribbon.DELETE, "delete")
+        self.insert_button = RibbonToolButton(ribbon.INSERT_PAGES, "insert_pages")
         self.rotate_button = RibbonToolButton(ribbon.ROTATE, "rotate")
         # Parte principal: 90° a la derecha. Flecha: menú con los tres giros, que giran ya.
         self.rotate_menu = QMenu(self.rotate_button)
@@ -104,7 +106,12 @@ class SplitOrganizeTab(QWidget):
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(6)
         layout.addLayout(range_group)
-        for button in (self.split_button, self.extract_button, self.delete_button):
+        for button in (
+            self.split_button,
+            self.extract_button,
+            self.delete_button,
+            self.insert_button,
+        ):
             layout.addWidget(button)
         layout.addWidget(self.rotate_button)
         layout.addWidget(self.save_rotation_button)
@@ -113,6 +120,7 @@ class SplitOrganizeTab(QWidget):
         self.split_button.clicked.connect(lambda: self.split_requested.emit(self.range_text()))
         self.extract_button.clicked.connect(lambda: self.extract_requested.emit(self.range_text()))
         self.delete_button.clicked.connect(lambda: self.delete_requested.emit(self.range_text()))
+        self.insert_button.clicked.connect(self.insert_requested)
         self.rotate_button.clicked.connect(lambda: self._emit_rotate(DEFAULT_ROTATION))
         self.range_edit.textEdited.connect(self.range_typed)
         self.save_rotation_button.clicked.connect(self.save_rotation_requested)
@@ -135,7 +143,13 @@ class SplitOrganizeTab(QWidget):
 
     @property
     def document_tools(self) -> tuple[RibbonToolButton, ...]:
-        return (self.split_button, self.extract_button, self.delete_button, self.rotate_button)
+        return (
+            self.split_button,
+            self.extract_button,
+            self.delete_button,
+            self.insert_button,
+            self.rotate_button,
+        )
 
     def range_text(self) -> str:
         return self.range_edit.text().strip()

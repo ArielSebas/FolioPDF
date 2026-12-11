@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject
 
 from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
-from application.ports.file_store import FileStorePort
+from application.ports.file_store import FileStorePort, PendingTemp
 from application.progress import ProgressCallback
 from application.use_cases.add_page_numbers import AddPageNumbersUseCase, PageNumbersRequest
 from application.use_cases.add_watermark import AddWatermarkUseCase, WatermarkRequest
@@ -31,6 +31,7 @@ from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
 from application.use_cases.extract_pages import ExtractPages, PageSelectionRequest
 from application.use_cases.images_to_pdf import ImagesToPdf, ImagesToPdfRequest
+from application.use_cases.insert_pages import InsertPages, InsertPagesRequest
 from application.use_cases.make_searchable import MakeSearchablePdf, SearchableRequest
 from application.use_cases.merge_pdfs import MergePdfs, MergeRequest
 from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
@@ -54,6 +55,7 @@ from ui import strings_es
 from ui.compression_text import compression_summary
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
+from ui.dialogs.insert_choice import InsertPagesChoice
 from ui.dialogs.password_dialogs import PasswordVerifier
 from ui.dialogs.markdown_choice import MarkdownChoice
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode
@@ -85,6 +87,7 @@ _COPIES_OF_OPEN_DOCUMENT: Final = frozenset(
         OperationKind.COMPRESS,
         OperationKind.NUMBER_PAGES,
         OperationKind.WATERMARK,
+        OperationKind.INSERT_PAGES,
     }
 )
 """Operaciones cuyo resultado es una copia del PDF abierto: si este tenía contraseña, la copia
@@ -100,6 +103,8 @@ class UseCases(Protocol):
     def extract(self) -> ExtractPages: ...
     @property
     def delete(self) -> DeletePages: ...
+    @property
+    def insert_pages(self) -> InsertPages: ...
     @property
     def split(self) -> SplitPdf: ...
     @property
@@ -160,6 +165,9 @@ class Dialogs(Protocol):
     def protect_options(self, source: Path, total_pages: int) -> ProtectPdfOptions | None: ...
     def page_number_options(self, source: Path, total_pages: int) -> PageNumberOptions | None: ...
     def watermark_options(self, source: Path, total_pages: int) -> WatermarkOptions | None: ...
+    def insert_pages_options(
+        self, total_pages: int, current_page: int
+    ) -> InsertPagesChoice | None: ...
     def pick_protected_pdf(self) -> Path | None: ...
     def unlock_password(
         self, file_name: str, error: str, verify: PasswordVerifier | None = None
@@ -185,6 +193,21 @@ def split_range_texts(text: str) -> list[str]:
     return parts or [""]
 
 
+def _scratch_cleanup(temps: Sequence[PendingTemp]) -> Callable[[], None]:
+    """Cierra (borra) cada temporal una sola vez; un fallo en uno no impide cerrar los demás."""
+    remaining = list(temps)
+
+    def cleanup() -> None:
+        while remaining:
+            temp = remaining.pop(0)
+            try:
+                temp.__exit__(None, None, None)
+            except Exception:
+                continue  # el arranque siguiente limpia lo que no se pudo borrar ahora
+
+    return cleanup
+
+
 @dataclass(frozen=True)
 class _Pending:
     """Una operación lista para lanzar: tipo, petición inmutable y cómo ejecutarla."""
@@ -192,9 +215,16 @@ class _Pending:
     kind: OperationKind
     request: Any
     execute: Callable[[Any, ProgressCallback, CancellationToken], object]
+    cleanup: Callable[[], None] | None = None
+    """Libera recursos de la operación (p. ej. capturas pegadas) al terminar definitivamente;
+    los reintentos la conservan."""
 
     def changed(self, **changes: object) -> _Pending:
-        return _Pending(self.kind, replace(self.request, **changes), self.execute)
+        return _Pending(self.kind, replace(self.request, **changes), self.execute, self.cleanup)
+
+    def finish(self) -> None:
+        if self.cleanup is not None:
+            self.cleanup()
 
     @property
     def destination(self) -> Path | None:
@@ -203,7 +233,7 @@ class _Pending:
 
     def locked_paths(self) -> list[Path]:
         paths: list[Path] = []
-        for name in ("source", "destination", "output_parent"):
+        for name in ("source", "base_source", "destination", "output_parent"):
             value = getattr(self.request, name, None)
             if isinstance(value, Path):
                 paths.append(value)
@@ -211,6 +241,10 @@ class _Pending:
             values = getattr(self.request, name, None)
             if values is not None:
                 paths.extend(values)
+        for item in getattr(self.request, "items", None) or ():
+            path = getattr(item, "path", None)
+            if isinstance(path, Path):
+                paths.append(path)
         return paths
 
 
@@ -751,6 +785,42 @@ class OperationController(QObject):
             )
         )
 
+    def insert_pages(self) -> None:
+        """Pide qué y dónde insertar, el destino (``<nombre> (insertado).pdf``) e inserta en
+        segundo plano. El PDF original no cambia y la copia sale sin contraseña."""
+        source = self._window.document_path
+        if source is None:
+            return
+        if not self._ready_for_unprotected_copy(source):
+            return
+        choice = self._dialogs.insert_pages_options(
+            self._window.total_pages, self._window.current_page
+        )
+        if choice is None:
+            return
+        cleanup = _scratch_cleanup(choice.scratch_temps)
+        destination = self._ask_pdf_destination(
+            suggest_destination(source, strings_es.FileDialogs.SUFFIX_INSERTED)
+        )
+        if destination is None:
+            cleanup()
+            return
+        use_case = self._cases.insert_pages
+        self._start(
+            _Pending(
+                OperationKind.INSERT_PAGES,
+                InsertPagesRequest(
+                    base_source=source,
+                    items=choice.items,
+                    placement=choice.placement,
+                    destination=destination,
+                    reference_page=choice.reference_page,
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+                cleanup,
+            )
+        )
+
     def unlock(self) -> None:
         """Quita la contraseña a una copia. Con un PDF protegido abierto lo usa directamente
         (ya se abrió con su contraseña); si no, deja elegir el archivo y pide la contraseña."""
@@ -886,6 +956,7 @@ class OperationController(QObject):
     def _start(self, pending: _Pending) -> None:
         if self._current is not None:
             self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            pending.finish()
             return
         self._launch(pending)
 
@@ -893,10 +964,13 @@ class OperationController(QObject):
         """Muestra el progreso de inmediato y lanza el trabajo (req. 12.1)."""
         self._window.begin_progress(strings_es.Dialogs.PROGRESS_STARTING)
         self._window.set_operation_running(True)
+        origin = getattr(pending.request, "source", None) or getattr(
+            pending.request, "base_source", None
+        )
         self._unprotected_copy = (
             pending.kind in _COPIES_OF_OPEN_DOCUMENT
             and self._window.document_protected
-            and getattr(pending.request, "source", None) == self._window.document_path
+            and origin == self._window.document_path
         )
 
         def job(progress: ProgressCallback, token: CancellationToken) -> object:
@@ -907,13 +981,14 @@ class OperationController(QObject):
         except OperationBusyError:
             self._release_ui()
             self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            pending.finish()
             return
         self._current = handle
         self._window.progress_panel.bind(handle)
         signals = handle.signals
-        signals.succeeded.connect(lambda result: self._on_succeeded(handle, result))
+        signals.succeeded.connect(lambda result: self._on_succeeded(handle, result, pending))
         signals.failed.connect(lambda info: self._on_failed(handle, pending, info))
-        signals.cancelled.connect(lambda: self._on_cancelled(handle))
+        signals.cancelled.connect(lambda: self._on_cancelled(handle, pending))
         signals.finished.connect(lambda: self._on_finished(handle))
 
     def _release_ui(self) -> None:
@@ -925,9 +1000,18 @@ class OperationController(QObject):
         if handle is self._current:  # una repetición ya sustituyó a esta operación
             self._release_ui()
 
-    def _on_succeeded(self, handle: OperationHandle, result: object) -> None:
+    def _on_succeeded(
+        self, handle: OperationHandle, result: object, pending: _Pending | None = None
+    ) -> None:
         if handle is not self._current:
             return
+        try:
+            self._show_success(result)
+        finally:
+            if pending is not None:
+                pending.finish()
+
+    def _show_success(self, result: object) -> None:
         self._release_ui()
         extra = (ResultNotice.PROTECTION_NOT_KEPT,) if self._unprotected_copy else ()
         if isinstance(result, OperationResult):
@@ -946,19 +1030,29 @@ class OperationController(QObject):
                 (result.output_path,), (), strings_es.PasswordPrompt.UNLOCK_SUMMARY
             )
 
-    def _on_cancelled(self, handle: OperationHandle) -> None:
+    def _on_cancelled(self, handle: OperationHandle, pending: _Pending | None = None) -> None:
         if handle is not self._current:
             return
         self._release_ui()
-        self._dialogs.info(strings_es.Dialogs.OPERATION_CANCELLED)
+        try:
+            self._dialogs.info(strings_es.Dialogs.OPERATION_CANCELLED)
+        finally:
+            if pending is not None:
+                pending.finish()
 
     def _on_failed(self, handle: OperationHandle, pending: _Pending, info: ErrorInfo) -> None:
         if handle is not self._current:
             return
         self._release_ui()
-        retry = self._decide(pending, info)
+        try:
+            retry = self._decide(pending, info)
+        except BaseException:
+            pending.finish()
+            raise
         if retry is not None:
             self._launch(retry)
+        else:
+            pending.finish()
 
     # -- decisiones ante errores tipados ---------------------------------------------------------
 

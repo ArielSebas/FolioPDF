@@ -31,6 +31,7 @@ _RECORDED = frozenset(
         "choose_folder", "save_file", "searchable_options", "image_options", "word_options",
         "markdown_options", "compress_options", "page_number_options", "watermark_options",
         "protect_options", "unlock_password", "pick_protected_pdf", "images_for_pdf",
+        "insert_pages_options",
     }
 )
 
@@ -138,6 +139,10 @@ def _run_watermark(c: OperationController) -> None:
     c.watermark()
 
 
+def _run_insert_pages(c: OperationController) -> None:
+    c.insert_pages()
+
+
 WITH_POPUP: dict[str, tuple[Callable[[OperationController], None], str]] = {
     "split": (_run_split, "choose_folder"),
     "extract": (_run_extract, "save_file"),
@@ -150,13 +155,14 @@ WITH_POPUP: dict[str, tuple[Callable[[OperationController], None], str]] = {
     "compress": (_run_compress, "compress_options"),
     "number_pages": (_run_number_pages, "page_number_options"),
     "watermark": (_run_watermark, "watermark_options"),
+    "insert_pages": (_run_insert_pages, "insert_pages_options"),
 }
 
 
-def test_the_popup_covers_exactly_the_eleven_copy_operations() -> None:
+def test_the_popup_covers_exactly_the_twelve_copy_operations() -> None:
     from ui.operation_controller import _COPIES_OF_OPEN_DOCUMENT
 
-    assert len(WITH_POPUP) == len(_COPIES_OF_OPEN_DOCUMENT) == 11
+    assert len(WITH_POPUP) == len(_COPIES_OF_OPEN_DOCUMENT) == 12
 
 
 def settle(qtbot: QtBot, controller: OperationController) -> None:
@@ -239,7 +245,7 @@ def test_reopening_the_same_document_or_closing_it_forgets_the_choice(qtbot: QtB
     assert controller._unprotected_acknowledged is None
 
 
-def test_all_eleven_tools_share_one_acknowledgement_per_document(qtbot: QtBot) -> None:
+def test_all_twelve_tools_share_one_acknowledgement_per_document(qtbot: QtBot) -> None:
     dialogs = _Dialogs(UnprotectedCopyDecision(True, remember=True))
     _window, controller, _ = make(qtbot, dialogs)
     for run, _first in WITH_POPUP.values():

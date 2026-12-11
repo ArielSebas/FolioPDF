@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from application.cancellation import CancellationToken
 from application.messages_es import MessageCatalog
 from application.progress import ProgressCallback
-from application.ports.pdf_engine import PdfEnginePort
+from application.ports.file_store import FileStorePort
+from application.ports.pdf_engine import PdfEnginePort, PdfInfo
 from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
     EstimateRequest,
@@ -17,7 +18,12 @@ from application.use_cases.estimate_compression import (
     TargetRequest,
 )
 from domain.compression import CompressionEstimate, TargetSearchResult
-from domain.config import DEFAULT_MAX_IMAGE_SIDE_PX
+from domain.config import (
+    DEFAULT_MAX_IMAGE_PIXELS,
+    DEFAULT_MAX_IMAGE_SIDE_PX,
+    DEFAULT_MAX_PAGES,
+    AppConfig,
+)
 from domain.images import ImageExportOptions
 from domain.ocr_selection import OcrFallback, OperationKind
 from domain.page_numbers import PageNumberOptions
@@ -29,6 +35,8 @@ from ui.dialogs.compress_options_dialog import CompressOptionsDialog
 from ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog, LockedChoice, LockedDialog
 from ui.dialogs.feedback_dialog import FeedbackDialog
 from ui.dialogs.image_export_dialog import ImageExportDialog
+from ui.dialogs.insert_choice import InsertPagesChoice
+from ui.dialogs.insert_pages_dialog import InsertPagesDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
@@ -47,6 +55,9 @@ from ui.dialogs.word_options_dialog import WordOptionsDialog
 from ui.operation_controller import FeedbackServices
 from ui.workers.estimate_runner import ProgressCompressionEstimator, ProgressTargetSearcher
 from ui.widgets.image_list_widget import DEFAULT_MAX_IMAGES
+
+
+DEFAULT_MAX_IMAGE_BYTES = AppConfig().max_image_bytes
 
 
 def _dispose(dialog: QWidget) -> None:
@@ -71,6 +82,11 @@ class QtDialogs:
         document_path: Callable[[], Path | None] | None = None,
         estimate_compression: EstimatePdfCompressionUseCase | None = None,
         find_target_strength: FindTargetStrengthUseCase | None = None,
+        max_pages: int = DEFAULT_MAX_PAGES,
+        max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
+        max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
+        validate_pdf: Callable[[Path], PdfInfo] | None = None,
+        files: FileStorePort | None = None,
     ) -> None:
         self._estimate_compression = estimate_compression
         self._find_target = find_target_strength
@@ -81,6 +97,11 @@ class QtDialogs:
         self._catalog = catalog if catalog is not None else MessageCatalog()
         self._max_side = max_image_side_px
         self._max_images = max_images
+        self._max_pages = max_pages
+        self._max_image_bytes = max_image_bytes
+        self._max_image_pixels = max_image_pixels
+        self._validate_pdf = validate_pdf
+        self._files = files
 
     def save_file(self, title: str, suggested: Path, file_filter: str) -> Path | None:
         # Sin confirmación propia de Qt: el aviso de "ya existe" lo gestiona ``ConflictDialog``.
@@ -96,6 +117,31 @@ class QtDialogs:
     def choose_folder(self, title: str, start: Path) -> Path | None:
         selected = QFileDialog.getExistingDirectory(self._parent, title, str(start))
         return Path(selected) if selected else None
+
+    def insert_pages_options(self, total_pages: int, current_page: int) -> InsertPagesChoice | None:
+        """Diálogo «Insertar páginas». Sin motor PDF, validador o almacén no hay nada que mostrar."""
+        if self._engine is None or self._validate_pdf is None or self._files is None:
+            return None
+        dialog = InsertPagesDialog(
+            total_pages,
+            current_page,
+            max_pages=self._max_pages,
+            max_images=self._max_images,
+            max_image_bytes=self._max_image_bytes,
+            max_image_side_px=(
+                self._max_side if self._max_side is not None else DEFAULT_MAX_IMAGE_SIDE_PX
+            ),
+            max_image_pixels=self._max_image_pixels,
+            pdf_engine=self._engine,
+            validate_pdf=self._validate_pdf,
+            files=self._files,
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        try:
+            return dialog.choice() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
 
     def pick_pdfs(self) -> list[Path]:
         selected, _ = QFileDialog.getOpenFileNames(

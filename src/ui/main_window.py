@@ -105,6 +105,7 @@ class OperationActions(Protocol):
     def split(self, range_text: str) -> None: ...
     def extract(self, range_text: str) -> None: ...
     def delete(self, range_text: str) -> None: ...
+    def insert_pages(self) -> None: ...
     def rotate(self, range_text: str, angle: int) -> None: ...
     def to_word(self) -> None: ...
     def to_markdown(self) -> None: ...
@@ -652,6 +653,8 @@ class MainWindow(QMainWindow):
         organize.split_requested.connect(actions.split)
         organize.extract_requested.connect(actions.extract)
         organize.delete_requested.connect(actions.delete)
+        # Se resuelve al pulsar (no al conectar), como número de página y marca de agua.
+        organize.insert_requested.connect(lambda: actions.insert_pages())
         convert = self.convert_tab
         convert.to_word_requested.connect(actions.to_word)
         convert.to_markdown_requested.connect(actions.to_markdown)
@@ -921,6 +924,11 @@ class MainWindow(QMainWindow):
     @property
     def total_pages(self) -> int:
         return self._total_pages
+
+    @property
+    def current_page(self) -> int:
+        """Página visible en el visor (base 1); 1 si aún no hay visor."""
+        return self.viewer.current_page if self.viewer is not None else 1
 
     def show_message(self, text: str) -> None:
         """Muestra un Mensaje_Humano con el mecanismo configurado (inyectable en pruebas)."""
