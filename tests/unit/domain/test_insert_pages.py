@@ -16,7 +16,9 @@ from domain.file_policy import LIMIT_KIND_PAGES
 from domain.insert_pages import (
     InsertPlacement,
     InsertPlan,
+    MultiInsertPlan,
     build_insert_plan,
+    build_multi_insert_plan,
     resolve_insert_index,
 )
 
@@ -106,3 +108,74 @@ def test_the_plan_validates_the_position_too() -> None:
         build_insert_plan(InsertPlacement.BEFORE_PAGE, 5, 1, reference_page=9)
     with pytest.raises(InvalidTotalPages):
         build_insert_plan(InsertPlacement.END, 0, 1)
+
+
+# -- varias posiciones en una sola operación ----------------------------------------------------------
+
+AFTER = InsertPlacement.AFTER_PAGE
+BEFORE = InsertPlacement.BEFORE_PAGE
+
+
+def test_every_entry_is_resolved_against_the_original_base() -> None:
+    plan = build_multi_insert_plan(
+        [(AFTER, 2), (AFTER, 4), (InsertPlacement.BEGINNING, None), (InsertPlacement.END, None)],
+        [3, 1, 2, 1],
+        base_pages=5,
+    )
+    assert plan == MultiInsertPlan(
+        base_pages=5, slot_indices=(2, 4, 0, 5), inserted_pages=7, expected_pages=12
+    )
+
+
+def test_two_entries_can_share_a_slot_and_a_single_entry_matches_the_simple_plan() -> None:
+    plan = build_multi_insert_plan([(AFTER, 3), (BEFORE, 4)], [1, 2], base_pages=6)
+    assert plan.slot_indices == (3, 3)  # «después de la 3» y «antes de la 4» son el mismo hueco
+    single = build_insert_plan(AFTER, 6, 2, reference_page=3)
+    multi = build_multi_insert_plan([(AFTER, 3)], [2], 6)
+    assert (multi.slot_indices, multi.expected_pages) == ((single.insert_at,), single.expected_pages)
+
+
+def test_the_multi_plan_is_immutable() -> None:
+    plan = build_multi_insert_plan([(InsertPlacement.END, None)], [1], 3)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        plan.expected_pages = 0  # type: ignore[misc]
+
+
+def test_each_entry_validates_its_own_reference() -> None:
+    with pytest.raises(PageOutOfBounds) as info:
+        build_multi_insert_plan([(AFTER, 2), (BEFORE, 9)], [1, 1], base_pages=5)
+    assert (info.value.page, info.value.total) == (9, 5)
+    with pytest.raises(InvalidPageInputError):
+        build_multi_insert_plan([(AFTER, 2), (AFTER, None)], [1, 1], base_pages=5)
+    with pytest.raises(PageOutOfBounds):
+        build_multi_insert_plan([(BEFORE, 0)], [1], base_pages=5)
+
+
+def test_a_multi_plan_without_entries_or_pages_is_rejected() -> None:
+    with pytest.raises(NoPagesSelectedError):
+        build_multi_insert_plan([], [], base_pages=5)
+    with pytest.raises(NoPagesSelectedError):
+        build_multi_insert_plan([(AFTER, 1), (AFTER, 2)], [2, 0], base_pages=5)
+    with pytest.raises(NoPagesSelectedError):
+        build_multi_insert_plan([(AFTER, 1)], [-1], base_pages=5)
+
+
+def test_mismatched_lengths_are_a_programming_error() -> None:
+    with pytest.raises(ValueError):
+        build_multi_insert_plan([(AFTER, 1), (AFTER, 2)], [1], base_pages=5)
+    with pytest.raises(ValueError):
+        build_multi_insert_plan([], [1], base_pages=5)
+
+
+@pytest.mark.parametrize("base_pages", [0, -2])
+def test_a_multi_plan_needs_a_base_with_pages(base_pages: int) -> None:
+    with pytest.raises(InvalidTotalPages):
+        build_multi_insert_plan([(InsertPlacement.END, None)], [1], base_pages)
+
+
+def test_the_multi_plan_adds_up_every_entry_against_max_pages() -> None:
+    entries = [(AFTER, 1), (AFTER, 2), (InsertPlacement.END, None)]
+    assert build_multi_insert_plan(entries, [2, 2, 2], 4, max_pages=10).expected_pages == 10
+    with pytest.raises(LimitExceededError) as info:
+        build_multi_insert_plan(entries, [2, 2, 3], 4, max_pages=10, target_name="salida.pdf")
+    assert (info.value.name, info.value.kind, info.value.limit) == ("salida.pdf", LIMIT_KIND_PAGES, 10)

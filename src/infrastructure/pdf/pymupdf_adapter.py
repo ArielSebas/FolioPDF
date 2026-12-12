@@ -363,52 +363,58 @@ class PyMuPdfAdapter:
     def insert_pages(
         self,
         doc: PdfDocumentHandle,
-        insert_at: int,
-        parts: Sequence[tuple[Path, Sequence[int]]],
+        insertions: Mapping[int, Sequence[tuple[Path, Sequence[int]]]],
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
     ) -> None:
-        """Documento nuevo: base ``[0, insert_at)``, cada parte externa y base ``[insert_at, fin)``.
+        """Documento nuevo: recorre las páginas del base y, delante de cada una, mete las partes
+        de ese hueco (el hueco ``page_count`` es el final). Los huecos se miden siempre sobre el
+        PDF base original.
 
         Una parte cifrada (aunque la sesión recuerde su contraseña o solo tenga permisos) se
         rechaza. La copia se guarda sin contraseña y ningún original se modifica.
         """
         handle = _handle_of(doc)
-        total = sum(len(indices) for _path, indices in parts)
-        if not parts or any(len(indices) < 1 for _path, indices in parts):
+        if not insertions or any(
+            not parts or any(len(indices) < 1 for _path, indices in parts)
+            for parts in insertions.values()
+        ):
             raise UnexpectedError
         with _translated(handle.name), handle.use() as source:
-            base_pages = int(source.page_count)
-            if not 0 <= insert_at <= base_pages:
+            base_count = int(source.page_count)
+            if any(not 0 <= slot <= base_count for slot in insertions):
                 raise UnexpectedError
+            total = base_count + sum(
+                len(indices) for parts in insertions.values() for _path, indices in parts
+            )
             output = pymupdf.open()
             try:
-                token.raise_if_cancelled()
-                if insert_at > 0:
-                    output.insert_pdf(source, from_page=0, to_page=insert_at - 1)
                 done = 0
-                for part_path, indices in parts:
-                    token.raise_if_cancelled()
-                    with _translated(part_path.name):
-                        try:
-                            part, encrypted = open_unlocked(part_path, self._passwords)
-                        except PasswordProtectedError:
-                            raise EncryptedInsertNotAllowedError(part_path.name) from None
-                        try:
-                            if encrypted or uses_encryption(part):
-                                raise EncryptedInsertNotAllowedError(part_path.name)
-                            for index in indices:
-                                _check_page(part, index)
-                                token.raise_if_cancelled()
-                                output.insert_pdf(part, from_page=index, to_page=index)
-                                done += 1
-                                progress(ProgressUpdate.of(done, total, STAGE_INSERT))
-                        finally:
-                            part.close()
-                token.raise_if_cancelled()
-                if insert_at < base_pages:
-                    output.insert_pdf(source, from_page=insert_at, to_page=base_pages - 1)
+                for pos in range(base_count + 1):
+                    for part_path, indices in insertions.get(pos, ()):
+                        token.raise_if_cancelled()
+                        with _translated(part_path.name):
+                            try:
+                                part, encrypted = open_unlocked(part_path, self._passwords)
+                            except PasswordProtectedError:
+                                raise EncryptedInsertNotAllowedError(part_path.name) from None
+                            try:
+                                if encrypted or uses_encryption(part):
+                                    raise EncryptedInsertNotAllowedError(part_path.name)
+                                for index in indices:
+                                    _check_page(part, index)
+                                    token.raise_if_cancelled()
+                                    output.insert_pdf(part, from_page=index, to_page=index)
+                                    done += 1
+                                    progress(ProgressUpdate.of(done, total, STAGE_INSERT))
+                            finally:
+                                part.close()
+                    if pos < base_count:
+                        token.raise_if_cancelled()
+                        output.insert_pdf(source, from_page=pos, to_page=pos)
+                        done += 1
+                        progress(ProgressUpdate.of(done, total, STAGE_INSERT))
                 token.raise_if_cancelled()
                 _save(output, dest)
             finally:

@@ -114,17 +114,19 @@ class PdfEnginePort(Protocol):
     def insert_pages(
         self,
         doc: PdfDocumentHandle,
-        insert_at: int,
-        parts: Sequence[tuple[Path, Sequence[int]]],
+        insertions: Mapping[int, Sequence[tuple[Path, Sequence[int]]]],
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
     ) -> None:
-        """Escribe en ``dest`` el PDF de ``doc`` con las páginas de ``parts`` (ruta y páginas
-        base 0, en ese orden) insertadas delante de la página ``insert_at`` (base 0; ``0`` es el
-        principio y el total de páginas, el final). Las partes externas nunca pueden estar
-        cifradas (``EncryptedInsertNotAllowedError``). La copia no lleva contraseña aunque ``doc``
-        se abriera con la de la sesión. Comprueba ``token`` y nunca modifica los originales.
+        """Escribe en ``dest`` el PDF de ``doc`` con las partes de ``insertions`` ya metidas.
+
+        Cada clave ``slot`` (``0 <= slot <= doc.info.page_count``) es el índice base 0 de la página
+        ORIGINAL delante de la cual entran sus partes (``page_count`` es el final), y cada parte es
+        una ruta con sus páginas base 0, en el orden exacto de la secuencia. Las partes externas
+        nunca pueden estar cifradas (``EncryptedInsertNotAllowedError``). La copia no lleva
+        contraseña aunque ``doc`` se abriera con la de la sesión. Comprueba ``token`` y nunca
+        modifica los originales.
         """
         ...
 

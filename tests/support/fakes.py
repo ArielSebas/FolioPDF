@@ -510,7 +510,7 @@ class FakePdfEngine:
         self.session: dict[Path, str] = {}
         self.protect_calls: list[tuple[Path, ProtectPdfOptions]] = []
         self.unlock_calls: list[Path] = []
-        self.insert_calls: list[tuple[int, list[tuple[Path, tuple[int, ...]]]]] = []
+        self.insert_calls: list[dict[int, list[tuple[Path, tuple[int, ...]]]]] = []
         self.insert_drops_a_page = False
         self.page_number_plans: list[PageNumberPlan] = []
         self.watermark_plans: list[WatermarkPlan] = []
@@ -681,34 +681,43 @@ class FakePdfEngine:
     def insert_pages(
         self,
         doc: PdfDocumentHandle,
-        insert_at: int,
-        parts: Sequence[tuple[Path, Sequence[int]]],
+        insertions: Mapping[int, Sequence[tuple[Path, Sequence[int]]]],
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
     ) -> None:
         handle = self._handle(doc)
         self.log.add("pdf.insert_pages")
-        self.insert_calls.append((insert_at, [(path, tuple(indices)) for path, indices in parts]))
-        total = sum(len(indices) for _path, indices in parts)
-        out = list(handle.pages[:insert_at])
+        self.insert_calls.append(
+            {
+                slot: [(path, tuple(indices)) for path, indices in parts]
+                for slot, parts in insertions.items()
+            }
+        )
+        base = len(handle.pages)
+        total = base + sum(len(i) for parts in insertions.values() for _p, i in parts)
+        out: list[FakePage] = []
         done = 0
         with self._guard(doc, "insert_pages"):
-            for path, indices in parts:
-                token.raise_if_cancelled()
-                if path in self.passwords:
-                    raise EncryptedInsertNotAllowedError(path.name)
-                pages = self.read_pages(path)
-                for index in indices:
+            for pos in range(base + 1):
+                for path, indices in insertions.get(pos, ()):
                     token.raise_if_cancelled()
-                    out.append(pages[index])
+                    if path in self.passwords:
+                        raise EncryptedInsertNotAllowedError(path.name)
+                    pages = self.read_pages(path)
+                    for index in indices:
+                        token.raise_if_cancelled()
+                        out.append(pages[index])
+                        done += 1
+                        progress(ProgressUpdate.of(done, total, "Insertando páginas"))
+                if pos < base:
+                    token.raise_if_cancelled()
+                    out.append(handle.pages[pos])
                     done += 1
                     progress(ProgressUpdate.of(done, total, "Insertando páginas"))
-        out.extend(handle.pages[insert_at:])
         if self.insert_drops_a_page:
             out.pop()
         self.files.write(dest, encode_pages(out))
-
     def set_rotations(
         self,
         doc: PdfDocumentHandle,

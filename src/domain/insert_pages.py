@@ -1,6 +1,7 @@
 """Reglas puras de «Insertar páginas»: dónde se inserta y cuántas páginas tendrá el resultado."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -64,3 +65,43 @@ def build_insert_plan(
     if expected > max_pages:
         raise LimitExceededError(target_name, LIMIT_KIND_PAGES, max_pages)
     return InsertPlan(insert_at, base_pages, inserted_pages, expected)
+
+
+@dataclass(frozen=True)
+class MultiInsertPlan:
+    """Varias inserciones en una sola operación, todas medidas sobre el PDF base original."""
+
+    base_pages: int
+    slot_indices: tuple[int, ...]
+    """Por cada entrada, el índice base 0 (de ``0`` a ``base_pages``) de la página original
+    delante de la cual entra; ``base_pages`` es el final."""
+    inserted_pages: int
+    expected_pages: int
+
+
+def build_multi_insert_plan(
+    placements: Sequence[tuple[InsertPlacement, int | None]],
+    page_counts: Sequence[int],
+    base_pages: int,
+    *,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    target_name: str = "",
+) -> MultiInsertPlan:
+    """Plan para varias entradas: ``placements[i]`` es (posición, página de referencia base 1) de
+    la entrada que aporta ``page_counts[i]`` páginas. Las referencias se resuelven siempre sobre
+    la numeración original del PDF base, nunca sobre el resultado parcial."""
+    if len(placements) != len(page_counts):
+        raise ValueError("placements y page_counts deben tener la misma longitud")
+    if base_pages < 1:
+        raise InvalidTotalPages(base_pages)
+    if not placements or any(count < 1 for count in page_counts):
+        raise NoPagesSelectedError
+    slots = tuple(
+        resolve_insert_index(placement, base_pages, reference)
+        for placement, reference in placements
+    )
+    inserted = sum(page_counts)
+    expected = base_pages + inserted
+    if expected > max_pages:
+        raise LimitExceededError(target_name, LIMIT_KIND_PAGES, max_pages)
+    return MultiInsertPlan(base_pages, slots, inserted, expected)

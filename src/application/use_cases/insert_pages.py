@@ -29,7 +29,7 @@ from domain.errors import (
     PasswordProtectedError,
 )
 from domain.file_policy import LIMIT_KIND_SIZE, InputProblem
-from domain.insert_pages import InsertPlacement, build_insert_plan
+from domain.insert_pages import InsertPlacement, build_multi_insert_plan
 from domain.operations import build_extract_plan
 from domain.page_blocks import build_extract_plan_from_pages
 from domain.paths import validate_windows_path
@@ -45,6 +45,9 @@ class InsertPdfSource:
     path: Path
     range_text: str | None = None
     pages: tuple[int, ...] | None = None
+    placement: InsertPlacement | None = None
+    """Posición propia; ``None`` hereda la de la petición."""
+    reference_page: int | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,9 @@ class InsertImageSource:
     """Imagen externa: aporta una página."""
 
     path: Path
+    placement: InsertPlacement | None = None
+    """Posición propia; ``None`` hereda la de la petición."""
+    reference_page: int | None = None
 
 
 InsertSource = InsertPdfSource | InsertImageSource
@@ -100,15 +106,16 @@ class InsertPages:
                 resolved.append((item, self._validate_pdf(item)))
             else:
                 resolved.append((item, self._validate_image(item)))
-        inserted = sum(len(indices) for _item, indices in resolved)
-        plan = build_insert_plan(
-            request.placement,
+        plan = build_multi_insert_plan(
+            [self._position_of(item, request) for item, _indices in resolved],
+            [len(indices) for _item, indices in resolved],
             base_info.page_count,
-            inserted,
-            reference_page=request.reference_page,
             max_pages=self._config.max_pages,
             target_name=request.destination.name,
         )
+        by_slot: dict[int, list[tuple[InsertSource, tuple[int, ...]]]] = {}
+        for entry, slot in zip(resolved, plan.slot_indices, strict=True):
+            by_slot.setdefault(slot, []).append(entry)  # mismo hueco: orden relativo original
         external = [item.path for item in items]
         check_destination(
             self._files,
@@ -118,20 +125,30 @@ class InsertPages:
             overwrite=request.overwrite,
         )
         with controlled_errors(), ExitStack() as stack:
-            parts = self._build_parts(resolved, stack, progress, token)
+            insertions: dict[int, list[tuple[Path, Sequence[int]]]] = {
+                slot: self._build_parts(by_slot[slot], stack, progress, token)
+                for slot in sorted(by_slot)  # imágenes de huecos distintos nunca se mezclan
+            }
             estimated = sum(
                 self._files.stat_input(path).size_bytes for path in (request.base_source, *external)
             )
             with self._files.begin_write(request.destination, estimated) as pending:
                 with self._engine.open(request.base_source) as doc:
-                    self._engine.insert_pages(
-                        doc, plan.insert_at, parts, pending.temp_path, progress, token
-                    )
+                    self._engine.insert_pages(doc, insertions, pending.temp_path, progress, token)
                 if self._engine.inspect(pending.temp_path).page_count != plan.expected_pages:
                     pending.discard()
                     raise MergeVerificationError
                 final = pending.commit(token)
         return OperationResult((final,), (plan.expected_pages,))
+
+    @staticmethod
+    def _position_of(
+        item: InsertSource, request: InsertPagesRequest
+    ) -> tuple[InsertPlacement, int | None]:
+        """Posición propia del ítem o, si no tiene, la de la petición."""
+        if item.placement is not None:
+            return item.placement, item.reference_page
+        return request.placement, request.reference_page
 
     def _validate_pdf(self, item: InsertPdfSource) -> tuple[int, ...]:
         """Devuelve las páginas (base 0) que aporta. Un PDF externo cifrado se rechaza siempre."""

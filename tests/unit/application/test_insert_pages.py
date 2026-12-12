@@ -369,7 +369,208 @@ def test_the_engine_receives_the_resolved_index_and_parts_in_order(env: Env) -> 
         InsertPlacement.BEFORE_PAGE,
         reference_page=3,
     )
-    insert_at, parts = env.engine.insert_calls[0]
-    assert insert_at == 2
+    (call,) = env.engine.insert_calls
+    assert list(call) == [2]  # un solo hueco: delante de la tercera página original
+    parts = call[2]
     assert [indices for _path, indices in parts] == [(0,), (1, 2)]
     assert parts[1][0] == EXT
+
+
+# -- varias posiciones en una sola operación ----------------------------------------------------------------
+
+
+def test_two_pdfs_go_to_two_places_of_the_original_numbering(env: Env) -> None:
+    env.engine.add_document(Path("C:/docs/largo.pdf"), labeled_pages("L", 6))
+    base = Path("C:/docs/largo.pdf")
+    env.run(
+        [
+            InsertPdfSource(EXT, placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+            InsertPdfSource(OTHER, placement=InsertPlacement.AFTER_PAGE, reference_page=4),
+        ],
+        base=base,
+    )
+    assert env.labels(OUT) == [
+        "L#1", "L#2", "e#1", "e#2", "e#3", "L#3", "L#4", "o#1", "o#2", "L#5", "L#6",
+    ]  # «después de la 4» es la 4 del PDF base, no la 4 del resultado parcial
+    assert list(env.engine.insert_calls[0]) == [2, 4]
+
+
+def test_items_with_their_own_position_and_items_that_inherit_the_default(env: Env) -> None:
+    env.run(
+        [
+            InsertPdfSource(EXT, placement=InsertPlacement.BEGINNING),
+            InsertPdfSource(OTHER),  # hereda: antes de la página 3
+            InsertImageSource(IMG1, placement=InsertPlacement.END),
+        ],
+        InsertPlacement.BEFORE_PAGE,
+        reference_page=3,
+    )
+    assert env.labels(OUT) == [
+        "e#1", "e#2", "e#3", "b#1", "b#2", "o#1", "o#2", "b#3", "b#4", "uno.png",
+    ]
+    assert list(env.engine.insert_calls[0]) == [0, 2, 4]
+
+
+def test_a_per_item_reference_overrides_the_request_reference(env: Env) -> None:
+    env.run(
+        [
+            InsertPdfSource(EXT, pages=(0,), placement=InsertPlacement.AFTER_PAGE, reference_page=1),
+            InsertPdfSource(OTHER, pages=(0,)),
+        ],
+        InsertPlacement.AFTER_PAGE,
+        reference_page=4,
+    )
+    assert env.labels(OUT) == ["b#1", "e#1", "b#2", "b#3", "b#4", "o#1"]
+
+
+def test_several_items_in_the_same_slot_keep_their_relative_order(env: Env) -> None:
+    env.run(
+        [
+            InsertPdfSource(OTHER, pages=(1,), placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+            InsertPdfSource(EXT, pages=(0,), placement=InsertPlacement.BEFORE_PAGE, reference_page=3),
+            InsertPdfSource(OTHER, pages=(0,), placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+        ],
+    )
+    assert env.labels(OUT) == ["b#1", "b#2", "o#2", "e#1", "o#1", "b#3", "b#4"]
+    ((slot, parts),) = [(s, p) for call in env.engine.insert_calls for s, p in call.items()]
+    assert slot == 2 and [(path, idx) for path, idx in parts] == [
+        (OTHER, (1,)), (EXT, (0,)), (OTHER, (0,)),
+    ]
+
+
+def test_images_in_different_slots_get_independent_temporaries(env: Env) -> None:
+    env.run(
+        [
+            InsertImageSource(IMG1, placement=InsertPlacement.BEGINNING),
+            InsertImageSource(IMG2, placement=InsertPlacement.BEGINNING),
+            InsertImageSource(IMG3, placement=InsertPlacement.END),
+        ],
+    )
+    assert env.labels(OUT) == ["uno.png", "dos.jpg", "b#1", "b#2", "b#3", "b#4", "tres.png"]
+    assert env.log.names("images.images_to_pdf") == ["images.images_to_pdf"] * 2  # un bloque por hueco
+    (call,) = env.engine.insert_calls
+    assert sorted(call) == [0, 4]
+    assert [idx for _p, idx in call[0]] == [(0, 1)] and [idx for _p, idx in call[4]] == [(0,)]
+    assert call[0][0][0] != call[4][0][0]  # temporales distintos
+    assert not [p for p in env.files.files if p.name.startswith("estimate-")]
+
+
+def test_an_image_block_is_split_by_a_pdf_inside_the_same_slot(env: Env) -> None:
+    env.run(
+        [
+            InsertImageSource(IMG1, placement=InsertPlacement.END),
+            InsertPdfSource(EXT, pages=(0,), placement=InsertPlacement.END),
+            InsertImageSource(IMG2, placement=InsertPlacement.END),
+        ],
+    )
+    assert env.labels(OUT)[-3:] == ["uno.png", "e#1", "dos.jpg"]
+    assert env.log.names("images.images_to_pdf") == ["images.images_to_pdf"] * 2
+
+
+def test_an_invalid_position_in_one_item_fails_before_writing_anything(env: Env) -> None:
+    before = env.snapshot()
+    with pytest.raises(PageOutOfBounds) as info:
+        env.run(
+            [
+                InsertPdfSource(EXT, placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+                InsertPdfSource(OTHER, placement=InsertPlacement.AFTER_PAGE, reference_page=9),
+            ],
+        )
+    assert (info.value.page, info.value.total) == (9, 4)
+    env.assert_nothing_written()
+    assert env.snapshot() == before
+    assert not env.log.names("store.begin_write") and not env.log.names("images.images_to_pdf")
+
+
+def test_a_missing_reference_in_one_item_is_an_invalid_page_input(env: Env) -> None:
+    from domain.errors import InvalidPageInputError
+
+    with pytest.raises(InvalidPageInputError):
+        env.run([InsertPdfSource(EXT, placement=InsertPlacement.BEFORE_PAGE)])
+    env.assert_nothing_written()
+
+
+def test_an_encrypted_external_pdf_is_refused_in_any_slot(env: Env) -> None:
+    locked = Path("C:/docs/secreto.pdf")
+    env.engine.add_encrypted_document(locked, labeled_pages("s", 2), "clave")
+    assert env.engine.authenticate(locked, Password("clave"))  # ni con la clave en sesión
+    with pytest.raises(EncryptedInsertNotAllowedError) as info:
+        env.run(
+            [
+                InsertPdfSource(EXT, placement=InsertPlacement.BEGINNING),
+                InsertPdfSource(locked, placement=InsertPlacement.AFTER_PAGE, reference_page=3),
+            ],
+        )
+    assert info.value.params == {"name": "secreto.pdf"}
+    env.assert_nothing_written()
+
+
+def test_the_adapter_level_guard_also_rejects_a_locked_part_in_a_later_slot(env: Env) -> None:
+    locked = Path("C:/docs/secreto.pdf")
+    env.engine.add_encrypted_document(locked, labeled_pages("s", 2), "clave")
+    with env.engine.open(BASE) as doc:
+        with pytest.raises(EncryptedInsertNotAllowedError):
+            env.engine.insert_pages(
+                doc,
+                {0: [(EXT, (0,))], 3: [(locked, (0,))]},
+                Path("C:/docs/directo.pdf"),
+                _noop,
+                ThreadingCancellationToken(),
+            )
+    assert Path("C:/docs/directo.pdf") not in env.files.files
+
+
+def test_the_page_limit_counts_every_slot(env: Env) -> None:
+    env2 = Env(AppConfig(max_pages=8))
+    env2.run(
+        [
+            InsertPdfSource(EXT, placement=InsertPlacement.BEGINNING),  # 4 + 3 + 1 = 8
+            InsertPdfSource(OTHER, pages=(0,), placement=InsertPlacement.END),
+        ],
+    )
+    assert len(env2.labels(OUT)) == 8
+    other_out = Path("C:/docs/otra salida.pdf")
+    with pytest.raises(LimitExceededError):
+        env2.run(
+            [
+                InsertPdfSource(EXT, placement=InsertPlacement.BEGINNING),
+                InsertPdfSource(OTHER, placement=InsertPlacement.END),  # 4 + 3 + 2 = 9
+            ],
+            destination=other_out,
+        )
+    assert other_out not in env2.files.files
+
+
+def test_cancelling_a_multi_slot_insert_leaves_nothing_behind() -> None:
+    items: list[InsertPdfSource | InsertImageSource] = [
+        InsertImageSource(IMG1, placement=InsertPlacement.BEGINNING),
+        InsertPdfSource(EXT, placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+        InsertImageSource(IMG2, placement=InsertPlacement.END),
+    ]
+    cancelled = 0
+    for k in range(0, 40):
+        env = Env()
+        before = env.snapshot()
+        try:
+            env.run(items, token=CountdownToken(k))
+        except OperationCancelledError:
+            cancelled += 1
+            env.assert_nothing_written()
+            assert env.snapshot() == before
+        else:
+            assert len(env.labels(OUT)) == 4 + 1 + 3 + 1
+            break
+    assert cancelled >= 3
+
+
+def test_a_wrong_count_in_a_multi_slot_result_is_never_committed(env: Env) -> None:
+    env.engine.insert_drops_a_page = True
+    with pytest.raises(MergeVerificationError):
+        env.run(
+            [
+                InsertPdfSource(EXT, placement=InsertPlacement.BEGINNING),
+                InsertPdfSource(OTHER, placement=InsertPlacement.END),
+            ],
+        )
+    env.assert_nothing_written()
+    assert not env.log.names("store.commit")
