@@ -872,6 +872,22 @@ class ImagesToPdfDialog:
     PICK_FILTER: Final = "Imágenes (*.png *.jpg *.jpeg)"
 
 
+class CloseWarning:
+    """Aviso al cerrar la ventana con trabajo sin terminar."""
+
+    TITLE: Final = "Trabajo sin finalizar"
+    BODY_SINGLE: Final = "{reason}\n\nSi cierras ahora, se perderá ese trabajo."
+    BODY_MULTIPLE: Final = (
+        "Antes de cerrar, ten en cuenta:\n{reasons}\n\nSi cierras ahora, se perderá ese trabajo."
+    )
+    BULLET: Final = "• {reason}"
+    REASON_OPERATION: Final = "Hay una operación en curso: se cancelará al cerrar."
+    REASON_MERGE: Final = "Tienes archivos preparados en la pestaña «Unir» sin unir todavía."
+    REASON_ROTATION: Final = "Tienes giros de página en vista previa sin guardar."
+    KEEP_WORKING: Final = "Seguir trabajando"
+    EXIT_ANYWAY: Final = "Salir sin guardar"
+
+
 class InsertPagesDialog:
     """«Insertar páginas»: PDFs, imágenes y capturas que se meten dentro del PDF abierto."""
 

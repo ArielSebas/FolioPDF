@@ -412,6 +412,24 @@ class QtDialogs:
         _dispose(box)
         return accepted
 
+    def confirm_close(self, title: str, message: str) -> bool:
+        """Aviso al cerrar con trabajo pendiente. ``True`` solo si se elige «Salir sin guardar»;
+        «Seguir trabajando» es la opción por defecto y la de la tecla Esc."""
+        text = strings_es.CloseWarning
+        box = QMessageBox(self._parent)
+        try:
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle(title)
+            box.setText(message)
+            leave = box.addButton(text.EXIT_ANYWAY, QMessageBox.ButtonRole.DestructiveRole)
+            stay = box.addButton(text.KEEP_WORKING, QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(stay)
+            box.setEscapeButton(stay)
+            box.exec()
+            return box.clickedButton() is leave
+        finally:
+            _dispose(box)
+
     def message(self, text: str) -> None:
         show_error(self._parent, text)
 

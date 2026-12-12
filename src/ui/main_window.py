@@ -205,6 +205,8 @@ class MainWindow(QMainWindow):
         self._rotation_preview: tuple[str, int] | None = None
         self._saving_rotation = False
         self._operation_running = False
+        self._merge_dirty = False
+        self._confirm_close: Callable[[str, str], bool] | None = None
         self._document_protected = False
         self._authenticate_pdf = authenticate_pdf
         self._forget_password = forget_password
@@ -245,6 +247,8 @@ class MainWindow(QMainWindow):
         if pdf_engine is not None:
             self.merge_tab.set_encryption_check(self._pdf_is_encrypted)
         self.merge_tab.encrypted_rejected.connect(self._on_merge_encrypted_rejected)
+        self.merge_tab.order_changed.connect(self._on_merge_queue_changed)
+        self.merge_tab.pages_changed.connect(self._on_merge_queue_changed)
         self.organize_tab = SplitOrganizeTab()
         self.convert_tab = ConvertTab()
         self.tools_tab = ToolsTab()
@@ -674,7 +678,50 @@ class MainWindow(QMainWindow):
         self.images_dropped.connect(actions.from_images)
         self.ribbon.feedback_requested.connect(actions.feedback)
 
+    # -- aviso al cerrar con trabajo pendiente ----------------------------------------------
+
+    def set_close_confirmer(self, confirmer: Callable[[str, str], bool] | None) -> None:
+        """``confirmer(título, mensaje)`` decide si se cierra pese al trabajo pendiente. Sin él
+        (pruebas) la ventana se cierra sin preguntar."""
+        self._confirm_close = confirmer
+
+    def _on_merge_queue_changed(self) -> None:
+        self._merge_dirty = bool(self.merge_tab.files())
+
+    def mark_merge_saved(self) -> None:
+        """La cola de «Unir» ya se unió: cerrar no debe avisar hasta que vuelva a cambiar."""
+        self._merge_dirty = False
+
+    def pending_work_reasons(self) -> list[str]:
+        """Motivos, en orden, por los que cerrar ahora perdería trabajo."""
+        text = strings_es.CloseWarning
+        reasons: list[str] = []
+        if self._operation_running:
+            reasons.append(text.REASON_OPERATION)
+        if self._rotation_preview is not None:
+            reasons.append(text.REASON_ROTATION)
+        if self._merge_dirty and self.merge_tab.files():
+            reasons.append(text.REASON_MERGE)
+        return reasons
+
+    @staticmethod
+    def close_warning_message(reasons: Sequence[str]) -> str:
+        text = strings_es.CloseWarning
+        if len(reasons) == 1:
+            return text.BODY_SINGLE.format(reason=reasons[0])
+        bullets = "\n".join(text.BULLET.format(reason=reason) for reason in reasons)
+        return text.BODY_MULTIPLE.format(reasons=bullets)
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        # Antes de soltar nada: con trabajo pendiente se pregunta y se puede seguir trabajando
+        # (la operación en curso no se toca).
+        reasons = self.pending_work_reasons()
+        if reasons and self._confirm_close is not None:
+            if not self._confirm_close(
+                strings_es.CloseWarning.TITLE, self.close_warning_message(reasons)
+            ):
+                event.ignore()
+                return
         # Con una operación activa: se cancela y se espera el plazo configurado; los
         # temporales los elimina el propio caso de uso al cancelarse.
         self.print_controller.shutdown()

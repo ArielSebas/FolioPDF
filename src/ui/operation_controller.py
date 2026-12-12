@@ -1054,6 +1054,10 @@ class OperationController(QObject):
             return
         try:
             self._show_success(result)
+            if pending is not None and pending.kind is OperationKind.MERGE:
+                mark_saved = getattr(self._window, "mark_merge_saved", None)
+                if mark_saved is not None:
+                    mark_saved()  # cerrar justo después de unir no debe avisar
         finally:
             if pending is not None:
                 pending.finish()

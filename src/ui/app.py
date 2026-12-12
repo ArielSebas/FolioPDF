@@ -202,6 +202,8 @@ def run(container: UiContainer, paths: Sequence[Path]) -> int:
     collector.start()
     try:
         window, _controller = build_main_window(container, theme_controller=theme_controller)
+        # Solo la aplicación real pregunta al cerrar con trabajo pendiente (las pruebas no).
+        window.set_close_confirmer(QtDialogs(window).confirm_close)
         window.show()
         for path in paths:
             if window.open_pdf(path):

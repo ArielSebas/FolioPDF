@@ -18,6 +18,7 @@ class MergeTab(QWidget):
     add_requested = Signal()
     pages_requested = Signal(int)  # fila de la tarjeta cuyas páginas se quieren elegir
     order_changed = Signal()
+    pages_changed = Signal()  # cambió la selección de páginas de alguna tarjeta
     encrypted_rejected = Signal(list)  # list[str]: PDFs protegidos que no se agregaron
 
     def __init__(
@@ -78,6 +79,7 @@ class MergeTab(QWidget):
         """Guarda las páginas de la tarjeta ``row`` (``None`` = todas)."""
         self.list_widget.set_selection_at(row, pages, total_pages)
         self._refresh_buttons()
+        self.pages_changed.emit()
 
     def add_files(self, paths: list[Path]) -> int:
         """Agrega PDFs al final hasta el máximo. Devuelve cuántos se agregaron."""

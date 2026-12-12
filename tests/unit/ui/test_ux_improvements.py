@@ -84,7 +84,7 @@ def test_merge_list_shows_horizontal_cards_with_pdf_icon(qtbot: QtBot) -> None:
     assert cards.flow() is QListView.Flow.LeftToRight and not cards.isWrapping()
     assert cards.count() == 3  # respeta el máximo
     assert all(not cards.item(row).icon().isNull() for row in range(3))
-    assert cards.item(0).toolTip() == str(Path("a.pdf"))
+    assert cards.item(0).toolTip() == f"{Path('a.pdf')}\nPáginas: Todas"  # ruta y páginas
 
 
 def test_reordering_cards_keeps_icons_and_uses_horizontal_position(qtbot: QtBot) -> None:
