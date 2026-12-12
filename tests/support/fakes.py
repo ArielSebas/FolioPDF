@@ -512,6 +512,7 @@ class FakePdfEngine:
         self.unlock_calls: list[Path] = []
         self.insert_calls: list[dict[int, list[tuple[Path, tuple[int, ...]]]]] = []
         self.insert_drops_a_page = False
+        self.merge_selections: list[list[tuple[int, ...] | None] | None] = []
         self.page_number_plans: list[PageNumberPlan] = []
         self.watermark_plans: list[WatermarkPlan] = []
         self.opened: list[FakeDocumentHandle] = []
@@ -669,12 +670,21 @@ class FakePdfEngine:
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
+        *,
+        page_selections: Sequence[Sequence[int] | None] | None = None,
     ) -> None:
         self.log.add("pdf.merge")
+        self.merge_selections.append(
+            None
+            if page_selections is None
+            else [None if chosen is None else tuple(chosen) for chosen in page_selections]
+        )
         out: list[FakePage] = []
         for done, source in enumerate(sources, start=1):
             token.raise_if_cancelled()
-            out.extend(self.read_pages(source))
+            pages = self.read_pages(source)
+            chosen = page_selections[done - 1] if page_selections is not None else None
+            out.extend(pages if chosen is None else [pages[index] for index in chosen])
             progress(ProgressUpdate.of(done, len(sources), "Uniendo archivos"))
         self.files.write(dest, encode_pages(out))
 

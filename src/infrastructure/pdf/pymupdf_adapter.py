@@ -334,14 +334,19 @@ class PyMuPdfAdapter:
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
+        *,
+        page_selections: Sequence[Sequence[int] | None] | None = None,
     ) -> None:
         total = len(sources)
         if total < 1:
+            raise UnexpectedError
+        if page_selections is not None and len(page_selections) != total:
             raise UnexpectedError
         output = pymupdf.open()
         try:
             for done, path in enumerate(sources, start=1):
                 token.raise_if_cancelled()
+                chosen = page_selections[done - 1] if page_selections is not None else None
                 with _translated(path.name):
                     # Cada archivo se abre aquí, en el hilo del worker, y se cierra al terminar.
                     try:
@@ -351,7 +356,15 @@ class PyMuPdfAdapter:
                     try:
                         if encrypted or uses_encryption(part):  # Unir nunca desprotege un archivo
                             raise EncryptedMergeNotAllowedError(path.name)
-                        output.insert_pdf(part)
+                        if chosen is None:
+                            output.insert_pdf(part)
+                        else:
+                            if len(chosen) < 1:
+                                raise UnexpectedError
+                            for index in chosen:
+                                _check_page(part, index)
+                                token.raise_if_cancelled()
+                                output.insert_pdf(part, from_page=index, to_page=index)
                     finally:
                         part.close()
                 progress(ProgressUpdate.of(done, total, STAGE_MERGE))

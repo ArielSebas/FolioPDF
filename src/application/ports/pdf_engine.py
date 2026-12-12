@@ -109,7 +109,16 @@ class PdfEnginePort(Protocol):
         dest: Path,
         progress: ProgressCallback,
         token: CancellationToken,
-    ) -> None: ...
+        *,
+        page_selections: Sequence[Sequence[int] | None] | None = None,
+    ) -> None:
+        """Une ``sources`` en ``dest``. Sin ``page_selections`` entra cada PDF completo.
+
+        Con ``page_selections`` (misma longitud que ``sources``) cada ``None`` une ese PDF completo
+        y cada secuencia de índices base 0 inserta solo esas páginas, en ese orden. Un PDF cifrado
+        se rechaza siempre (``EncryptedMergeNotAllowedError``). Nunca modifica los originales.
+        """
+        ...
 
     def insert_pages(
         self,
