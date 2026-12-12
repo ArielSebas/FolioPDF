@@ -5,8 +5,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QMimeData, QUrl
-from PySide6.QtGui import QImage, QKeySequence
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QKeySequence
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from pytestqt.qtbot import QtBot
 
@@ -107,7 +108,15 @@ def env(tmp_path: Path) -> Env:
 
 
 def rows(dialog: InsertPagesDialog) -> list[str]:
+    """Texto completo de cada tarjeta: nombre · tipo · páginas · posición."""
+    return [dialog.list_widget.item(i).toolTip() for i in range(dialog.list_widget.count())]
+
+
+def names(dialog: InsertPagesDialog) -> list[str]:
     return [dialog.list_widget.item(i).text() for i in range(dialog.list_widget.count())]
+
+
+END = InsertPlacement.END
 
 
 def add_pdfs(env: Env, dialog: InsertPagesDialog, *paths: Path) -> None:
@@ -183,13 +192,13 @@ def test_an_external_pdf_enters_with_all_its_pages(env: Env, qtbot: QtBot) -> No
     dialog = env.dialog(qtbot)
     external = env.pdf("informe.pdf", 5)
     add_pdfs(env, dialog, external)
-    assert rows(dialog) == ["informe.pdf · PDF · Todas (5 págs.)"]
+    assert rows(dialog) == ["informe.pdf · PDF · Todas (5 págs.) · Al final"]
     assert dialog.summary_label.text() == "Se insertarán 5 páginas nuevas. El PDF quedará con 9 páginas."
     assert dialog.message_label.text() == ""
     assert accepted(dialog)
     choice = dialog.choice()
     assert choice is not None
-    assert choice.items == (InsertPdfSource(external),) and choice.scratch_temps == ()
+    assert choice.items == (InsertPdfSource(external, placement=END),) and choice.scratch_temps == ()
 
 
 def test_the_pages_of_a_pdf_can_be_chosen_with_a_typed_range(
@@ -207,11 +216,11 @@ def test_the_pages_of_a_pdf_can_be_chosen_with_a_typed_range(
     add_pdfs(env, dialog, external)
     dialog.list_widget.setCurrentRow(0)
     dialog.pages_button.click()
-    assert rows(dialog) == ["informe.pdf · PDF · Páginas: 2-3 (2 págs.)"]
+    assert rows(dialog) == ["informe.pdf · PDF · Páginas: 2-3 (2 págs.) · Al final"]
     assert dialog.summary_label.text() == "Se insertarán 2 páginas nuevas. El PDF quedará con 6 páginas."
     assert accepted(dialog)
     choice = dialog.choice()
-    assert choice is not None and choice.items == (InsertPdfSource(external, pages=(1, 2)),)
+    assert choice is not None and choice.items == (InsertPdfSource(external, pages=(1, 2), placement=END),)
 
 
 def test_the_pages_of_a_pdf_can_be_chosen_with_the_visual_picker(
@@ -230,10 +239,10 @@ def test_the_pages_of_a_pdf_can_be_chosen_with_the_visual_picker(
     external = env.pdf("informe.pdf", 5)
     add_pdfs(env, dialog, external)
     dialog.list_widget.itemDoubleClicked.emit(dialog.list_widget.item(0))  # doble clic
-    assert rows(dialog) == ["informe.pdf · PDF · Páginas: 1, 3, 5 (3 págs.)"]
+    assert rows(dialog) == ["informe.pdf · PDF · Páginas: 1, 3, 5 (3 págs.) · Al final"]
     assert accepted(dialog)
     choice = dialog.choice()
-    assert choice is not None and choice.items == (InsertPdfSource(external, pages=(0, 2, 4)),)
+    assert choice is not None and choice.items == (InsertPdfSource(external, pages=(0, 2, 4), placement=END),)
 
 
 def test_choosing_every_page_goes_back_to_all_and_a_cancelled_subdialog_changes_nothing(
@@ -251,18 +260,19 @@ def test_choosing_every_page_goes_back_to_all_and_a_cancelled_subdialog_changes_
 
     monkeypatch.setattr(PdfPagesDialog, "exec", every_page)
     dialog.pages_button.click()
-    assert rows(dialog) == ["informe.pdf · PDF · Todas (3 págs.)"]
+    assert rows(dialog) == ["informe.pdf · PDF · Todas (3 págs.) · Al final"]
 
     monkeypatch.setattr(PdfPagesDialog, "exec", lambda self: int(QDialog.DialogCode.Rejected.value))
     dialog.pages_button.click()
-    assert rows(dialog) == ["informe.pdf · PDF · Todas (3 págs.)"]
+    assert rows(dialog) == ["informe.pdf · PDF · Todas (3 págs.) · Al final"]
 
 
 def test_the_pages_subdialog_validates_its_own_input(env: Env, qtbot: QtBot) -> None:
     external = env.pdf("informe.pdf", 3)
     sub = PdfPagesDialog("informe.pdf", 3, None, engine=env.engine, source=external)
     qtbot.addWidget(sub)
-    assert sub.all_radio.isChecked() and not sub.range_edit.isEnabled()
+    assert sub.all_radio.isChecked()
+    assert sub.range_edit.isEnabled() and sub.page_picker.isEnabled()  # siempre se pueden usar
     assert sub.selected_pages() is None
     sub.custom_radio.setChecked(True)
     sub.accept()
@@ -359,7 +369,7 @@ def test_a_damaged_pdf_shows_its_own_message_and_good_ones_still_enter(env: Env,
     good = env.pdf("bueno.pdf", 2)
     bad = make_damaged_pdf(env.work / "roto.pdf")
     add_pdfs(env, dialog, bad, good)
-    assert rows(dialog) == ["bueno.pdf · PDF · Todas (2 págs.)"]
+    assert rows(dialog) == ["bueno.pdf · PDF · Todas (2 págs.) · Al final"]
     assert "roto.pdf" in dialog.message_label.text()
 
 
@@ -373,7 +383,7 @@ def test_images_can_be_reordered_and_removed(env: Env, qtbot: QtBot) -> None:
     add_images(env, dialog, first, second, third)
     add_pdfs(env, dialog, external)
     assert [r.split(" · ")[0] for r in rows(dialog)] == ["uno.png", "dos.png", "tres.png", "doc.pdf"]
-    assert rows(dialog)[0] == "uno.png · Imagen · 1 pág."
+    assert rows(dialog)[0] == "uno.png · Imagen · 1 pág. · Al final"
 
     dialog.list_widget.setCurrentRow(3)
     assert not dialog.down_button.isEnabled() and dialog.up_button.isEnabled()
@@ -389,7 +399,11 @@ def test_images_can_be_reordered_and_removed(env: Env, qtbot: QtBot) -> None:
     assert accepted(dialog)
     choice = dialog.choice()
     assert choice is not None
-    assert choice.items == (InsertPdfSource(external), InsertImageSource(first), InsertImageSource(third))
+    assert choice.items == (
+        InsertPdfSource(external, placement=END),
+        InsertImageSource(first, placement=END),
+        InsertImageSource(third, placement=END),
+    )
 
 
 def test_clear_empties_the_list_and_disables_inserting(env: Env, qtbot: QtBot) -> None:
@@ -421,14 +435,14 @@ def test_a_pasted_capture_becomes_a_png_temp_and_is_handed_over_on_accept(env: E
     dialog = env.dialog(qtbot)
     env.mime = png_mime(40, 30)
     dialog.paste_button.click()
-    assert rows(dialog) == ["Captura del portapapeles #1 · Imagen · 1 pág."]
+    assert rows(dialog) == ["Captura del portapapeles #1 · Imagen · 1 pág. · Al final"]
     (temp_file,) = env.scratch_files()
     loaded = QImage(str(temp_file))
     assert not loaded.isNull() and (loaded.width(), loaded.height()) == (40, 30)
     assert accepted(dialog)
     choice = dialog.choice()
     assert choice is not None
-    assert choice.items == (InsertImageSource(temp_file),)
+    assert choice.items == (InsertImageSource(temp_file, placement=END),)
     assert [temp.path for temp in choice.scratch_temps] == [temp_file]
     assert temp_file.exists()  # el diálogo no lo borra: lo limpia quien recibe la elección
     for temp in choice.scratch_temps:
@@ -598,7 +612,11 @@ def test_pasted_files_are_classified_and_the_rest_refused(env: Env, qtbot: QtBot
     assert accepted(dialog)
     choice = dialog.choice()
     assert choice is not None
-    assert choice.items == (InsertPdfSource(pdf), InsertImageSource(png), InsertImageSource(jpg))
+    assert choice.items == (
+        InsertPdfSource(pdf, placement=END),
+        InsertImageSource(png, placement=END),
+        InsertImageSource(jpg, placement=END),
+    )
     assert choice.scratch_temps == ()
 
 
@@ -676,3 +694,385 @@ def test_the_exact_page_limit_is_accepted(env: Env, qtbot: QtBot) -> None:
     add_pdfs(env, dialog, env.pdf("largo.pdf", 3))
     assert dialog.message_label.text() == ""
     assert accepted(dialog)
+
+
+# -- tarjetas con miniaturas reales ---------------------------------------------------------------------
+
+
+def has_real_thumbnail(dialog: InsertPagesDialog, row: int) -> bool:
+    """La tarjeta ya no lleva el marcador gris: su miniatura es distinta."""
+    icon = dialog.list_widget.item(row).icon()
+    placeholder = dialog._placeholder.pixmap(112, 96).toImage()
+    return not icon.isNull() and icon.pixmap(112, 96).toImage() != placeholder
+
+
+def test_pdfs_images_and_captures_get_real_thumbnails(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    add_pdfs(env, dialog, env.pdf("informe.pdf", 3))
+    add_images(env, dialog, env.image("foto.png", (80, 60)))
+    env.mime = png_mime(40, 30)
+    dialog.paste_button.click()
+    assert len(rows(dialog)) == 3
+    assert dialog.wait_for_thumbnails()
+    assert dialog.loaded_thumbnails() == 3
+    assert all(has_real_thumbnail(dialog, row) for row in range(3))
+
+
+def test_the_thumbnail_follows_the_first_chosen_page_of_a_pdf(
+    env: Env, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = env.dialog(qtbot)
+    external = env.pdf("informe.pdf", 4)
+    add_pdfs(env, dialog, external)
+    dialog.wait_for_thumbnails()
+    (entry,) = dialog._entries
+    assert entry.thumb_key == (str(external), 0)
+    first = dialog.list_widget.item(0).icon().pixmap(112, 96).toImage()
+
+    def pages_three_and_four(self: PdfPagesDialog) -> int:
+        self.custom_radio.setChecked(True)
+        self.range_edit.setText("3-4")
+        self.accept()
+        return int(QDialog.DialogCode.Accepted.value)
+
+    monkeypatch.setattr(PdfPagesDialog, "exec", pages_three_and_four)
+    dialog.list_widget.setCurrentRow(0)
+    dialog.pages_button.click()
+    dialog.wait_for_thumbnails()
+    assert entry.thumb_key == (str(external), 2)  # se pidió la miniatura de la página 3
+    assert has_real_thumbnail(dialog, 0) and dialog.loaded_thumbnails() == 1
+    assert first.size().isValid()
+
+
+def test_thumbnails_are_prepared_off_the_ui_thread_with_images_only(env: Env, qtbot: QtBot) -> None:
+    import threading
+
+    seen: list[tuple[bool, type]] = []
+    real = InsertPagesDialog._load_image
+
+    def spy(self: InsertPagesDialog, kind: object, path: Path, page: int) -> object:
+        image = real(self, kind, path, page)  # type: ignore[arg-type]
+        seen.append((threading.current_thread() is threading.main_thread(), type(image)))
+        return image
+
+    InsertPagesDialog._load_image = spy  # type: ignore[method-assign]
+    try:
+        dialog = env.dialog(qtbot)
+        add_pdfs(env, dialog, env.pdf("informe.pdf", 2))
+        add_images(env, dialog, env.image("foto.png"))
+        dialog.wait_for_thumbnails()
+    finally:
+        InsertPagesDialog._load_image = real  # type: ignore[method-assign]
+    assert len(seen) == 2 and all(not main for main, _kind in seen)
+    assert all(kind is QImage for _main, kind in seen)  # nunca QPixmap ni QIcon fuera de la interfaz
+
+
+def test_closing_the_dialog_waits_for_the_thumbnails(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    add_pdfs(env, dialog, env.pdf("a.pdf", 2), env.pdf("b.pdf", 2))
+    dialog.cancel_button.click()
+    assert dialog._pool.activeThreadCount() == 0
+
+
+def test_the_placeholder_follows_the_theme(env: Env, qtbot: QtBot) -> None:
+    from domain.theme import resolve_theme_tokens
+    from domain.config import AppearanceConfig
+    from ui.styles.loader import apply_theme
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    dialog = env.dialog(qtbot)
+    light = dialog._placeholder.pixmap(112, 96).toImage().pixelColor(5, 5).name()
+    try:
+        apply_theme(app, tokens=resolve_theme_tokens(AppearanceConfig(theme_mode="dark")))
+        dialog.changeEvent(QEvent(QEvent.Type.StyleChange))
+        dark = dialog._placeholder.pixmap(112, 96).toImage().pixelColor(5, 5).name()
+    finally:
+        app.setStyleSheet("")
+    assert dark != light
+
+
+# -- arrastrar y soltar ------------------------------------------------------------------------------------
+
+
+def send_drop(widget: QWidget, mime: QMimeData) -> bool:
+    enter = QDragEnterEvent(QPointF(QPoint(8, 8)), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, enter)
+    accepted_enter = enter.isAccepted()
+    QApplication.sendEvent(
+        widget,
+        QDropEvent(QPointF(8, 8), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier),
+    )
+    return accepted_enter
+
+
+def urls_mime(*paths: str) -> QMimeData:
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
+    return mime
+
+
+def test_dropping_files_from_the_explorer_adds_pdfs_and_images(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.show()
+    pdf, png = env.pdf("arrastrado.pdf", 2), env.image("foto.png")
+    assert send_drop(dialog.list_widget, urls_mime(str(pdf), str(png)))
+    assert [r.split(" · ")[0] for r in rows(dialog)] == ["arrastrado.pdf", "foto.png"]
+    assert dialog.message_label.text() == ""
+    assert env.scratch_files() == []
+
+
+def test_dropping_on_the_dialog_itself_also_adds_files(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.show()
+    assert send_drop(dialog, urls_mime(str(env.pdf("suelto.pdf", 1))))
+    assert [r.split(" · ")[0] for r in rows(dialog)] == ["suelto.pdf"]
+
+
+def test_dropping_refuses_network_paths_encrypted_pdfs_and_other_extensions(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.show()
+    locked = make_encrypted_pdf(env.work / "cifrado.pdf", SECRET, 1)
+    txt = env.work / "notas.txt"
+    txt.write_text("hola", encoding="utf-8")
+    exe = env.work / "programa.exe"
+    exe.write_bytes(b"MZ")
+    mime = urls_mime(r"\\servidor\recurso\remoto.pdf", str(locked), str(txt), str(exe))
+    assert send_drop(dialog.list_widget, mime)
+    assert rows(dialog) == []
+    message = dialog.message_label.text()
+    assert "remoto.pdf" in message and "carpeta de red" in message
+    assert CATALOG.message_for(EncryptedInsertNotAllowedError("cifrado.pdf")) in message
+    assert "notas.txt" in message and "programa.exe" in message
+
+
+def test_a_drop_without_files_is_ignored(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.show()
+    text_only = QMimeData()
+    text_only.setText("hola")
+    assert not send_drop(dialog.list_widget, text_only)
+    assert rows(dialog) == []
+
+
+def drag_card(dialog: InsertPagesDialog, from_row: int, to_row: int, *, after: bool = True) -> None:
+    """Arrastra la tarjeta ``from_row`` hasta donde cae la tarjeta ``to_row`` (como al soltar)."""
+    widget = dialog.list_widget
+    widget.setCurrentRow(from_row)
+    widget._drag_rows = [from_row]
+    rect = widget.visualItemRect(widget.item(to_row))
+    shift = rect.width() // 3 if after else -(rect.width() // 3)
+    widget.drop_selection_at(rect.center() + QPoint(shift, 0))
+
+
+def test_reordering_cards_by_dragging_keeps_the_entries_in_sync(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.resize(900, 700)
+    dialog.show()
+    images = [env.image(f"{n}.png") for n in ("a", "b", "c", "d")]
+    add_images(env, dialog, *images)
+    assert names(dialog) == ["a.png", "b.png", "c.png", "d.png"]
+    drag_card(dialog, 0, 2)  # a.png va detrás de c.png
+    assert names(dialog) == ["b.png", "c.png", "a.png", "d.png"]
+    assert [e.name for e in dialog._entries] == names(dialog)
+    drag_card(dialog, 3, 0, after=False)  # d.png va delante de todo
+    assert [e.name for e in dialog._entries] == names(dialog) == ["d.png", "b.png", "c.png", "a.png"]
+    assert accepted(dialog)
+    choice = dialog.choice()
+    assert choice is not None
+    assert [Path(i.path).name for i in choice.items] == ["d.png", "b.png", "c.png", "a.png"]
+
+
+def test_the_move_buttons_keep_working_after_dragging(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    dialog.resize(900, 700)
+    dialog.show()
+    add_images(env, dialog, *(env.image(f"{n}.png") for n in "abc"))
+    drag_card(dialog, 0, 2)
+    assert names(dialog) == ["b.png", "c.png", "a.png"]
+    dialog.list_widget.setCurrentRow(2)
+    dialog.up_button.click()
+    assert names(dialog) == ["b.png", "a.png", "c.png"]
+    assert [e.name for e in dialog._entries] == names(dialog)
+    assert dialog.list_widget.currentRow() == 1
+
+
+def test_the_delete_key_removes_the_card_and_its_capture_file(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    env.mime = png_mime(10, 10)
+    dialog.paste_button.click()
+    assert len(env.scratch_files()) == 1
+    dialog.list_widget.setCurrentRow(0)
+    dialog.list_widget.remove_selected()
+    assert rows(dialog) == [] and dialog._entries == [] and env.scratch_files() == []
+
+
+# -- posición por tarjeta ----------------------------------------------------------------------------------
+
+
+def test_each_card_keeps_its_own_position(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot, total_pages=6)
+    first, second = env.pdf("uno.pdf", 2), env.pdf("dos.pdf", 1)
+    add_pdfs(env, dialog, first)
+    dialog.after_radio.setChecked(True)
+    dialog.page_spin.setValue(2)  # la tarjeta elegida: «Después de pág. 2»
+    add_pdfs(env, dialog, second)  # nace con la posición que muestra el selector
+    assert dialog._entries[1].placement is InsertPlacement.AFTER_PAGE and dialog._entries[1].reference_page == 2
+    dialog.page_spin.setValue(4)  # y ahora cambia solo la segunda
+    assert [(e.placement, e.reference_page) for e in dialog._entries] == [
+        (InsertPlacement.AFTER_PAGE, 2),
+        (InsertPlacement.AFTER_PAGE, 4),
+    ]
+    assert rows(dialog) == [
+        "uno.pdf · PDF · Todas (2 págs.) · Después de pág. 2",
+        "dos.pdf · PDF · Todas (1 pág.) · Después de pág. 4",
+    ]
+    assert accepted(dialog)
+    choice = dialog.choice()
+    assert choice is not None
+    assert choice.items == (
+        InsertPdfSource(first, placement=InsertPlacement.AFTER_PAGE, reference_page=2),
+        InsertPdfSource(second, placement=InsertPlacement.AFTER_PAGE, reference_page=4),
+    )
+
+
+def test_choosing_a_card_shows_its_position_in_the_selector(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot, total_pages=6)
+    add_pdfs(env, dialog, env.pdf("uno.pdf", 1), env.pdf("dos.pdf", 1), env.pdf("tres.pdf", 1))
+    dialog.list_widget.setCurrentRow(0)
+    dialog.beginning_radio.setChecked(True)
+    dialog.list_widget.setCurrentRow(1)
+    dialog.before_radio.setChecked(True)
+    dialog.page_spin.setValue(5)
+    dialog.list_widget.setCurrentRow(2)
+    assert dialog.end_radio.isChecked() and not dialog.page_spin.isEnabled()
+    dialog.list_widget.setCurrentRow(0)
+    assert dialog.beginning_radio.isChecked()
+    dialog.list_widget.setCurrentRow(1)
+    assert dialog.before_radio.isChecked() and dialog.page_spin.value() == 5 and dialog.page_spin.isEnabled()
+    assert dialog._entries[0].placement is InsertPlacement.BEGINNING  # seleccionar no cambia nada
+    assert dialog._entries[2].placement is END
+    assert "Antes de pág. 5" in rows(dialog)[1] and "Al principio" in rows(dialog)[0]
+
+
+def test_apply_to_all_copies_the_current_position_to_every_card(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot, total_pages=6)
+    assert not dialog.apply_all_button.isEnabled()
+    add_pdfs(env, dialog, env.pdf("uno.pdf", 1))
+    assert not dialog.apply_all_button.isEnabled()  # hace falta al menos 2
+    add_images(env, dialog, env.image("a.png"), env.image("b.png"))
+    assert dialog.apply_all_button.isEnabled()
+    dialog.list_widget.setCurrentRow(0)
+    dialog.before_radio.setChecked(True)
+    dialog.page_spin.setValue(3)
+    assert [e.placement for e in dialog._entries] == [InsertPlacement.BEFORE_PAGE, END, END]
+    dialog.apply_all_button.click()
+    assert {(e.placement, e.reference_page) for e in dialog._entries} == {(InsertPlacement.BEFORE_PAGE, 3)}
+    assert all("Antes de pág. 3" in row for row in rows(dialog))
+    assert accepted(dialog)
+    choice = dialog.choice()
+    assert choice is not None
+    assert {(i.placement, i.reference_page) for i in choice.items} == {(InsertPlacement.BEFORE_PAGE, 3)}
+
+
+def test_an_invalid_position_of_one_card_blocks_the_insert(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot, total_pages=6, max_pages=7)
+    add_pdfs(env, dialog, env.pdf("uno.pdf", 1), env.pdf("dos.pdf", 3))  # 6 + 1 + 3 = 10 > 7
+    assert "7 páginas" in dialog.message_label.text()
+    assert not accepted(dialog) and dialog.choice() is None
+
+
+def test_the_new_choice_still_carries_the_selector_position(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot, total_pages=6, current_page=3)
+    add_images(env, dialog, env.image("a.png"))
+    dialog.before_radio.setChecked(True)
+    assert accepted(dialog)
+    choice = dialog.choice()
+    assert choice is not None
+    assert (choice.placement, choice.reference_page) == (InsertPlacement.BEFORE_PAGE, 3)
+
+
+# -- PdfPagesDialog: selección directa ----------------------------------------------------------------------
+
+
+def test_clicking_a_thumbnail_switches_to_only_these_pages(env: Env, qtbot: QtBot) -> None:
+    external = env.pdf("informe.pdf", 4)
+    sub = PdfPagesDialog("informe.pdf", 4, None, engine=env.engine, source=external)
+    qtbot.addWidget(sub)
+    sub.show()
+    assert sub.all_radio.isChecked() and sub.page_picker.isEnabled()
+    grid = sub.page_picker.grid
+    item = grid.item(2)
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, grid.visualItemRect(item).center())
+    assert sub.custom_radio.isChecked()
+    assert sub.range_edit.text() == "3"
+    sub.accept()
+    assert sub.selected_pages() == (2,)
+
+
+@pytest.mark.parametrize("modifier", [Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier])
+def test_ctrl_and_shift_clicks_also_switch_to_only_these_pages(
+    env: Env, qtbot: QtBot, modifier: Qt.KeyboardModifier
+) -> None:
+    external = env.pdf("informe.pdf", 4)
+    sub = PdfPagesDialog("informe.pdf", 4, None, engine=env.engine, source=external)
+    qtbot.addWidget(sub)
+    sub.show()
+    grid = sub.page_picker.grid
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, modifier, grid.visualItemRect(grid.item(1)).center())
+    assert sub.custom_radio.isChecked() and sub.range_edit.text() == "2"
+
+
+def test_typing_a_range_also_switches_to_only_these_pages(env: Env, qtbot: QtBot) -> None:
+    sub = PdfPagesDialog("informe.pdf", 4, None, engine=env.engine, source=env.pdf("informe.pdf", 4))
+    qtbot.addWidget(sub)
+    sub.show()
+    qtbot.keyClicks(sub.range_edit, "2-3")
+    assert sub.custom_radio.isChecked()
+    sub.accept()
+    assert sub.selected_pages() == (1, 2)
+
+
+def test_going_back_to_all_pages_ignores_the_selection(env: Env, qtbot: QtBot) -> None:
+    sub = PdfPagesDialog("informe.pdf", 4, (0, 1), engine=env.engine, source=env.pdf("informe.pdf", 4))
+    qtbot.addWidget(sub)
+    assert sub.custom_radio.isChecked()
+    sub.all_radio.setChecked(True)
+    assert sub.selected_pages() is None
+
+
+# -- singular y plural --------------------------------------------------------------------------------------------
+
+
+def test_a_one_page_pdf_says_one_page_not_one_pages(env: Env, qtbot: QtBot) -> None:
+    dialog = env.dialog(qtbot)
+    add_pdfs(env, dialog, env.pdf("hoja.pdf", 1))
+    (row,) = rows(dialog)
+    assert "1 pág." in row and "1 págs." not in row
+    assert row == "hoja.pdf · PDF · Todas (1 pág.) · Al final"
+    assert dialog.list_widget.item(0).data(Qt.ItemDataRole.UserRole + 2) == "Todas (1 pág.)"
+
+
+def test_a_selection_of_one_page_also_says_one_page(
+    env: Env, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def only_second(self: PdfPagesDialog) -> int:
+        self.custom_radio.setChecked(True)
+        self.range_edit.setText("2")
+        self.accept()
+        return int(QDialog.DialogCode.Accepted.value)
+
+    monkeypatch.setattr(PdfPagesDialog, "exec", only_second)
+    dialog = env.dialog(qtbot)
+    add_pdfs(env, dialog, env.pdf("largo.pdf", 5))
+    dialog.pages_button.click()
+    assert rows(dialog) == ["largo.pdf · PDF · Páginas: 2 (1 pág.) · Al final"]
+    assert not any("1 págs." in row for row in rows(dialog))
+
+
+@pytest.mark.parametrize("count", [1, 2, 7])
+def test_pages_text_is_correct_for_every_count(env: Env, qtbot: QtBot, count: int) -> None:
+    dialog = env.dialog(qtbot)
+    add_pdfs(env, dialog, env.pdf("x.pdf", count))
+    expected = "Todas (1 pág.)" if count == 1 else f"Todas ({count} págs.)"
+    assert dialog.list_widget.item(0).data(Qt.ItemDataRole.UserRole + 2) == expected

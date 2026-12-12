@@ -861,7 +861,7 @@ class InsertPagesDialog:
     """«Insertar páginas»: PDFs, imágenes y capturas que se meten dentro del PDF abierto."""
 
     TITLE: Final = "Insertar páginas"
-    POSITION_LABEL: Final = "¿Dónde quieres insertarlas?"
+    POSITION_LABEL: Final = "¿Dónde quieres insertarlo? (elige un elemento para cambiar su posición)"
     BEGINNING: Final = "Al principio"
     BEFORE: Final = "Antes de la página"
     AFTER: Final = "Después de la página"
@@ -881,12 +881,25 @@ class InsertPagesDialog:
     CHOOSE_PAGES: Final = ToolText(
         "Elegir páginas…", "Elige qué páginas de este PDF se insertan (doble clic)"
     )
-    EMPTY_HINT: Final = "Aún no hay nada. Añade PDF o imágenes, o pega una captura con Ctrl+V."
+    APPLY_ALL: Final = ToolText(
+        "Aplicar a todos", "Usa esta posición para todos los elementos de la lista"
+    )
+    EMPTY_HINT: Final = (
+        "Aún no hay nada. Arrastra aquí PDF o imágenes, usa los botones de arriba "
+        "o pega una captura con Ctrl+V."
+    )
     KIND_PDF: Final = "PDF"
     KIND_IMAGE: Final = "Imagen"
     ROW: Final = "{name} · {kind} · {pages}"
     PAGES_ALL: Final = "Todas ({count} págs.)"
+    PAGES_ALL_ONE: Final = "Todas (1 pág.)"
     PAGES_SUBSET: Final = "Páginas: {range} ({count} págs.)"
+    PAGES_SUBSET_ONE: Final = "Páginas: {range} (1 pág.)"
+    POS_BEGINNING: Final = "Al principio"
+    POS_END: Final = "Al final"
+    POS_BEFORE: Final = "Antes de pág. {page}"
+    POS_AFTER: Final = "Después de pág. {page}"
+    CARD_TIP: Final = "{name} · {kind} · {pages} · {position}"
     PAGES_IMAGE: Final = "1 pág."
     CAPTURE_LABEL: Final = "Captura del portapapeles #{number}"
     SUMMARY_NONE: Final = "Todavía no hay páginas para insertar."
@@ -900,11 +913,11 @@ class InsertPagesDialog:
     CLIPBOARD_EMPTY: Final = (
         "No hay nada que pegar. Copia una captura de pantalla o archivos PDF o de imagen."
     )
-    CLIPBOARD_UNSUPPORTED: Final = (
-        "No se pegó «{name}»: solo se admiten PDF e imágenes PNG, JPG, BMP, TIFF, GIF o WEBP."
+    UNSUPPORTED_FILE: Final = (
+        "No se añadió «{name}»: solo se admiten PDF e imágenes PNG, JPG, BMP, TIFF, GIF o WEBP."
     )
-    CLIPBOARD_NETWORK: Final = (
-        "No se pegó «{name}»: está en una carpeta de red. Cópialo primero a tu equipo."
+    NETWORK_FILE: Final = (
+        "No se añadió «{name}»: está en una carpeta de red. Cópialo primero a tu equipo."
     )
     CLIPBOARD_BAD_IMAGE: Final = "La captura del portapapeles está vacía o no se pudo leer."
     CLIPBOARD_WRITE_FAILED: Final = (
