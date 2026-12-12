@@ -16,6 +16,7 @@ from ui.widgets.merge_list_widget import MergeListWidget
 class MergeTab(QWidget):
     merge_requested = Signal(list)  # list[Path], en el orden de la lista
     add_requested = Signal()
+    pages_requested = Signal(int)  # fila de la tarjeta cuyas páginas se quieren elegir
     order_changed = Signal()
     encrypted_rejected = Signal(list)  # list[str]: PDFs protegidos que no se agregaron
 
@@ -32,6 +33,7 @@ class MergeTab(QWidget):
         self.add_button = RibbonToolButton(ribbon.ADD_FILES, "add")
         self.remove_button = RibbonToolButton(ribbon.REMOVE_FILE, "remove")
         self.remove_all_button = RibbonToolButton(ribbon.REMOVE_ALL, "remove_all")
+        self.pages_button = RibbonToolButton(ribbon.MERGE_PAGES, "merge_pages")
         self.merge_button = RibbonToolButton(ribbon.MERGE, "merge")
 
         buttons = QVBoxLayout()
@@ -39,6 +41,7 @@ class MergeTab(QWidget):
         row.addWidget(self.add_button)
         row.addWidget(self.remove_button)
         row.addWidget(self.remove_all_button)
+        row.addWidget(self.pages_button)
         row.addWidget(self.merge_button)
         buttons.addLayout(row)
         layout = QHBoxLayout(self)
@@ -50,6 +53,10 @@ class MergeTab(QWidget):
         self.remove_button.clicked.connect(self.remove_selected)
         self.remove_all_button.clicked.connect(self.clear)
         self.merge_button.clicked.connect(self._emit_merge)
+        self.pages_button.clicked.connect(self._emit_pages)
+        self.list_widget.itemDoubleClicked.connect(
+            lambda item: self.pages_requested.emit(self.list_widget.row(item))
+        )
         self.list_widget.order_changed.connect(self._on_list_changed)
         self.list_widget.itemSelectionChanged.connect(self._refresh_buttons)
         self._refresh_buttons()
@@ -57,6 +64,20 @@ class MergeTab(QWidget):
     def files(self) -> list[Path]:
         """Archivos en el orden exacto en que aparecen en la lista."""
         return self.list_widget.paths()
+
+    def page_selections(self) -> list[tuple[int, ...] | None]:
+        """Páginas elegidas de cada archivo, en el orden de la lista (``None`` = todas)."""
+        return self.list_widget.page_selections()
+
+    def selection_at(self, row: int) -> tuple[int, ...] | None:
+        return self.list_widget.selection_at(row)
+
+    def set_file_pages(
+        self, row: int, pages: tuple[int, ...] | None, total_pages: int | None = None
+    ) -> None:
+        """Guarda las páginas de la tarjeta ``row`` (``None`` = todas)."""
+        self.list_widget.set_selection_at(row, pages, total_pages)
+        self._refresh_buttons()
 
     def add_files(self, paths: list[Path]) -> int:
         """Agrega PDFs al final hasta el máximo. Devuelve cuántos se agregaron."""
@@ -78,6 +99,11 @@ class MergeTab(QWidget):
     def _emit_merge(self) -> None:
         self.merge_requested.emit(self.files())
 
+    def _emit_pages(self) -> None:
+        selected = self.list_widget.selectedItems()
+        if len(selected) == 1:
+            self.pages_requested.emit(self.list_widget.row(selected[0]))
+
     def _on_list_changed(self) -> None:
         self._refresh_buttons()
         self.order_changed.emit()
@@ -87,4 +113,18 @@ class MergeTab(QWidget):
         reason = None if self.list_widget.has_enough() else strings_es.Ribbon.MERGE_NEEDS_TWO_TOOLTIP
         self.merge_button.set_blocked(reason)
         self.remove_button.setEnabled(bool(self.list_widget.selectedItems()))
+        selected = self.list_widget.selectedItems()
+        if len(selected) == 1:
+            self.pages_button.set_blocked(None)
+            row = self.list_widget.row(selected[0])
+            name = self.files()[row].name
+            label = self.list_widget.selection_label_at(row)
+            ribbon = strings_es.Ribbon
+            self.pages_button.setToolTip(
+                ribbon.MERGE_PAGES_TIP_ALL.format(name=name)
+                if self.list_widget.selection_at(row) is None
+                else ribbon.MERGE_PAGES_TIP_SOME.format(name=name, label=label)
+            )
+        else:
+            self.pages_button.set_blocked(strings_es.Ribbon.MERGE_PAGES_NEEDS_ONE)
         self.remove_all_button.setEnabled(self.list_widget.count() > 0)

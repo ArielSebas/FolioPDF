@@ -40,8 +40,16 @@ from application.use_cases.rotate_pages import RotatePages, RotateRequest
 from application.use_cases.send_feedback import CopyFeedback, SendFeedback
 from application.use_cases.split_pdf import SplitPdf, SplitRequest
 from application.use_cases.unlock_pdf import PdfProtection, UnlockPdfUseCase, UnlockRequest
+from application.use_cases.validate_input import ValidateInputFile
 from domain.compression import CompressionResult
-from domain.errors import ErrorCode, FolioError, NoScannedPagesError, UnexpectedError
+from domain.errors import (
+    EncryptedMergeNotAllowedError,
+    ErrorCode,
+    FolioError,
+    NoScannedPagesError,
+    PasswordProtectedError,
+    UnexpectedError,
+)
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.markdown import MarkdownOptions
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
@@ -100,6 +108,8 @@ class UseCases(Protocol):
     @property
     def merge(self) -> MergePdfs: ...
     @property
+    def validate_input(self) -> ValidateInputFile: ...
+    @property
     def extract(self) -> ExtractPages: ...
     @property
     def delete(self) -> DeletePages: ...
@@ -148,6 +158,9 @@ class Dialogs(Protocol):
     def save_file(self, title: str, suggested: Path, file_filter: str) -> Path | None: ...
     def choose_folder(self, title: str, start: Path) -> Path | None: ...
     def pick_pdfs(self) -> list[Path]: ...
+    def merge_file_pages(
+        self, source: Path, total_pages: int, current_pages: tuple[int, ...] | None = None
+    ) -> tuple[bool, tuple[int, ...] | None]: ...
     def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None: ...
     def word_options(
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
@@ -339,14 +352,48 @@ class OperationController(QObject):
         destination = self._ask_pdf_destination(suggested)
         if destination is None:
             return
+        # Las páginas elegidas viven en las tarjetas: solo valen si la lista coincide con lo que se une.
+        tab = self._window.merge_tab
+        chosen = tab.page_selections() if tab.files() == sources else None
+        selections = None if chosen is None or all(item is None for item in chosen) else chosen
+        request = (
+            MergeRequest(sources=sources, destination=destination)
+            if selections is None
+            else MergeRequest(sources=sources, destination=destination, page_selections=selections)
+        )
         use_case = self._cases.merge
         self._start(
             _Pending(
                 OperationKind.MERGE,
-                MergeRequest(sources=sources, destination=destination),
+                request,
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )
+
+    def choose_merge_pages(self, row: int) -> None:
+        """Deja elegir qué páginas de un PDF de la lista de «Unir» entran. Un PDF protegido no
+        abre el selector: se explica que hay que usar antes «Quitar contraseña»."""
+        tab = self._window.merge_tab
+        files = tab.files()
+        if not 0 <= row < len(files):
+            return
+        path = files[row]
+        try:
+            info = self._cases.validate_input.execute(path)
+        except PasswordProtectedError:
+            self._dialogs.message(self._catalog.message_for(EncryptedMergeNotAllowedError(path.name)))
+            return
+        except FolioError as error:
+            self._dialogs.message(self._catalog.message_for(error))
+            return
+        if info.is_encrypted or info.uses_encryption:
+            self._dialogs.message(self._catalog.message_for(EncryptedMergeNotAllowedError(path.name)))
+            return
+        accepted, pages = self._dialogs.merge_file_pages(
+            path, info.page_count, tab.selection_at(row)
+        )
+        if accepted:
+            tab.set_file_pages(row, pages, info.page_count)
 
     def split(self, range_text: str) -> None:
         source = self._window.document_path

@@ -88,6 +88,16 @@ def _merge(p: QPainter, ink: QColor, accent: QColor) -> None:
     _line(p, 9, 18, 21, 18)
 
 
+def _merge_pages(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja con unas líneas y una marca de selección: elegir qué páginas entran."""
+    _page(p, ink, 5, 4, 17, 24)
+    p.setPen(_pen(ink, 1.4))
+    _line(p, 9, 10, 18, 10)
+    _line(p, 9, 14, 15, 14)
+    p.setPen(_pen(accent, 2.4))
+    _poly(p, (14, 21), (18, 25), (27, 15))
+
+
 def _split(p: QPainter, ink: QColor, accent: QColor) -> None:
     _page(p, ink)
     pen = _pen(accent, 2.0)
@@ -379,6 +389,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "remove": _remove,
     "remove_all": _remove_all,
     "merge": _merge,
+    "merge_pages": _merge_pages,
     "split": _split,
     "extract": _extract,
     "insert_pages": _insert_pages,

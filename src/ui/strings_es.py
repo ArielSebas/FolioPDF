@@ -68,6 +68,21 @@ class Ribbon:
         "Quitar", "Quita de la lista los PDFs seleccionados (Supr)"
     )
     REMOVE_ALL: Final = ToolText("Quitar todo", "Vacía la lista de PDFs a unir. No borra archivos")
+    MERGE_PAGES: Final = ToolText(
+        "Páginas", "Elige qué páginas del PDF seleccionado se unen (por defecto, todas)"
+    )
+    MERGE_PAGES_NEEDS_ONE: Final = "Elige un solo PDF de la lista para escoger sus páginas"
+    MERGE_PAGES_TIP_ALL: Final = "Elige qué páginas de «{name}» se unen (ahora: todas)"
+    MERGE_PAGES_TIP_SOME: Final = "Elige qué páginas de «{name}» se unen (ahora: {label})"
+    MERGE_SEL_ALL: Final = "Todas"
+    MERGE_SEL_PAGES: Final = "Págs. {range}"
+    MERGE_SEL_PAGE: Final = "Pág. {page}"
+    MERGE_CARD_TIP_ALL: Final = "{path}\nPáginas: Todas"
+    MERGE_CARD_TIP_SOME: Final = "{path}\nSelección: {count} de {total} págs. ({ranges})"
+    MERGE_CARD_TIP_SOME_UNKNOWN: Final = "{path}\nSelección: {pages} ({ranges})"
+    MERGE_PILL_COUNT: Final = "{count} de {total}"
+    MERGE_PILL_PAGES: Final = "{count} págs."
+    MERGE_PILL_PAGE: Final = "1 pág."
 
     SPLIT: Final = ToolText(
         "Dividir en PDFs", "Crea un PDF separado por cada rango indicado (1-3, 5 = 2 PDFs)"
@@ -135,7 +150,7 @@ class Ribbon:
 
     TOOLS: Final = (
         CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
-        MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL,
+        MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL, MERGE_PAGES,
         SPLIT, EXTRACT, DELETE, INSERT_PAGES, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
         TO_WORD, TO_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,

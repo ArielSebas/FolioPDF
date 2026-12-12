@@ -189,3 +189,17 @@ def test_insert_pages_icon_exists_and_follows_the_theme(tokens: object) -> None:
 def test_insert_pages_icon_is_muted_when_disabled() -> None:
     img = image(make_icon("insert_pages", LIGHT), QIcon.Mode.Disabled)
     assert has_color(img, LIGHT.text_disabled) and not has_color(img, LIGHT.accent)
+
+
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["claro", "oscuro"])
+def test_merge_pages_icon_exists_and_follows_the_theme(tokens: object) -> None:
+    assert "merge_pages" in ICON_NAMES
+    img = image(make_icon("merge_pages", tokens))  # type: ignore[arg-type]
+    assert any(img.pixelColor(x, y).alpha() > 0 for x in range(img.width()) for y in range(img.height()))
+    assert has_color(img, tokens.accent)  # type: ignore[attr-defined]  # la marca lleva el acento
+    assert has_color(img, tokens.text_secondary)  # type: ignore[attr-defined]  # y la hoja, la tinta
+
+
+def test_merge_pages_icon_is_muted_when_disabled() -> None:
+    img = image(make_icon("merge_pages", LIGHT), QIcon.Mode.Disabled)
+    assert has_color(img, LIGHT.text_disabled) and not has_color(img, LIGHT.accent)

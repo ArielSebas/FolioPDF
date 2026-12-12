@@ -36,7 +36,7 @@ from ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog, LockedCho
 from ui.dialogs.feedback_dialog import FeedbackDialog
 from ui.dialogs.image_export_dialog import ImageExportDialog
 from ui.dialogs.insert_choice import InsertPagesChoice
-from ui.dialogs.insert_pages_dialog import InsertPagesDialog
+from ui.dialogs.insert_pages_dialog import InsertPagesDialog, PdfPagesDialog
 from ui.dialogs.images_to_pdf_dialog import ImagesToPdfDialog
 from ui.dialogs.message_box import show_error, show_info
 from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
@@ -140,6 +140,27 @@ class QtDialogs:
         )
         try:
             return dialog.choice() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def merge_file_pages(
+        self, source: Path, total_pages: int, current_pages: tuple[int, ...] | None = None
+    ) -> tuple[bool, tuple[int, ...] | None]:
+        """Elige qué páginas de un PDF de «Unir» entran. Devuelve ``(aceptó, páginas)``: con
+        ``aceptó`` falso no cambia nada; ``páginas`` es ``None`` cuando entran todas."""
+        dialog = PdfPagesDialog(
+            source.name,
+            total_pages,
+            current_pages,
+            engine=self._engine,
+            source=source,
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        try:
+            if dialog.exec():
+                return True, dialog.selected_pages()
+            return False, None
         finally:
             _dispose(dialog)
 
