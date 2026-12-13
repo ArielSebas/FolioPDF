@@ -98,7 +98,7 @@ class Ribbon:
         "Girar páginas", "Gira 90° en pantalla (vacío = todas). La flecha ofrece más giros"
     )
     SAVE_ROTATION: Final = ToolText("Guardar giro", "Guarda la orientación actual en un nuevo PDF")
-    DISCARD_PREVIEW: Final = ToolText("×", "Descartar la vista previa del giro")
+    DISCARD_PREVIEW: Final = ToolText("Descartar", "Descartar la vista previa del giro")
     SAVE_ROTATION_NEEDS_PREVIEW: Final = "Primero pulsa «Girar páginas» para ver el giro"
 
     TO_WORD: Final = ToolText("PDF a Word", "Convierte el PDF en un documento de Word")

@@ -201,20 +201,29 @@ QLabel#previewBadge {
     font-weight: 600;
 }
 
+/* «Descartar»: botón discreto junto a la píldora, con su misma altura y forma. */
 QToolButton#previewDiscardButton {
-    min-width: 22px;
-    min-height: 22px;
-    padding: 0;
-    border: none;
-    border-radius: 11px;
-    background: transparent;
-    color: @TEXT_MUTED@;
-    font-size: 12pt;
+    padding: 2px 10px;
+    border: 1px solid @BORDER@;
+    border-radius: 10px;
+    background-color: @SURFACE@;
+    color: @TEXT_SECONDARY@;
 }
 
 QToolButton#previewDiscardButton:hover {
-    background-color: @ACCENT_SOFT@;
+    background-color: @SURFACE_HOVER@;
+    border-color: @ACCENT_BORDER@;
     color: @ACCENT@;
+}
+
+QToolButton#previewDiscardButton:pressed {
+    background-color: @ACCENT_SOFT_PRESSED@;
+    border-color: @ACCENT@;
+    color: @ACCENT@;
+}
+
+QToolButton#previewDiscardButton:focus {
+    border-color: @ACCENT@;
 }
 
 QLabel#previewHeader {

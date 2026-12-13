@@ -18,6 +18,8 @@ from ui import strings_es
 from ui.printing.print_dialog import PrintDialog, SystemPrinterCatalog
 from ui.printing.print_preview import PreviewPage, PrintPreview
 
+from tests.support.printers import fast_printer_info
+
 from .test_print_dialog import FakeCatalog, make_dialog
 from .test_print_flow import LANDSCAPE, PORTRAIT
 
@@ -26,7 +28,7 @@ class DuplexPrinter(QPrinter):
     """El motor PDF de Qt ignora el dúplex: este doble lo recuerda para probar la sincronización."""
 
     def __init__(self) -> None:
-        super().__init__(QPrinter.PrinterMode.HighResolution)
+        super().__init__(fast_printer_info(), QPrinter.PrinterMode.HighResolution)
         self.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         self.mode = QPrinter.DuplexMode.DuplexNone
 

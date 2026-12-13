@@ -34,6 +34,8 @@ from ui.main_window import MainWindow
 from ui.printing.print_dialog import PrintContext, PrintRequest
 from ui.printing.print_job import PrintJob
 
+from tests.support.printers import fast_printer_info
+
 TIMEOUT_MS = 15_000
 PORTRAIT = (595.0, 842.0)
 LANDSCAPE = (842.0, 595.0)
@@ -90,7 +92,7 @@ class SpyPrinter(QPrinter):
     """``QPrinter`` a un PDF que cuenta las llamadas a ``abort()``."""
 
     def __init__(self, output: Path | None) -> None:
-        super().__init__(QPrinter.PrinterMode.HighResolution)
+        super().__init__(fast_printer_info(), QPrinter.PrinterMode.HighResolution)
         self.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         if output is not None:
             self.setOutputFileName(str(output))
@@ -623,7 +625,14 @@ _PDF_PRINTER = "Microsoft Print to PDF"
 def test_cancel_with_the_windows_spooler_leaves_no_partial_pdf(
     tmp_path: Path, qapp: object
 ) -> None:
-    """En Windows ``QPrinter.abort()`` no hace nada: hay que borrar el trabajo de la cola."""
+    """En Windows ``QPrinter.abort()`` no hace nada: hay que borrar el trabajo de la cola.
+
+    Al construir el ``QPrinter`` de «Microsoft Print to PDF», su driver lanza y atrapa él mismo
+    excepciones COM ``0x80040155`` (``REGDB_E_IIDNOTREG``, «interfaz no registrada»).
+    ``faulthandler`` las anota como «Windows fatal exception» aunque estén manejadas: no es un
+    fallo de ``PrintJob`` ni de la cancelación, el proceso sigue y la prueba comprueba lo suyo.
+    Solo pasa la primera vez que se crea esa impresora en el proceso.
+    """
     source = make_pdf(tmp_path / "a.pdf", [PORTRAIT] * 6)
     out = tmp_path / "out.pdf"
     printer = QPrinter(QPrinterInfo.printerInfo(_PDF_PRINTER), QPrinter.PrinterMode.HighResolution)

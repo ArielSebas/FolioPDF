@@ -17,6 +17,8 @@ from ui import strings_es
 from ui.printing.print_dialog import PrintContext, PrintDialog
 from ui.printing.print_preview import PrintPreview, SheetGeometry
 
+from tests.support.printers import pdf_printer
+
 from .test_print_flow import LANDSCAPE, PORTRAIT, SpyEngine, make_pdf
 
 
@@ -36,8 +38,7 @@ class FakeCatalog:
 
     def create(self, name: str) -> QPrinter:
         self.created.append(name)
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer = pdf_printer()  # sin arrancar el driver de la impresora predeterminada
         size = QPageSize.PageSizeId.Letter if name.endswith("Carta") else QPageSize.PageSizeId.A4
         printer.setPageSize(QPageSize(size))
         return printer

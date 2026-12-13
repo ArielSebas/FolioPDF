@@ -61,6 +61,8 @@ class SplitOrganizeTab(QWidget):
         self.discard_button.setToolTip(ribbon.DISCARD_PREVIEW.tooltip)
         self.discard_button.setAccessibleName(ribbon.DISCARD_PREVIEW.tooltip)
         self.discard_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.discard_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.discard_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.preview_box = QWidget()
         preview_row = QHBoxLayout(self.preview_box)
         preview_row.setContentsMargins(0, 0, 0, 0)
@@ -133,7 +135,14 @@ class SplitOrganizeTab(QWidget):
         handled = super().event(event)
         if event.type() in (QEvent.Type.Polish, QEvent.Type.FontChange, QEvent.Type.StyleChange):
             self._reserve_hint_width()
+            self._align_discard_button()
         return handled
+
+    def _align_discard_button(self) -> None:
+        """«Descartar» mide lo mismo de alto que la píldora «Vista previa sin guardar»."""
+        self.preview_label.ensurePolished()
+        self.discard_button.ensurePolished()
+        self.discard_button.setFixedHeight(self.preview_label.sizeHint().height())
 
     def _reserve_hint_width(self) -> None:
         """Reserva sitio para "de N páginas" con el N más largo: el texto no pisa el campo."""
