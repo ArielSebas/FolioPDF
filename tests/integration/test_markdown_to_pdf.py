@@ -21,6 +21,7 @@ pytestmark = pytest.mark.integration
 
 # Sin ligaduras ("fi" -> "ﬁ") para poder buscar texto normal en lo extraído.
 _NO_LIGATURES = pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_PRESERVE_LIGATURES
+_TH_BORDER = (0x8C / 255, 0x95 / 255, 0x9F / 255)  # borde inferior de las cabeceras de tabla
 
 GFM = """# Título principal ñandú
 
@@ -144,6 +145,100 @@ def test_margins_are_applied(env: RealEnv) -> None:
     narrow, wide = left_edge(MarkdownMargins.NARROW), left_edge(MarkdownMargins.WIDE)
     assert wide - narrow == pytest.approx(36, abs=2)
 
+
+LONG_LINE = (
+    "+-- src/infrastructure/markdown/pymupdf_md_to_pdf_adapter.py --> domain/markdown_to_pdf.py"
+    "  |  application/use_cases/markdown_to_pdf.py  ->  ui/dialogs/markdown_to_pdf_dialog.py"
+)
+LONG_TOKEN = (
+    "C:\\Users\\ariel\\Documents\\kiro\\FolioPDF\\scripts\\prepare_tesseract_portable_con_un_"
+    "nombre_larguisimo_sin_espacios_ni_separadores_para_comprobar_el_corte_seguro.ps1"
+)
+
+
+@pytest.mark.parametrize("page_size", list(MarkdownPageSize))
+@pytest.mark.parametrize("margins", list(MarkdownMargins))
+def test_long_code_lines_wrap_inside_the_margins(
+    env: RealEnv, page_size: MarkdownPageSize, margins: MarkdownMargins
+) -> None:
+    assert len(LONG_LINE) > 100 and " " not in LONG_TOKEN and len(LONG_TOKEN) > 100
+    md = (
+        f"Antes\n\n```\n{LONG_LINE}\ncorta\n```\n\n"
+        f"```powershell\n.\\scripts\\prepare.ps1 -Path {LONG_TOKEN}\n```\n\n"
+        f"Texto\n\n    {LONG_TOKEN}\n\nDespués con `{LONG_TOKEN[:20]}` y **negrita**"
+    )
+    pdf, _ = convert(env, md, MarkdownToPdfOptions(page_size, margins))
+    right_edge = page_size.width_pt - margins.points
+
+    def squeeze(value: str) -> str:  # los saltos de ajuste no cuentan
+        return "".join(value.split())
+
+    with pymupdf.open(str(pdf)) as doc:
+        text = squeeze("".join(page.get_text(flags=_NO_LIGATURES) for page in doc))
+        assert squeeze(LONG_LINE) in text
+        assert squeeze(LONG_TOKEN) in text  # nada truncado (también el bloque con sangría)
+        assert text.count(squeeze(LONG_TOKEN)) == 2  # bloque con ``` y bloque con sangría
+        for page in doc:
+            for x0, _y0, x1, _y1, *_rest in page.get_text("words"):
+                assert x0 >= margins.points - 1
+                assert x1 <= right_edge + 1
+            for block in page.get_text("blocks"):
+                assert block[2] <= right_edge + 1
+
+
+def test_wrapping_does_not_touch_short_code_or_other_blocks(env: RealEnv) -> None:
+    pdf, _ = convert(env, "```\nlinea corta\n  sangrada\n```\n\nPárrafo normal")
+    text = read_text(pdf)
+    assert "linea corta" in text and "sangrada" in text and "Párrafo normal" in text
+
+def _multipage_tables_markdown() -> str:
+    """Dos tablas con cabecera en las primeras páginas y luego varias páginas solo de texto."""
+    tables = (
+        "# Informe ñandú\n\n"
+        "| Herramienta | Descripción |\n|---|---|\n"
+        + "".join(f"| Fila {n} | Texto de la celda {n} con tildes: acción |\n" for n in range(6))
+        + "\n## Segunda tabla\n\n"
+        "| Atajo | Acción | Pestaña |\n|---|---|---|\n"
+        + "".join(f"| Ctrl+{n} | Hace algo útil {n} | Inicio |\n" for n in range(6))
+    )
+    text = "\n\n".join(
+        f"Párrafo {n} sin tablas: " + "texto de relleno para ocupar más páginas " * 12
+        for n in range(32)
+    )
+    return f"{tables}\n{text}\n\nÚltimo párrafo del informe."
+
+
+def test_table_header_backgrounds_do_not_leak_to_later_pages(env: RealEnv) -> None:
+    """MuPDF 1.28 ``Story`` volvía a pintar el fondo de ``th`` en todas las páginas siguientes."""
+    pdf, outcome = convert(env, _multipage_tables_markdown())
+    with pymupdf.open(str(pdf)) as doc:
+        assert 4 <= doc.page_count == outcome.result.page_counts[0] <= 6
+        with_tables = [bool(page.find_tables().tables) for page in doc]
+        assert with_tables[0] and not with_tables[-1]
+        assert not any(with_tables[2:])  # las tablas solo están al principio
+        last = doc[-1]
+        assert "Último párrafo del informe." in last.get_text(flags=_NO_LIGATURES)
+        assert last.get_drawings() == []  # nada pintado donde no hay tablas ni código
+        for page, has_table in zip(doc, with_tables):
+            if not has_table:
+                assert page.get_drawings() == [], f"dibujos huérfanos en la página {page.number + 1}"
+
+
+def test_table_headers_stay_distinct_with_a_bottom_border(env: RealEnv) -> None:
+    pdf, _ = convert(env, "| Nombre | Edad |\n|---|---|\n| Ana | 30 |\n")
+    with pymupdf.open(str(pdf)) as doc:
+        page = doc[0]
+        header_border = [
+            d["rect"]
+            for d in page.get_drawings()
+            if d.get("fill") and all(abs(a - b) < 0.01 for a, b in zip(d["fill"], _TH_BORDER))
+        ]
+        assert len(header_border) == 2  # una por columna de la cabecera
+        words = {w[4]: w for w in page.get_text("words")}
+        assert all(rect.y0 >= words["Nombre"][3] for rect in header_border)  # bajo el texto
+        assert all(rect.y1 <= words["Ana"][1] for rect in header_border)  # sobre la 1.ª fila
+        spans = [s for b in page.get_text("dict")["blocks"] for l in b["lines"] for s in l["spans"]]
+        assert any(s["text"] == "Nombre" and s["flags"] & pymupdf.TEXT_FONT_BOLD for s in spans)
 
 # --- Seguridad sin red --------------------------------------------------------------------------
 

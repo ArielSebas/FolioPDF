@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import logging
+import textwrap
 import time
 from pathlib import Path
 from typing import Final
@@ -55,6 +56,16 @@ _PX_TO_PT: Final = 0.75
 _ALT_MAX_CHARS: Final = 120
 _MAX_UNIQUE_IMAGES: Final = 200
 _FIT_RATIO: Final = 0.9
+# Bloques de código (comprobado con MuPDF real): ``Story`` solo parte las líneas de ``pre`` en
+# algunos signos y recorta en el borde derecho el trozo que no cabe, aunque se use
+# ``white-space: pre-wrap``. Por eso las líneas se ajustan aquí, a un número de columnas que cabe.
+# ``pre`` lleva 1 em (11 pt) de margen por defecto a cada lado más 6 pt de relleno: el texto queda
+# 17 pt hacia dentro por ambos lados. La letra es monoespaciada (avance 0,6 em).
+_CODE_FONT_PT: Final = 9.5  # debe coincidir con el CSS de ``pre`` y ``pre code``
+_MONO_ADVANCE_EM: Final = 0.6
+_CODE_INSET_PT: Final = 17
+_CODE_SAFETY_PT: Final = 1
+_CODE_TAB_SPACES: Final = 4
 _MAX_EMPTY_PAGES: Final = 2  # páginas seguidas sin contenido colocado antes de darse por atascado
 
 # Cesión cooperativa del GIL (mismo patrón que la compresión y el Markdown).
@@ -78,11 +89,13 @@ blockquote { margin-left: 4pt; margin-top: 4pt; margin-bottom: 8pt; padding-left
              border-left: 3pt solid #b8c0cc; color: #4a5260; }
 code { font-family: monospace; font-size: 10pt; background-color: #eef0f3; }
 pre { font-family: monospace; font-size: 9.5pt; background-color: #eef0f3; padding: 6pt;
-      margin-top: 4pt; margin-bottom: 9pt; }
-pre code { background-color: #eef0f3; }
+      margin-top: 4pt; margin-bottom: 9pt; white-space: pre-wrap; }
+pre code { font-size: 9.5pt; background-color: #eef0f3; white-space: pre-wrap; }
 table { border-collapse: collapse; margin-top: 4pt; margin-bottom: 9pt; }
 th, td { border: 0.6pt solid #b8c0cc; padding: 4pt; }
-th { background-color: #e6e9ee; font-weight: bold; }
+/* Sin fondo en `th`: MuPDF 1.28 `Story` vuelve a pintar el fondo (y su relleno) de las cabeceras
+   en todas las páginas siguientes. La cabecera se distingue con negrita y un borde inferior. */
+th { font-weight: bold; border-bottom: 1.5pt solid #8c959f; }
 hr { border: 0.6pt solid #b8c0cc; }
 img { max-width: 100%; }
 """
@@ -215,7 +228,11 @@ class PyMuPdfMarkdownToPdfAdapter:
         tokens = parser.parse(text)
         resolver = _ImageResolver(base_dir, self._config)
         skipped = 0
+        columns = _code_columns(options)
         for token in tokens:
+            if token.type in ("fence", "code_block"):
+                token.content = _wrap_code(token.content, columns)
+                continue
             if token.type != "inline" or not token.children:
                 continue
             for child in token.children:
@@ -272,6 +289,28 @@ class PyMuPdfMarkdownToPdfAdapter:
         writer.close()
         output_pdf.write_bytes(buffer.getvalue())
         return pages
+
+
+def _code_columns(options: MarkdownToPdfOptions) -> int:
+    """Caracteres de un bloque de código que caben en una línea sin pasar del margen derecho."""
+    usable = options.content_width_pt - 2 * _CODE_INSET_PT - _CODE_SAFETY_PT
+    return max(10, int(usable / (_CODE_FONT_PT * _MONO_ADVANCE_EM)))
+
+
+def _wrap_code(code: str, columns: int) -> str:
+    """Ajusta cada línea a ``columns``: rompe en espacios y, si no hay, parte el trozo largo."""
+    wrapped: list[str] = []
+    for line in code.expandtabs(_CODE_TAB_SPACES).split("\n"):
+        pieces = textwrap.wrap(
+            line,
+            width=columns,
+            drop_whitespace=False,
+            replace_whitespace=False,
+            break_long_words=True,
+            break_on_hyphens=False,
+        )
+        wrapped.extend(pieces or [""])
+    return "\n".join(wrapped)
 
 
 def _replace_with_alt_text(image: Token) -> None:
