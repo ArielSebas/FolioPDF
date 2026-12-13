@@ -117,6 +117,7 @@ NOT_COPIES = (
     OperationKind.UNLOCK,  # el resultado es justamente la copia sin contraseña
     OperationKind.MERGE,  # no parte de un PDF abierto: Unir rechaza los cifrados
     OperationKind.FROM_IMAGES,  # no parte de un PDF
+    OperationKind.FROM_MARKDOWN,  # no parte de un PDF
 )
 
 

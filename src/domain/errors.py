@@ -43,6 +43,7 @@ class ErrorCode(StrEnum):
     INVALID_THRESHOLD = "INVALID_THRESHOLD"
     FILE_EMPTY = "FILE_EMPTY"
     NOT_A_PDF = "NOT_A_PDF"
+    NOT_A_TEXT_FILE = "NOT_A_TEXT_FILE"
     PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
     MERGE_ENCRYPTED_NOT_ALLOWED = "MERGE_ENCRYPTED_NOT_ALLOWED"
     INSERT_ENCRYPTED_NOT_ALLOWED = "INSERT_ENCRYPTED_NOT_ALLOWED"
@@ -183,6 +184,14 @@ class NotAPdfError(DomainError):
     def __init__(self, name: str) -> None:
         self.name = name
         super().__init__(ErrorCode.NOT_A_PDF, {"name": name})
+
+
+class NotATextFileError(DomainError):
+    """El archivo Markdown es binario o no está codificado en UTF-8."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.NOT_A_TEXT_FILE, {"name": name})
 
 
 class PasswordProtectedError(DomainError):

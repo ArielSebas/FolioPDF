@@ -29,6 +29,7 @@ class PathProblem(StrEnum):
     INVALID_CHARACTER = "INVALID_CHARACTER"
     RESERVED_NAME = "RESERVED_NAME"
     TOO_LONG = "TOO_LONG"
+    NETWORK_PATH = "NETWORK_PATH"
 
 
 def _strip_surrounding_quotes(raw: str) -> str:

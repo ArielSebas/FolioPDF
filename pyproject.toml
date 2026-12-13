@@ -21,6 +21,7 @@ dependencies = [
     "python-docx",
     "Pillow",
     "pydantic>=2,<3",
+    "markdown-it-py",  # Markdown a PDF (analizador CommonMark/GFM ligero, sin red)
     "numpy",  # filtro de lectura nocturna (ya llega con PyMuPDF y pdf2docx)
 ]
 
@@ -62,6 +63,7 @@ module = [
     "infrastructure.pdf.session_passwords",
     "infrastructure.docx.pdf2docx_adapter",
     "infrastructure.markdown.pymupdf_markdown_adapter",
+    "infrastructure.markdown.pymupdf_md_to_pdf_adapter",
     "infrastructure.images.pillow_adapter",
 ]
 disallow_untyped_calls = false

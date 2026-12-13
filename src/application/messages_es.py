@@ -155,11 +155,18 @@ def _invalid_threshold(params: ErrorParams) -> str:
 
 
 def _file_empty(params: ErrorParams) -> str:
-    return f"{_quoted(params)} está vacío. Elige un PDF con contenido."
+    return f"{_quoted(params)} está vacío. Elige un archivo con contenido."
 
 
 def _not_a_pdf(params: ErrorParams) -> str:
     return f"{_quoted(params)} no es un PDF válido o está dañado. Elige otro archivo."
+
+
+def _not_a_text_file(params: ErrorParams) -> str:
+    return (
+        f"{_quoted(params)} no es un archivo de texto Markdown válido. "
+        "Guárdalo con codificación UTF-8 o elige otro archivo."
+    )
 
 
 def _password_protected(params: ErrorParams) -> str:
@@ -234,6 +241,8 @@ def _path_invalid(params: ErrorParams) -> str:
         return f"El nombre{shown} está reservado por Windows. Elige otro nombre."
     if reason == PathProblem.TOO_LONG:
         return "La ruta es demasiado larga. Elige una carpeta más cercana o un nombre más corto."
+    if reason == PathProblem.NETWORK_PATH:
+        return "El archivo está en una carpeta de red. Cópialo primero a tu equipo e inténtalo de nuevo."
     return "La ruta no es válida. Elige otra ubicación o nombre."
 
 
@@ -355,6 +364,7 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.INVALID_THRESHOLD: _invalid_threshold,
     ErrorCode.FILE_EMPTY: _file_empty,
     ErrorCode.NOT_A_PDF: _not_a_pdf,
+    ErrorCode.NOT_A_TEXT_FILE: _not_a_text_file,
     ErrorCode.PASSWORD_PROTECTED: _password_protected,
     ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED: _merge_encrypted,
     ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED: _insert_encrypted,

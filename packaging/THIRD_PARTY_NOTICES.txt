@@ -35,6 +35,7 @@ Licencia según los metadatos de cada paquete en la versión empaquetada:
 - PyMuPDF 2.1 (MuPDF): GNU AGPL 3.0 o licencia comercial de Artifex
 - pdf2docx 0.5.13: MIT (según los metadatos del paquete instalado)
 - python-docx 1.2.0: MIT
+- markdown-it-py 4.3.0 y mdurl 0.1.2: MIT
 - Pillow 13.0.0: MIT-CMU
 - pydantic 2.14.4 y pydantic-core 2.50.5: MIT
 - lxml 6.1.3: BSD-3-Clause
