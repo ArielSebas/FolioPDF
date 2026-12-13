@@ -97,6 +97,10 @@ QToolButton#ribbonButton[popupMode="1"] {
     padding-right: 20px;
 }
 
+/* Botón con menú instantáneo («Markdown»): sitio para la flecha del menú. */
+QToolButton#ribbonButton[popupMode="2"] {
+    padding-right: 14px;
+}
 QToolButton#ribbonButton::menu-button {
     width: 16px;
     margin: 4px 2px 4px 0;

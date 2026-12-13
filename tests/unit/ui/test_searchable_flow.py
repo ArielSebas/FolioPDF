@@ -343,7 +343,7 @@ def test_long_label_fits_the_convert_tab_without_widening_the_window(qtbot: QtBo
         assert button.height() >= button.sizeHint().height()  # las 2 líneas caben en alto
         buttons = (
             tab.to_word_button,
-            tab.to_markdown_button,
+            tab.markdown_button,
             button,
             tab.to_images_button,
             tab.from_images_button,

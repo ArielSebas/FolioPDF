@@ -33,6 +33,11 @@ from application.use_cases.extract_pages import ExtractPages, PageSelectionReque
 from application.use_cases.images_to_pdf import ImagesToPdf, ImagesToPdfRequest
 from application.use_cases.insert_pages import InsertPages, InsertPagesRequest
 from application.use_cases.make_searchable import MakeSearchablePdf, SearchableRequest
+from application.use_cases.markdown_to_pdf import (
+    MarkdownToPdf,
+    MarkdownToPdfOutcome,
+    MarkdownToPdfRequest,
+)
 from application.use_cases.merge_pdfs import MergePdfs, MergeRequest
 from application.use_cases.pdf_to_images import ImageExportRequest, PdfToImages
 from application.use_cases.protect_pdf import ProtectPdfUseCase, ProtectRequest
@@ -52,6 +57,7 @@ from domain.errors import (
 )
 from domain.images import DEFAULT_JPG_QUALITY, ImageExportOptions, ImageFormat
 from domain.markdown import MarkdownOptions
+from domain.markdown_to_pdf import MarkdownToPdfOptions
 from domain.ocr_selection import OcrFallback, OcrMode, OperationKind
 from domain.operations import build_delete_plan, build_extract_plan, build_split_plan
 from domain.page_range import parse_page_ranges
@@ -132,6 +138,8 @@ class UseCases(Protocol):
     @property
     def images_to_pdf(self) -> ImagesToPdf: ...
     @property
+    def markdown_to_pdf(self) -> MarkdownToPdf: ...
+    @property
     def compress(self) -> CompressPdfUseCase: ...
     @property
     def protect(self) -> ProtectPdfUseCase: ...
@@ -162,6 +170,8 @@ class Dialogs(Protocol):
         self, source: Path, total_pages: int, current_pages: tuple[int, ...] | None = None
     ) -> tuple[bool, tuple[int, ...] | None]: ...
     def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None: ...
+    def pick_markdown_file(self) -> Path | None: ...
+    def markdown_to_pdf_options(self, source_name: str) -> MarkdownToPdfOptions | None: ...
     def word_options(
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> WordChoice | None: ...
@@ -729,6 +739,29 @@ class OperationController(QObject):
             )
         )
 
+    def from_markdown(self) -> None:
+        """Elige un ``.md``, pide tamaño y márgenes y crea un PDF nuevo. No necesita un PDF abierto."""
+        if self._current is not None:
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        source = self._dialogs.pick_markdown_file()
+        if source is None:
+            return
+        options = self._dialogs.markdown_to_pdf_options(source.name)
+        if options is None:
+            return
+        destination = self._ask_pdf_destination(source.with_suffix(_PDF))
+        if destination is None:
+            return
+        use_case = self._cases.markdown_to_pdf
+        self._start(
+            _Pending(
+                OperationKind.FROM_MARKDOWN,
+                MarkdownToPdfRequest(source=source, destination=destination, options=options),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
     def compress(self) -> None:
         """Pide el nivel, el destino (``<nombre>_comprimido.pdf``) y comprime en segundo plano."""
         source = self._window.document_path
@@ -1065,7 +1098,18 @@ class OperationController(QObject):
     def _show_success(self, result: object) -> None:
         self._release_ui()
         extra = (ResultNotice.PROTECTION_NOT_KEPT,) if self._unprotected_copy else ()
-        if isinstance(result, OperationResult):
+        if isinstance(result, MarkdownToPdfOutcome):
+            text = strings_es.MarkdownToPdfDialog
+            skipped = result.skipped_images
+            summary = (
+                None
+                if skipped < 1
+                else text.SKIPPED_IMAGES_ONE
+                if skipped == 1
+                else text.SKIPPED_IMAGES_MANY.format(count=skipped)
+            )
+            self._window.show_result(result.result.outputs, result.result.notices, summary)
+        elif isinstance(result, OperationResult):
             notices = tuple(dict.fromkeys((*result.notices, *extra)))  # sin avisos repetidos
             self._window.show_result(result.outputs, notices)
         elif isinstance(result, CompressionResult):

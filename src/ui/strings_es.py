@@ -105,6 +105,10 @@ class Ribbon:
     TO_MARKDOWN: Final = ToolText(
         "PDF a Markdown", "Convierte el PDF en un archivo de texto Markdown (.md)"
     )
+    MARKDOWN: Final = ToolText("Markdown", "Convierte un PDF a Markdown o un archivo Markdown a PDF")
+    FROM_MARKDOWN: Final = ToolText(
+        "Markdown a PDF", "Crea un PDF a partir de un archivo Markdown (.md), sin internet"
+    )
     MAKE_SEARCHABLE: Final = ToolText(
         "Detectar texto\n(escaneados)",  # 2 líneas en la cinta; el diálogo usa una sola
         "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF",
@@ -152,10 +156,37 @@ class Ribbon:
         CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL, MERGE_PAGES,
         SPLIT, EXTRACT, DELETE, INSERT_PAGES, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
-        TO_WORD, TO_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
+        TO_WORD, MARKDOWN, TO_MARKDOWN, FROM_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
     )  # fmt: skip
+
+class MarkdownToPdfDialog:
+    """Diálogo corto «Markdown a PDF»: tamaño de página y márgenes."""
+
+    TITLE: Final = "Markdown a PDF"
+    FILE_LABEL: Final = "Archivo:"
+    PAGE_SIZE_LABEL: Final = "Tamaño de página:"
+    PAGE_SIZE_A4: Final = "A4"
+    PAGE_SIZE_LETTER: Final = "Carta"
+    MARGINS_LABEL: Final = "Márgenes:"
+    MARGINS_NARROW: Final = "Estrecho"
+    MARGINS_NORMAL: Final = "Normal"
+    MARGINS_WIDE: Final = "Amplio"
+    OFFLINE_NOTE: Final = (
+        "La conversión se hace en tu equipo, sin internet. "
+        "Las imágenes de internet se omiten por seguridad."
+    )
+    CONVERT: Final = "Convertir a PDF"
+    SKIPPED_IMAGES_ONE: Final = (
+        "Se omitió 1 imagen porque era de internet o no se pudo usar. "
+        "En su lugar se escribió su texto alternativo."
+    )
+    SKIPPED_IMAGES_MANY: Final = (
+        "Se omitieron {count} imágenes porque eran de internet o no se pudieron usar. "
+        "En su lugar se escribió su texto alternativo."
+    )
+
 
 class Appearance:
     """Diálogo «Apariencia»: tema claro u oscuro y color de acento."""
@@ -967,6 +998,8 @@ class FileDialogs:
     SAVE_PDF_TITLE: Final = "Guardar PDF como"
     SAVE_WORD_TITLE: Final = "Guardar documento de Word como"
     MARKDOWN_FILTER: Final = "Markdown (*.md)"
+    MARKDOWN_SOURCE_FILTER: Final = "Archivos Markdown (*.md *.markdown)"
+    PICK_MARKDOWN_TITLE: Final = "Elegir el archivo Markdown"
     SAVE_MARKDOWN_TITLE: Final = "Guardar como Markdown"
     PICK_PDFS_TITLE: Final = "Agregar PDFs"
     CHOOSE_FOLDER_TITLE: Final = "Elegir la carpeta donde guardar"

@@ -113,7 +113,7 @@ def test_ribbon_button_starts_the_markdown_flow(qtbot: QtBot) -> None:
     dialogs = _Dialogs(MarkdownChoice(OcrMode.AUTO))
     controller, window = _controller(qtbot, analyzer, converter, dialogs)
     window.bind_operations(controller)
-    window.convert_tab.to_markdown_button.click()
+    window.convert_tab.to_markdown_action.trigger()
     _wait_idle(qtbot, controller, lambda: bool(converter.requests))
     assert dialogs.markdown_calls == [(SOURCE, 12, ())]
 

@@ -25,6 +25,7 @@ from application.ports.feedback import FeedbackPort
 from application.ports.file_store import CleanupReport, FileStorePort
 from application.ports.image_converter import ImageConverterPort
 from application.ports.markdown_converter import MarkdownConverterPort
+from application.ports.markdown_to_pdf_converter import MarkdownToPdfConverter
 from application.ports.ocr_engine import OcrEnginePort
 from application.ports.page_cache import PageCachePort
 from application.ports.pdf_engine import PdfEnginePort
@@ -48,6 +49,7 @@ from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.images_to_pdf import ImagesToPdf
 from application.use_cases.insert_pages import InsertPages
 from application.use_cases.make_searchable import MakeSearchablePdf
+from application.use_cases.markdown_to_pdf import MarkdownToPdf
 from application.use_cases.merge_pdfs import MergePdfs
 from application.use_cases.pdf_to_images import PdfToImages
 from application.use_cases.protect_pdf import ProtectPdfUseCase
@@ -75,6 +77,7 @@ from infrastructure.files.atomic_file_store import AtomicFileStore
 from infrastructure.files.bounded_pdf_search import BoundedPdfSearch
 from infrastructure.files.json_recent_files import RECENT_FILE_NAME, JsonRecentFilesStore
 from infrastructure.markdown.pymupdf_markdown_adapter import PyMuPdfMarkdownAdapter
+from infrastructure.markdown.pymupdf_md_to_pdf_adapter import PyMuPdfMarkdownToPdfAdapter
 from infrastructure.images.pillow_adapter import PillowAdapter
 from infrastructure.logging_setup import configure_logging
 from infrastructure.ocr.tesseract_adapter import TesseractOcrAdapter
@@ -110,6 +113,7 @@ class AppContainer:
     ocr_engine: OcrEnginePort
     docx_converter: DocxConverterPort
     markdown_converter: MarkdownConverterPort
+    markdown_to_pdf_converter: MarkdownToPdfConverter
     image_converter: ImageConverterPort
     feedback: FeedbackPort
 
@@ -141,6 +145,7 @@ class AppContainer:
     find_target_strength: FindTargetStrengthUseCase
     convert_to_word: ConvertToWord
     convert_to_markdown: ConvertToMarkdown
+    markdown_to_pdf: MarkdownToPdf
     analyze_scanned_pages: AnalyzeScannedPages
     make_searchable: MakeSearchablePdf
     pdf_to_images: PdfToImages
@@ -223,6 +228,7 @@ def build_container(
     ocr = TesseractOcrAdapter(config, runner, clock, sleeper, files)
     docx = Pdf2DocxAdapter(passwords=session_passwords)
     markdown = PyMuPdfMarkdownAdapter(passwords=session_passwords)
+    markdown_to_pdf = PyMuPdfMarkdownToPdfAdapter(config)
     images = PillowAdapter(engine, config.max_image_pixels)
     # Con un correo válido en config.json se usa `mailto:`; si no, la página de GitHub Issues.
     feedback: FeedbackPort = (
@@ -246,6 +252,7 @@ def build_container(
         ocr_engine=ocr,
         docx_converter=docx,
         markdown_converter=markdown,
+        markdown_to_pdf_converter=markdown_to_pdf,
         image_converter=images,
         feedback=feedback,
         page_cache=LruPageCache(config.page_cache_size),
@@ -273,6 +280,7 @@ def build_container(
         find_target_strength=FindTargetStrengthUseCase(validator, files, estimate_compression),
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),
         convert_to_markdown=ConvertToMarkdown(validator, engine, ocr, markdown, files, config),
+        markdown_to_pdf=MarkdownToPdf(markdown_to_pdf, files, config),
         analyze_scanned_pages=AnalyzeScannedPages(validator, engine, config),
         make_searchable=MakeSearchablePdf(validator, engine, ocr, files, config),
         pdf_to_images=PdfToImages(validator, engine, images, files, config),

@@ -25,6 +25,7 @@ from domain.config import (
     AppConfig,
 )
 from domain.images import ImageExportOptions
+from domain.markdown_to_pdf import MarkdownToPdfOptions
 from domain.ocr_selection import OcrFallback, OperationKind
 from domain.page_numbers import PageNumberOptions
 from domain.security import Password, ProtectPdfOptions
@@ -43,6 +44,7 @@ from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
 from ui.dialogs.page_numbers_dialog import PageNumbersDialog
 from ui.dialogs.markdown_choice import MarkdownChoice
 from ui.dialogs.markdown_options_dialog import MarkdownOptionsDialog
+from ui.dialogs.markdown_to_pdf_dialog import MarkdownToPdfDialog
 from ui.dialogs.password_dialogs import PasswordVerifier, UnlockPdfDialog
 from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
@@ -172,6 +174,22 @@ class QtDialogs:
             strings_es.FileDialogs.PDF_FILTER,
         )
         return [Path(name) for name in selected]
+
+    def pick_markdown_file(self) -> Path | None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self._parent,
+            strings_es.FileDialogs.PICK_MARKDOWN_TITLE,
+            "",
+            strings_es.FileDialogs.MARKDOWN_SOURCE_FILTER,
+        )
+        return Path(selected) if selected else None
+
+    def markdown_to_pdf_options(self, source_name: str) -> MarkdownToPdfOptions | None:
+        dialog = MarkdownToPdfDialog(source_name, self._parent)
+        try:
+            return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
 
     def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None:
         dialog = ImagesToPdfDialog(
