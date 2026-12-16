@@ -96,6 +96,7 @@ _COPIES_OF_OPEN_DOCUMENT: Final = frozenset(
         OperationKind.ROTATE,
         OperationKind.TO_WORD,
         OperationKind.TO_MARKDOWN,
+        OperationKind.TO_EPUB,
         OperationKind.MAKE_SEARCHABLE,
         OperationKind.TO_IMAGES,
         OperationKind.COMPRESS,

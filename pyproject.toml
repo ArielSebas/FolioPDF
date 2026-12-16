@@ -65,6 +65,7 @@ module = [
     "infrastructure.markdown.pymupdf_markdown_adapter",
     "infrastructure.markdown.pymupdf_md_to_pdf_adapter",
     "infrastructure.epub.pymupdf_epub_to_pdf_adapter",
+    "infrastructure.epub.pymupdf_epub_adapter",
     "infrastructure.images.pillow_adapter",
 ]
 disallow_untyped_calls = false

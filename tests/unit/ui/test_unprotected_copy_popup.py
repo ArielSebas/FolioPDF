@@ -160,9 +160,15 @@ WITH_POPUP: dict[str, tuple[Callable[[OperationController], None], str]] = {
 
 
 def test_the_popup_covers_exactly_the_twelve_copy_operations() -> None:
+    from domain.ocr_selection import OperationKind
     from ui.operation_controller import _COPIES_OF_OPEN_DOCUMENT
 
-    assert len(WITH_POPUP) == len(_COPIES_OF_OPEN_DOCUMENT) == 12
+    # PDF a EPUB ya está registrado como copia del PDF abierto, pero su flujo en el controlador
+    # llega con la interfaz (Paso 3.5): hasta entonces no hay nada que ejecutar aquí. Al añadirlo,
+    # se quita de ``PENDING_FLOW`` y se agrega su ejecutor a ``WITH_POPUP``.
+    pending_flow = frozenset({OperationKind.TO_EPUB})
+    assert pending_flow <= _COPIES_OF_OPEN_DOCUMENT
+    assert len(WITH_POPUP) == len(_COPIES_OF_OPEN_DOCUMENT - pending_flow) == 12
 
 
 def settle(qtbot: QtBot, controller: OperationController) -> None:

@@ -105,6 +105,7 @@ COPY_KINDS = (
     OperationKind.ROTATE,
     OperationKind.TO_WORD,
     OperationKind.TO_MARKDOWN,
+    OperationKind.TO_EPUB,
     OperationKind.MAKE_SEARCHABLE,
     OperationKind.TO_IMAGES,
     OperationKind.COMPRESS,
