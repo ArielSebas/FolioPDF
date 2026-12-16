@@ -118,6 +118,7 @@ NOT_COPIES = (
     OperationKind.MERGE,  # no parte de un PDF abierto: Unir rechaza los cifrados
     OperationKind.FROM_IMAGES,  # no parte de un PDF
     OperationKind.FROM_MARKDOWN,  # no parte de un PDF
+    OperationKind.FROM_EPUB,  # no parte de un PDF
 )
 
 

@@ -44,6 +44,8 @@ class ErrorCode(StrEnum):
     FILE_EMPTY = "FILE_EMPTY"
     NOT_A_PDF = "NOT_A_PDF"
     NOT_A_TEXT_FILE = "NOT_A_TEXT_FILE"
+    INVALID_EPUB = "INVALID_EPUB"
+    EPUB_DRM_PROTECTED = "EPUB_DRM_PROTECTED"
     PASSWORD_PROTECTED = "PASSWORD_PROTECTED"
     MERGE_ENCRYPTED_NOT_ALLOWED = "MERGE_ENCRYPTED_NOT_ALLOWED"
     INSERT_ENCRYPTED_NOT_ALLOWED = "INSERT_ENCRYPTED_NOT_ALLOWED"
@@ -192,6 +194,22 @@ class NotATextFileError(DomainError):
     def __init__(self, name: str) -> None:
         self.name = name
         super().__init__(ErrorCode.NOT_A_TEXT_FILE, {"name": name})
+
+
+class InvalidEpubError(DomainError):
+    """El archivo no es un EPUB válido: no es un ZIP, falta su estructura o está dañado."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.INVALID_EPUB, {"name": name})
+
+
+class EpubDrmProtectedError(DomainError):
+    """El EPUB tiene protección anticopia (DRM): su contenido está cifrado y no se puede leer."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(ErrorCode.EPUB_DRM_PROTECTED, {"name": name})
 
 
 class PasswordProtectedError(DomainError):

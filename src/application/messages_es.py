@@ -10,6 +10,7 @@ from typing import Final
 
 from application.ports.feedback import DeliveryStatus
 from application.use_cases.common import ResultNotice
+from domain.epub_to_pdf import LIMIT_KIND_EPUB_CONTENT
 from domain.errors import ErrorCode, ErrorParams, FolioError
 from application.input_problems import InputProblemsError
 from domain.file_policy import LIMIT_KIND_PAGES, LIMIT_KIND_SIZE, InputProblem
@@ -169,6 +170,20 @@ def _not_a_text_file(params: ErrorParams) -> str:
     )
 
 
+def _invalid_epub(params: ErrorParams) -> str:
+    return (
+        f"{_quoted(params)} no es un libro EPUB válido o está dañado. "
+        "Descárgalo de nuevo o elige otro archivo."
+    )
+
+
+def _epub_drm_protected(params: ErrorParams) -> str:
+    return (
+        f"{_quoted(params)} tiene protección anticopia (DRM) y no se puede convertir. "
+        "Usa una copia del libro sin DRM."
+    )
+
+
 def _password_protected(params: ErrorParams) -> str:
     return (
         f"{_quoted(params)} está protegido con contraseña. "
@@ -212,6 +227,8 @@ def _limit_exceeded(params: ErrorParams) -> str:
     who = _quoted(params)
     if kind == LIMIT_KIND_SIZE and limit is not None:
         return f"{who} supera el tamaño máximo permitido de {format_size(limit)}. Elige un archivo más pequeño."
+    if kind == LIMIT_KIND_EPUB_CONTENT:
+        return f"{who} contiene demasiados archivos o datos para abrirlo de forma segura. Elige otro archivo."
     if kind == LIMIT_KIND_PAGES and limit is not None:
         return f"{who} supera el máximo de {limit} páginas. Divide el documento o elige otro."
     return f"{who} supera el límite permitido. Elige otro archivo."
@@ -365,6 +382,8 @@ _BUILDERS: Final[dict[ErrorCode, _Builder]] = {
     ErrorCode.FILE_EMPTY: _file_empty,
     ErrorCode.NOT_A_PDF: _not_a_pdf,
     ErrorCode.NOT_A_TEXT_FILE: _not_a_text_file,
+    ErrorCode.INVALID_EPUB: _invalid_epub,
+    ErrorCode.EPUB_DRM_PROTECTED: _epub_drm_protected,
     ErrorCode.PASSWORD_PROTECTED: _password_protected,
     ErrorCode.MERGE_ENCRYPTED_NOT_ALLOWED: _merge_encrypted,
     ErrorCode.INSERT_ENCRYPTED_NOT_ALLOWED: _insert_encrypted,
