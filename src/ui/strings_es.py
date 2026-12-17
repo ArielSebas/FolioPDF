@@ -109,6 +109,13 @@ class Ribbon:
     FROM_MARKDOWN: Final = ToolText(
         "Markdown a PDF", "Crea un PDF a partir de un archivo Markdown (.md), sin internet"
     )
+    EPUB: Final = ToolText("EPUB", "Convierte un PDF en libro EPUB o un libro EPUB en PDF")
+    TO_EPUB: Final = ToolText(
+        "PDF a EPUB", "Convierte el PDF en un libro EPUB para leer en un lector electrónico"
+    )
+    FROM_EPUB: Final = ToolText(
+        "EPUB a PDF", "Crea un PDF a partir de un libro EPUB, sin internet"
+    )
     MAKE_SEARCHABLE: Final = ToolText(
         "Detectar texto\n(escaneados)",  # 2 líneas en la cinta; el diálogo usa una sola
         "Agrega texto copiable y buscable a páginas escaneadas sin cambiar el PDF",
@@ -156,7 +163,7 @@ class Ribbon:
         CHANGE_PDF, PREVIOUS_PAGE, NEXT_PAGE, ZOOM_IN, ZOOM_OUT, FIT_WIDTH, RECENT, SEARCH, PRINT,
         MERGE, ADD_FILES, REMOVE_FILE, REMOVE_ALL, MERGE_PAGES,
         SPLIT, EXTRACT, DELETE, INSERT_PAGES, ROTATE, SAVE_ROTATION, DISCARD_PREVIEW,
-        TO_WORD, MARKDOWN, TO_MARKDOWN, FROM_MARKDOWN, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
+        TO_WORD, MARKDOWN, TO_MARKDOWN, FROM_MARKDOWN, EPUB, TO_EPUB, FROM_EPUB, MAKE_SEARCHABLE, TO_IMAGES, FROM_IMAGES,
         COMPRESS, PROTECT, UNLOCK, NUMBER_PAGES, WATERMARK,
         FEEDBACK,
     )  # fmt: skip
@@ -186,6 +193,29 @@ class MarkdownToPdfDialog:
         "Se omitieron {count} imágenes porque eran de internet o no se pudieron usar. "
         "En su lugar se escribió su texto alternativo."
     )
+
+
+class EpubToPdfDialog:
+    """Diálogo corto «EPUB a PDF»: tamaño de página y tamaño de letra."""
+
+    TITLE: Final = "EPUB a PDF"
+    FILE_LABEL: Final = "Libro:"
+    PAGE_SIZE_LABEL: Final = "Tamaño de página:"
+    PAGE_SIZE_A4: Final = "A4"
+    PAGE_SIZE_LETTER: Final = "Carta"
+    FONT_SIZE_LABEL: Final = "Tamaño de letra:"
+    FONT_SMALL: Final = "Pequeña"
+    FONT_NORMAL: Final = "Normal"
+    FONT_LARGE: Final = "Grande"
+    OFFLINE_NOTE: Final = (
+        "La conversión se hace en tu equipo, sin internet. "
+        "Los libros con protección anticopia (DRM) no se pueden convertir."
+    )
+    CONVERT: Final = "Convertir a PDF"
+    SUMMARY_PAGES_ONE: Final = "Se creó 1 página."
+    SUMMARY_PAGES_MANY: Final = "Se crearon {count} páginas."
+    SUMMARY_TOC_ONE: Final = "Se conservó el índice del libro (1 entrada)."
+    SUMMARY_TOC_MANY: Final = "Se conservó el índice del libro ({count} entradas)."
 
 
 class Appearance:
@@ -610,6 +640,54 @@ class MarkdownDialog:
     CONVERT: Final = "Convertir"
 
 
+class EpubDialog:
+    """Diálogo «PDF a EPUB». Mismos textos que ``MarkdownDialog`` para el rango y el OCR (el
+    selector de páginas escaneadas los lee por nombre), más capítulos, título y autor."""
+
+    TITLE: Final = "PDF a EPUB"
+    ANALYZING: Final = "Buscando páginas escaneadas…"
+    RANGE_LABEL: Final = "Páginas (vacío = todas):"
+    SCANNED_INTRO_ONE: Final = (
+        "Este PDF tiene 1 página escaneada (es una imagen). "
+        "Sin reconocer su texto, no aportará nada al libro."
+    )
+    SCANNED_INTRO: Final = (
+        "Este PDF tiene {count} páginas escaneadas (son imágenes). "
+        "Sin reconocer su texto, no aportarán nada al libro."
+    )
+    OPTION_OCR: Final = ToolText(
+        "Reconocer su texto con OCR",
+        "Lee el texto de las páginas escaneadas para incluirlo en el libro.",
+    )
+    OPTION_SKIP: Final = ToolText(
+        "Omitir las páginas escaneadas (sin texto)",
+        "Las páginas escaneadas no aportan texto al libro. Es lo más rápido.",
+    )
+    PICKER_HINT: Final = MarkdownDialog.PICKER_HINT
+    PICKER_COUNT: Final = MarkdownDialog.PICKER_COUNT
+    PICKER_EMPTY: Final = MarkdownDialog.PICKER_EMPTY
+    MARK_ALL: Final = MarkdownDialog.MARK_ALL
+    UNMARK_ALL: Final = MarkdownDialog.UNMARK_ALL
+    PICKER_CAPTION: Final = MarkdownDialog.PICKER_CAPTION
+    PICKER_ITEM_TOOLTIP: Final = MarkdownDialog.PICKER_ITEM_TOOLTIP
+    ADVANCED: Final = MarkdownDialog.ADVANCED
+    FORCE_OCR: Final = MarkdownDialog.FORCE_OCR
+    FORCE_OCR_NOTE: Final = MarkdownDialog.FORCE_OCR_NOTE
+    CHAPTERS: Final = ToolText(
+        "Dividir en capítulos por encabezados",
+        "Crea un capítulo nuevo en cada título principal del documento.",
+    )
+    TITLE_LABEL: Final = "Título (opcional):"
+    TITLE_PLACEHOLDER: Final = "Vacío: el del PDF o el nombre del archivo"
+    AUTHOR_LABEL: Final = "Autor (opcional):"
+    AUTHOR_PLACEHOLDER: Final = "Vacío: el del PDF"
+    NOTE: Final = (
+        "Las páginas escaneadas, las tablas y los diseños complejos se adaptan a un texto "
+        "de lectura sencillo. Revisa el libro al terminar."
+    )
+    CONVERT: Final = "Convertir a EPUB"
+
+
 class PagePicker:
     """Selector visual de páginas (cuadrícula de miniaturas) junto al campo «Páginas»."""
     HINT: Final = "Haz clic en las páginas que quieras. Con Shift + clic marcas un rango."
@@ -1000,6 +1078,10 @@ class FileDialogs:
     MARKDOWN_FILTER: Final = "Markdown (*.md)"
     MARKDOWN_SOURCE_FILTER: Final = "Archivos Markdown (*.md *.markdown)"
     PICK_MARKDOWN_TITLE: Final = "Elegir el archivo Markdown"
+    EPUB_FILTER: Final = "Libro EPUB (*.epub)"
+    EPUB_SOURCE_FILTER: Final = "Libros EPUB (*.epub)"
+    SAVE_EPUB_TITLE: Final = "Guardar como libro EPUB"
+    PICK_EPUB_TITLE: Final = "Elegir el libro EPUB"
     SAVE_MARKDOWN_TITLE: Final = "Guardar como Markdown"
     PICK_PDFS_TITLE: Final = "Agregar PDFs"
     CHOOSE_FOLDER_TITLE: Final = "Elegir la carpeta donde guardar"

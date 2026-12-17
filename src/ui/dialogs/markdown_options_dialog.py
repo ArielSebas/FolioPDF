@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
@@ -44,7 +45,11 @@ SCREEN_MARGIN_PX = 80
 class MarkdownOptionsDialog(QDialog):
     """``scanned_pages`` son los índices base 0 de las páginas escaneadas de todo el documento
     (vacío = ninguna: no se muestra el selector). ``engine`` y ``source`` sirven para las
-    miniaturas; sin ellos el selector funciona igual, con marcadores grises."""
+    miniaturas; sin ellos el selector funciona igual, con marcadores grises.
+
+    ``texts`` es el grupo de textos de ``strings_es`` (por defecto ``MarkdownDialog``): ``PDF a
+    EPUB`` reutiliza este diálogo con los suyos. ``show_page_breaks=False`` quita la casilla de
+    separar páginas con una línea, que solo tiene sentido en Markdown."""
 
     def __init__(
         self,
@@ -56,9 +61,11 @@ class MarkdownOptionsDialog(QDialog):
         initial_pages: Sequence[int] = (),
         catalog: MessageCatalog | None = None,
         parent: QWidget | None = None,
+        texts: Any = None,
+        show_page_breaks: bool = True,
     ) -> None:
         super().__init__(parent)
-        text = strings_es.MarkdownDialog
+        text = texts if texts is not None else strings_es.MarkdownDialog
         self._total = total_pages
         self._scanned = sorted(set(scanned_pages))
         self._catalog = catalog if catalog is not None else MessageCatalog()
@@ -67,6 +74,7 @@ class MarkdownOptionsDialog(QDialog):
         self.setMinimumWidth(520)
 
         layout = QVBoxLayout(self)
+        self.root_layout = layout
 
         layout.addWidget(QLabel(text.RANGE_LABEL))
         self.range_edit = QLineEdit()
@@ -89,10 +97,12 @@ class MarkdownOptionsDialog(QDialog):
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
 
-        self.page_breaks_check = QCheckBox(text.PAGE_BREAKS.label)
-        self.page_breaks_check.setToolTip(text.PAGE_BREAKS.tooltip)
-        self.page_breaks_check.setChecked(False)
-        layout.addWidget(self.page_breaks_check)
+        self.page_breaks_check: QCheckBox | None = None
+        if show_page_breaks:
+            self.page_breaks_check = QCheckBox(text.PAGE_BREAKS.label)
+            self.page_breaks_check.setToolTip(text.PAGE_BREAKS.tooltip)
+            self.page_breaks_check.setChecked(False)
+            layout.addWidget(self.page_breaks_check)
 
         self.ocr_radio: QRadioButton | None = None
         self.skip_radio: QRadioButton | None = None
@@ -167,7 +177,7 @@ class MarkdownOptionsDialog(QDialog):
 
     @property
     def include_page_breaks(self) -> bool:
-        return self.page_breaks_check.isChecked()
+        return self.page_breaks_check is not None and self.page_breaks_check.isChecked()
 
     @property
     def ocr_mode(self) -> OcrMode:

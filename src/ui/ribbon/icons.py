@@ -153,6 +153,14 @@ def _markdown(p: QPainter, ink: QColor, accent: QColor) -> None:
     _poly(p, (10.5, 21), (10.5, 11), (16, 17), (21.5, 11), (21.5, 21))
 
 
+def _epub(p: QPainter, ink: QColor, accent: QColor) -> None:
+    """Hoja con un libro abierto: el libro electrónico."""
+    _page(p, ink)
+    p.setPen(_pen(accent, 1.8))
+    _poly(p, (16, 22), (10.5, 20.5), (10.5, 11), (16, 12.5), (16, 22))
+    _poly(p, (16, 22), (21.5, 20.5), (21.5, 11), (16, 12.5))
+
+
 def _searchable(p: QPainter, ink: QColor, accent: QColor) -> None:
     _page(p, ink, 5, 4, 16, 24)
     p.setPen(_pen(ink))
@@ -397,6 +405,7 @@ _DRAWERS: Final[dict[str, _Drawer]] = {
     "rotate": _rotate,
     "word": _word,
     "markdown": _markdown,
+    "epub": _epub,
     "searchable": _searchable,
     "to_images": _to_images,
     "from_images": _from_images,

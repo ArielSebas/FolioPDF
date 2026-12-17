@@ -26,9 +26,11 @@ from application.use_cases.analyze_scanned_pages import (
 )
 from application.use_cases.common import OperationResult, ResultNotice, range_errors_with_total
 from application.use_cases.compress_pdf import CompressPdfUseCase, CompressRequest
+from application.use_cases.convert_to_epub import ConvertToEpub, EpubRequest
 from application.use_cases.convert_to_markdown import ConvertToMarkdown, MarkdownRequest
 from application.use_cases.convert_to_word import ConvertToWord, WordRequest
 from application.use_cases.delete_pages import DeletePages
+from application.use_cases.epub_to_pdf import EpubToPdf, EpubToPdfOutcome, EpubToPdfRequest
 from application.use_cases.extract_pages import ExtractPages, PageSelectionRequest
 from application.use_cases.images_to_pdf import ImagesToPdf, ImagesToPdfRequest
 from application.use_cases.insert_pages import InsertPages, InsertPagesRequest
@@ -47,6 +49,7 @@ from application.use_cases.split_pdf import SplitPdf, SplitRequest
 from application.use_cases.unlock_pdf import PdfProtection, UnlockPdfUseCase, UnlockRequest
 from application.use_cases.validate_input import ValidateInputFile
 from domain.compression import CompressionResult
+from domain.epub_to_pdf import EpubToPdfOptions
 from domain.errors import (
     EncryptedMergeNotAllowedError,
     ErrorCode,
@@ -69,6 +72,7 @@ from ui import strings_es
 from ui.compression_text import compression_summary
 from ui.dialogs.compress_choice import CompressChoice
 from ui.dialogs.conflict_dialog import ConflictChoice, LockedChoice
+from ui.dialogs.epub_choice import EpubChoice
 from ui.dialogs.insert_choice import InsertPagesChoice
 from ui.dialogs.password_dialogs import PasswordVerifier
 from ui.dialogs.markdown_choice import MarkdownChoice
@@ -85,6 +89,7 @@ from ui.workers.qt_operation_runner import OperationBusyError, OperationHandle, 
 _PDF: Final = ".pdf"
 _DOCX: Final = ".docx"
 _MARKDOWN: Final = ".md"
+_EPUB: Final = ".epub"
 _OCR_ERROR_CODES: Final = frozenset(
     {ErrorCode.OCR_UNAVAILABLE, ErrorCode.OCR_FAILED, ErrorCode.SEARCHABLE_NEEDS_OCR}
 )
@@ -131,6 +136,10 @@ class UseCases(Protocol):
     @property
     def convert_to_markdown(self) -> ConvertToMarkdown: ...
     @property
+    def convert_to_epub(self) -> ConvertToEpub: ...
+    @property
+    def epub_to_pdf(self) -> EpubToPdf: ...
+    @property
     def analyze_scanned_pages(self) -> AnalyzeScannedPages: ...
     @property
     def make_searchable(self) -> MakeSearchablePdf: ...
@@ -173,6 +182,11 @@ class Dialogs(Protocol):
     def images_for_pdf(self, preselected: list[Path]) -> list[Path] | None: ...
     def pick_markdown_file(self) -> Path | None: ...
     def markdown_to_pdf_options(self, source_name: str) -> MarkdownToPdfOptions | None: ...
+    def pick_epub_file(self) -> Path | None: ...
+    def epub_to_pdf_options(self, source_name: str) -> EpubToPdfOptions | None: ...
+    def epub_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> EpubChoice | None: ...
     def word_options(
         self, source: Path, total_pages: int, scanned_pages: Sequence[int]
     ) -> WordChoice | None: ...
@@ -208,6 +222,17 @@ class Dialogs(Protocol):
 def suggest_destination(source: Path, label: str, extension: str = _PDF) -> Path:
     """``<nombre> (<etiqueta>).<ext>`` junto al origen."""
     return source.with_name(f"{source.stem} ({label}){extension}")
+
+
+def _epub_to_pdf_summary(pages: int, toc_entries: int) -> str:
+    """Resumen de «EPUB a PDF»: páginas creadas e índice conservado (si lo había)."""
+    text = strings_es.EpubToPdfDialog
+    parts = [text.SUMMARY_PAGES_ONE if pages == 1 else text.SUMMARY_PAGES_MANY.format(count=pages)]
+    if toc_entries == 1:
+        parts.append(text.SUMMARY_TOC_ONE)
+    elif toc_entries > 1:
+        parts.append(text.SUMMARY_TOC_MANY.format(count=toc_entries))
+    return " ".join(parts)
 
 
 def split_range_texts(text: str) -> list[str]:
@@ -629,6 +654,63 @@ class OperationController(QObject):
                     skip_ocr_pages=choice.skip_ocr_pages,
                     options=MarkdownOptions(include_page_breaks=choice.include_page_breaks),
                 ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def to_epub(self) -> None:
+        """Mismo flujo en dos pasos que Markdown: análisis de escaneadas y luego el diálogo. El
+        análisis ya espera a que no haya otra operación y pide el aviso de copia sin contraseña."""
+        self._analyze_scanned_then(strings_es.EpubDialog.ANALYZING, self._ask_epub_options)
+
+    def _ask_epub_options(self, source: Path, analysis: ScanAnalysis) -> None:
+        choice = self._dialogs.epub_options(source, analysis.page_count, analysis.scanned_pages)
+        if choice is None:
+            return
+        destination = self._ask_destination(
+            strings_es.FileDialogs.SAVE_EPUB_TITLE,
+            source.with_suffix(_EPUB),
+            strings_es.FileDialogs.EPUB_FILTER,
+            _EPUB,
+        )
+        if destination is None:
+            return
+        use_case = self._cases.convert_to_epub
+        self._start(
+            _Pending(
+                OperationKind.TO_EPUB,
+                EpubRequest(
+                    source=source,
+                    destination=destination,
+                    range_text=choice.range_text,
+                    mode=choice.mode,
+                    skip_ocr_pages=choice.skip_ocr_pages,
+                    options=choice.options,
+                ),
+                lambda request, progress, token: use_case.execute(request, progress, token),
+            )
+        )
+
+    def from_epub(self) -> None:
+        """Elige un ``.epub``, pide tamaño de página y de letra y crea un PDF nuevo. No necesita
+        un PDF abierto."""
+        if self._current is not None:
+            self._dialogs.message(strings_es.Dialogs.OPERATION_BUSY)
+            return
+        source = self._dialogs.pick_epub_file()
+        if source is None:
+            return
+        options = self._dialogs.epub_to_pdf_options(source.name)
+        if options is None:
+            return
+        destination = self._ask_pdf_destination(source.with_suffix(_PDF))
+        if destination is None:
+            return
+        use_case = self._cases.epub_to_pdf
+        self._start(
+            _Pending(
+                OperationKind.FROM_EPUB,
+                EpubToPdfRequest(source=source, destination=destination, options=options),
                 lambda request, progress, token: use_case.execute(request, progress, token),
             )
         )
@@ -1099,7 +1181,13 @@ class OperationController(QObject):
     def _show_success(self, result: object) -> None:
         self._release_ui()
         extra = (ResultNotice.PROTECTION_NOT_KEPT,) if self._unprotected_copy else ()
-        if isinstance(result, MarkdownToPdfOutcome):
+        if isinstance(result, EpubToPdfOutcome):
+            self._window.show_result(
+                result.result.outputs,
+                result.result.notices,
+                _epub_to_pdf_summary(result.result.page_counts[0], result.toc_entries),
+            )
+        elif isinstance(result, MarkdownToPdfOutcome):
             text = strings_es.MarkdownToPdfDialog
             skipped = result.skipped_images
             summary = (
@@ -1211,6 +1299,9 @@ class OperationController(QObject):
         elif extension == _MARKDOWN:
             title = strings_es.FileDialogs.SAVE_MARKDOWN_TITLE
             file_filter = strings_es.FileDialogs.MARKDOWN_FILTER
+        elif extension == _EPUB:
+            title = strings_es.FileDialogs.SAVE_EPUB_TITLE
+            file_filter = strings_es.FileDialogs.EPUB_FILTER
         else:
             extension = _PDF
             title = strings_es.FileDialogs.SAVE_PDF_TITLE
@@ -1225,6 +1316,7 @@ class OperationController(QObject):
         if choice is OcrFallback.CONTINUE_WITHOUT_OCR and pending.kind in (
             OperationKind.TO_WORD,
             OperationKind.TO_MARKDOWN,
+            OperationKind.TO_EPUB,
         ):
             return pending.changed(mode=OcrMode.DISABLED, completed_without_ocr=True)
         return None

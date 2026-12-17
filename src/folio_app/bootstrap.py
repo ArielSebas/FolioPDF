@@ -24,6 +24,8 @@ from application.ports.docx_converter import DocxConverterPort
 from application.ports.feedback import FeedbackPort
 from application.ports.file_store import CleanupReport, FileStorePort
 from application.ports.image_converter import ImageConverterPort
+from application.ports.epub_converter import EpubConverterPort
+from application.ports.epub_to_pdf_converter import EpubToPdfConverterPort
 from application.ports.markdown_converter import MarkdownConverterPort
 from application.ports.markdown_to_pdf_converter import MarkdownToPdfConverter
 from application.ports.ocr_engine import OcrEnginePort
@@ -41,9 +43,11 @@ from application.use_cases.estimate_compression import (
     EstimatePdfCompressionUseCase,
     FindTargetStrengthUseCase,
 )
+from application.use_cases.convert_to_epub import ConvertToEpub
 from application.use_cases.convert_to_markdown import ConvertToMarkdown
 from application.use_cases.convert_to_word import ConvertToWord
 from application.use_cases.delete_pages import DeletePages
+from application.use_cases.epub_to_pdf import EpubToPdf
 from application.use_cases.extract_pages import ExtractPages
 from application.use_cases.find_moved_file import FindMovedFile
 from application.use_cases.images_to_pdf import ImagesToPdf
@@ -76,6 +80,8 @@ from infrastructure.feedback.mailto_adapter import MailtoFeedbackAdapter
 from infrastructure.files.atomic_file_store import AtomicFileStore
 from infrastructure.files.bounded_pdf_search import BoundedPdfSearch
 from infrastructure.files.json_recent_files import RECENT_FILE_NAME, JsonRecentFilesStore
+from infrastructure.epub.pymupdf_epub_adapter import PyMuPdfEpubAdapter
+from infrastructure.epub.pymupdf_epub_to_pdf_adapter import PyMuPdfEpubToPdfAdapter
 from infrastructure.markdown.pymupdf_markdown_adapter import PyMuPdfMarkdownAdapter
 from infrastructure.markdown.pymupdf_md_to_pdf_adapter import PyMuPdfMarkdownToPdfAdapter
 from infrastructure.images.pillow_adapter import PillowAdapter
@@ -114,6 +120,8 @@ class AppContainer:
     docx_converter: DocxConverterPort
     markdown_converter: MarkdownConverterPort
     markdown_to_pdf_converter: MarkdownToPdfConverter
+    epub_converter: EpubConverterPort
+    epub_to_pdf_converter: EpubToPdfConverterPort
     image_converter: ImageConverterPort
     feedback: FeedbackPort
 
@@ -146,6 +154,8 @@ class AppContainer:
     convert_to_word: ConvertToWord
     convert_to_markdown: ConvertToMarkdown
     markdown_to_pdf: MarkdownToPdf
+    convert_to_epub: ConvertToEpub
+    epub_to_pdf: EpubToPdf
     analyze_scanned_pages: AnalyzeScannedPages
     make_searchable: MakeSearchablePdf
     pdf_to_images: PdfToImages
@@ -229,6 +239,8 @@ def build_container(
     docx = Pdf2DocxAdapter(passwords=session_passwords)
     markdown = PyMuPdfMarkdownAdapter(passwords=session_passwords)
     markdown_to_pdf = PyMuPdfMarkdownToPdfAdapter(config)
+    epub = PyMuPdfEpubAdapter(markdown, passwords=session_passwords)
+    epub_to_pdf = PyMuPdfEpubToPdfAdapter(config)
     images = PillowAdapter(engine, config.max_image_pixels)
     # Con un correo válido en config.json se usa `mailto:`; si no, la página de GitHub Issues.
     feedback: FeedbackPort = (
@@ -253,6 +265,8 @@ def build_container(
         docx_converter=docx,
         markdown_converter=markdown,
         markdown_to_pdf_converter=markdown_to_pdf,
+        epub_converter=epub,
+        epub_to_pdf_converter=epub_to_pdf,
         image_converter=images,
         feedback=feedback,
         page_cache=LruPageCache(config.page_cache_size),
@@ -281,6 +295,8 @@ def build_container(
         convert_to_word=ConvertToWord(validator, engine, ocr, docx, files, config),
         convert_to_markdown=ConvertToMarkdown(validator, engine, ocr, markdown, files, config),
         markdown_to_pdf=MarkdownToPdf(markdown_to_pdf, files, config),
+        convert_to_epub=ConvertToEpub(validator, engine, ocr, epub, files, config),
+        epub_to_pdf=EpubToPdf(epub_to_pdf, files, config),
         analyze_scanned_pages=AnalyzeScannedPages(validator, engine, config),
         make_searchable=MakeSearchablePdf(validator, engine, ocr, files, config),
         pdf_to_images=PdfToImages(validator, engine, images, files, config),

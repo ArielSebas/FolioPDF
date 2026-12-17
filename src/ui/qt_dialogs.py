@@ -24,6 +24,7 @@ from domain.config import (
     DEFAULT_MAX_PAGES,
     AppConfig,
 )
+from domain.epub_to_pdf import EpubToPdfOptions
 from domain.images import ImageExportOptions
 from domain.markdown_to_pdf import MarkdownToPdfOptions
 from domain.ocr_selection import OcrFallback, OperationKind
@@ -44,7 +45,10 @@ from ui.dialogs.ocr_unavailable_dialog import OcrUnavailableDialog
 from ui.dialogs.page_numbers_dialog import PageNumbersDialog
 from ui.dialogs.markdown_choice import MarkdownChoice
 from ui.dialogs.markdown_options_dialog import MarkdownOptionsDialog
+from ui.dialogs.epub_choice import EpubChoice
+from ui.dialogs.epub_to_pdf_dialog import EpubToPdfDialog
 from ui.dialogs.markdown_to_pdf_dialog import MarkdownToPdfDialog
+from ui.dialogs.pdf_to_epub_dialog import PdfToEpubDialog
 from ui.dialogs.password_dialogs import PasswordVerifier, UnlockPdfDialog
 from ui.dialogs.protect_pdf_dialog import ProtectPdfDialog
 from ui.dialogs.range_preview_dialog import PreviewDecision, PreviewMode, RangePreviewDialog
@@ -188,6 +192,39 @@ class QtDialogs:
         dialog = MarkdownToPdfDialog(source_name, self._parent)
         try:
             return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def pick_epub_file(self) -> Path | None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self._parent,
+            strings_es.FileDialogs.PICK_EPUB_TITLE,
+            "",
+            strings_es.FileDialogs.EPUB_SOURCE_FILTER,
+        )
+        return Path(selected) if selected else None
+
+    def epub_to_pdf_options(self, source_name: str) -> EpubToPdfOptions | None:
+        dialog = EpubToPdfDialog(source_name, self._parent)
+        try:
+            return dialog.options() if dialog.exec() else None
+        finally:
+            _dispose(dialog)
+
+    def epub_options(
+        self, source: Path, total_pages: int, scanned_pages: Sequence[int]
+    ) -> EpubChoice | None:
+        dialog = PdfToEpubDialog(
+            total_pages,
+            scanned_pages,
+            engine=self._engine,
+            source=source,
+            initial_pages=self._initial_pages(),
+            catalog=self._catalog,
+            parent=self._parent,
+        )
+        try:
+            return dialog.epub_choice() if dialog.exec() else None
         finally:
             _dispose(dialog)
 
