@@ -2,7 +2,7 @@
 
 # FolioPDF
 
-Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias con PDF: ver (con tema claro u oscuro y lectura nocturna), buscar, imprimir, unir, cortar, convertir a Word o a Markdown, hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.3.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
+Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias para gestionar, organizar, procesar y convertir PDFs: ver (con tema claro u oscuro y lectura nocturna), buscar, imprimir, unir (con las páginas que elijas de cada archivo), cortar e insertar páginas, convertir a Word, a Markdown o a EPUB (y de Markdown o EPUB a PDF), hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.3.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
 
 ## Qué problema resuelve
 
@@ -20,9 +20,9 @@ Muchas personas en Windows se acostumbraron a una interfaz tipo Nitro PDF u Offi
 | Pestaña | Qué permite |
 | --- | --- |
 | **Inicio / Ver** | Visor fluido con zoom (deslizador y «Ajustar al ancho»), miniaturas, índice (marcadores) del documento, navegación por páginas y arrastrar y soltar. «Recientes» (menú con los últimos PDFs), «Buscar» con todas las coincidencias resaltadas y «Lectura nocturna» (`Ctrl+Shift+N`), que oscurece las páginas solo en pantalla. «Imprimir» (`Ctrl+P`) con vista previa por hojas: varias páginas por hoja (1, 2, 4 o 6), «Tamaño real (100 %)», doble cara si la impresora la admite y «Solo impares» o «Solo pares». El botón «Apariencia», junto a «?», elige tema claro, oscuro o «Seguir a Windows» y el color de acento. |
-| **Unir** | Unir varios PDFs con reordenamiento visual. Los PDFs con contraseña o con restricciones de permisos no se aceptan: hay que quitarles la contraseña antes. |
-| **Cortar y Organizar** | Dividir por rangos, extraer, eliminar y rotar páginas, con vista previa antes de guardar. |
-| **Convertir** | PDF a Word (.docx) y PDF a Markdown (.md) con detección de páginas escaneadas y OCR offline en español e inglés. «Detectar texto (escaneados)» crea un PDF buscable (OCR) y, antes de pedir opciones, muestra qué páginas son escaneadas. PDF a imágenes (PNG/JPG); imágenes a PDF. |
+| **Unir** | Unir varios PDFs con reordenamiento visual. Cada archivo de la lista tiene un botón «Páginas» para unir solo las que elijas (con el selector visual o escribiendo un rango). Los PDFs con contraseña o con restricciones de permisos no se aceptan: hay que quitarles la contraseña antes. |
+| **Cortar y Organizar** | Dividir por rangos, extraer, eliminar y rotar páginas, con vista previa antes de guardar. **Insertar páginas** en el PDF abierto (al principio, antes o después de una página, o al final) desde otro PDF (páginas puntuales), imágenes JPG o PNG, o el portapapeles (`Ctrl+V` con capturas o archivos copiados). Siempre se guarda una copia nueva y los PDFs externos con contraseña no se aceptan. |
+| **Convertir** | PDF a Word (.docx) y dos menús: **Markdown** (*PDF a Markdown* `.md` y *Markdown a PDF*) y **EPUB** (*PDF a EPUB* y *EPUB a PDF*, para leer en un lector electrónico). PDF a Word, a Markdown y a EPUB detectan las páginas escaneadas y usan OCR offline en español e inglés; *PDF a EPUB* divide el libro en capítulos por encabezados y avisa de que tablas y diseños complejos se adaptan a un texto de lectura sencillo. *Markdown a PDF* (A4 o Carta, tres márgenes) y *EPUB a PDF* (A4 o Carta, tres tamaños de letra, conserva el índice) no necesitan un PDF abierto, funcionan sin conexión y rechazan los libros con protección anticopia (DRM). «Detectar texto (escaneados)» crea un PDF buscable (OCR) y, antes de pedir opciones, muestra qué páginas son escaneadas. PDF a imágenes (PNG/JPG); imágenes a PDF. |
 | **Herramientas** | **Comprimir** sin conexión (tres niveles y «Personalizada» con deslizador), con peso estimado real y «Peso objetivo»; **Proteger** con contraseña (cifrado AES-256) y **Quitar contraseña**; **Numerar páginas** (posición, formato, tamaño, alcance y vista previa en vivo); **Marca de agua** de texto vectorial con vista previa. |
 
 Al terminar cada operación, un aviso ofrece «Abrir archivo» y «Abrir carpeta». Nunca se sobrescribe el original: se escribe en archivos temporales y se mueve al destino al final.
@@ -60,12 +60,16 @@ Las dependencias apuntan hacia adentro y `tools/check_layers.py` las verifica an
 ```
 src/
   domain/          Lógica pura: rangos de páginas, planes, política de detección de escaneados,
-                   reglas de impresión y de Markdown, tema y contraste WCAG, modelo de
+                   reglas de impresión y de Markdown, de Markdown a PDF (markdown_to_pdf.py)
+                   y de EPUB (epub_to_pdf.py, pdf_to_epub.py), tema y contraste WCAG, modelo de
                    sugerencias y errores. Sin PySide6, PyMuPDF ni sistema de archivos.
   application/     Casos de uso, puertos (PdfEnginePort, OcrEnginePort, DocxConverterPort,
-                   MarkdownConverterPort, ImageConverterPort, FeedbackPort, SystemThemePort,
+                   MarkdownConverterPort, MarkdownToPdfConverter, EpubToPdfConverterPort,
+                   EpubConverterPort, ImageConverterPort, FeedbackPort, SystemThemePort,
                    AppearanceStorePort) y catálogo de mensajes en español.
-  infrastructure/  Adaptadores: PyMuPDF (también para Markdown), Tesseract (subproceso sin
+  infrastructure/  Adaptadores: PyMuPDF (también para Markdown), PyMuPdfMarkdownToPdfAdapter
+                   (Markdown a PDF con markdown-it-py), PyMuPdfEpubToPdfAdapter y
+                   PyMuPdfEpubAdapter (EPUB a PDF y PDF a EPUB), Tesseract (subproceso sin
                    shell), pdf2docx, Pillow, tema de Windows, sugerencias por GitHub Issues o
                    mailto, archivos temporales y caché LRU.
   ui/              Interfaz PySide6 con cinta de opciones, visor con lazy rendering y
@@ -75,7 +79,7 @@ tests/
   unit/  property/  integration/
 ```
 
-Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2, NumPy (filtro de lectura nocturna) y Tesseract OCR portable (`tessdata_fast`, `spa+eng`).
+Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2, markdown-it-py (Markdown a PDF), NumPy (filtro de lectura nocturna) y Tesseract OCR portable (`tessdata_fast`, `spa+eng`).
 
 ## Pruebas y calidad
 
@@ -93,7 +97,8 @@ Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2
 - Una sola instancia a la vez mediante un candado de instancia.
 - Los enlaces que la app abre son constantes validadas (`https` y host `github.com`).
 - «Unir» rechaza todo PDF cifrado, con contraseña de apertura o solo con restricciones de permisos, aunque su contraseña esté recordada en la sesión. Lo rechaza al arrastrarlo o agregarlo y lo vuelve a comprobar al unir, para no quitarle la protección por accidente.
-- Con un PDF protegido abierto, las 11 herramientas que crean un archivo derivado (Dividir, Extraer, Eliminar, Guardar giro, PDF a Word, PDF a Markdown, Detectar texto, PDF a imágenes, Comprimir, Numerar páginas y Marca de agua) avisan antes de empezar que la copia no conservará la contraseña. Al terminar, el panel de resultado lo recuerda. «No volver a avisar» vale solo para ese documento y esa sesión.
+- Con un PDF protegido abierto, las 13 herramientas que crean un archivo derivado (Dividir, Extraer, Eliminar, Insertar páginas, Guardar giro, PDF a Word, PDF a Markdown, PDF a EPUB, Detectar texto, PDF a imágenes, Comprimir, Numerar páginas y Marca de agua) avisan antes de empezar que la copia no conservará la contraseña. Al terminar, el panel de resultado lo recuerda. «No volver a avisar» vale solo para ese documento y esa sesión.
+- «Markdown a PDF» y «EPUB a PDF» trabajan 100 % sin conexión: no cargan imágenes ni recursos remotos (`http`, `https`, `file:` ni rutas de red), no leen archivos fuera de la carpeta del `.md` (se bloquea `..`) y muestran como texto cualquier HTML escrito en el Markdown. Los EPUB con DRM, dañados o con rutas inseguras en su interior se rechazan antes de abrirlos.
 - Las contraseñas de los PDFs abiertos solo se guardan en memoria durante la sesión, nunca en disco ni en los registros.
 
 ## Compilar y ejecutar
