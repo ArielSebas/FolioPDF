@@ -42,6 +42,7 @@ def test_the_compressed_pdf_is_saved_without_clean_and_with_full_garbage_collect
     assert call["clean"] is False
     assert call["deflate"] is True and call["deflate_images"] is True and call["deflate_fonts"] is True
     assert call["use_objstms"] == 1
+    assert call["no_new_id"] is True
 
 
 def test_the_result_is_a_valid_lighter_pdf(env: RealEnv, saves: list[dict[str, Any]]) -> None:

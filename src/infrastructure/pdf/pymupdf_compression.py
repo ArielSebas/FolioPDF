@@ -128,6 +128,10 @@ def compress_document(
         # todas las páginas sin soltar el GIL, y en PDFs grandes congela la interfaz durante
         # segundos (también la barra de progreso de la estimación) para ahorrar casi nada, porque
         # ``garbage=4`` y la compresión de flujos ya hacen el trabajo que importa.
+        # ``no_new_id=True``: sin él, MuPDF genera un ``/ID`` aleatorio en cada guardado y, según
+        # sus bytes, lo escribe como ``<hex>`` (34 B) o ``(literal)`` (18-33 B). Esa diferencia de
+        # hasta 16 B entre pasadas se tomaría por compresión real (falso ``was_reduced``) en un PDF
+        # ya optimizado.
         doc.save(
             str(dest),
             garbage=4,
@@ -136,6 +140,7 @@ def compress_document(
             deflate_images=True,
             deflate_fonts=True,
             use_objstms=1,
+            no_new_id=True,
         )
         pages = int(doc.page_count)
     token.raise_if_cancelled()
