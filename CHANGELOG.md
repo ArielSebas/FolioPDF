@@ -2,6 +2,32 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado semántico.
 
+## [0.4.0]
+
+FolioPDF sigue siendo 100 % offline: la aplicación no hace ninguna conexión de red.
+
+### Añadido
+- **Insertar páginas** en «Cortar y Organizar»: diálogo visual con miniaturas, portapapeles (`Ctrl+V`), arrastrar y soltar, y posición elegida por separado para cada elemento.
+- **Unir** con selección de páginas por archivo: elige rangos o páginas concretas de cada PDF antes de unir.
+- **Conversiones sin conexión** en la pestaña Convertir: **Markdown a PDF** (`.md`), **EPUB a PDF** y **PDF a EPUB**.
+- **Aviso de estado de la impresora** en «Imprimir» (`Ctrl+P`):
+  - Avisa si Windows reporta la impresora sin conexión, en pausa o con una alerta (sin papel, atasco o error).
+  - Se actualiza solo mientras el diálogo está abierto y al volver a la ventana desde la cola de Windows.
+  - Es solo informativo: nunca desactiva «Imprimir» ni «Más opciones de impresora…».
+- **Aviso al cerrar con trabajo pendiente**: evita perder una operación o una configuración en curso al cerrar la ventana.
+
+### Cambiado
+- Empaquetado más liviano en `folio.spec`: se excluyen `mypy`, `mupdf-devel` y `pymupdf.layout`, y se filtran los modelos `.onnx` que no se usan.
+- Se retiró el banner amarillo interno de protección en Comprimir, Numerar páginas y Marca de agua. Mejoras menores en el botón «Descartar» y `.gitattributes` para los finales de línea.
+- Documentación técnica actualizada en `docs/ARQUITECTURA.md`.
+- Versión 0.3.0 → 0.4.0 en `pyproject.toml`, `folio_app.__version__`, `packaging/installer/folio.iss` y los recursos de versión de PyInstaller.
+
+### Corregido
+- Imprimir en Windows ya no congela la ventana («No responde») con impresoras de red o WSD lentas:
+  - El `QPrinter` se crea solo cuando hace falta, en el hilo de la interfaz.
+  - Las impresoras, la hoja y la doble cara se consultan con `winspool.drv` fuera del hilo principal, y la doble cara se recuerda por impresora.
+- Comprimir da siempre el mismo resultado: se conserva el `/ID` del PDF al guardar (`no_new_id=True`), así un PDF ya optimizado no aparece como «reducido» por unos pocos bytes.
+- Markdown a PDF: más viñetas de Word reconocidas y mejor ajuste en bloques de código y tablas.
 ## [0.3.0]
 
 Fases 1–4. FolioPDF sigue siendo 100 % offline: la aplicación no hace ninguna conexión de red.

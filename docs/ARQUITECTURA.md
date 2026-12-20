@@ -1,6 +1,6 @@
 # Arquitectura de FolioPDF
 
-Guía técnica breve para entender el mapa de capas, el flujo de una operación y las invariantes de seguridad y fluidez del proyecto (estado de **v0.3.0** más las conversiones de la Fase 3 de v0.4.0 ya integradas).
+Guía técnica breve para entender el mapa de capas, el flujo de una operación y las invariantes de seguridad y fluidez del proyecto (estado consolidado de **v0.4.0**).
 
 ## 1. Capas y regla de dependencias
 
@@ -19,7 +19,7 @@ domain/         ──▶  (solo biblioteca estándar y Pydantic)             (l
 | **Dominio** | `src/domain/` | Reglas puras, modelos Pydantic, validación de rangos (`page_range.py`), planes (`operations.py`, `page_blocks.py`, `rotation.py`, `printing.py`), política de escaneados (`scan_policy.py`, `ocr_selection.py`), formato Markdown (`markdown.py`), Markdown a PDF (`markdown_to_pdf.py`), EPUB a PDF (`epub_to_pdf.py`), PDF a EPUB (`pdf_to_epub.py`), temas WCAG (`theme.py`), seguridad (`security.py`) y errores tipados (`errors.py`). |
 | **Aplicación** | `src/application/` | Casos de uso (`use_cases/`), pipeline compartido de OCR (`use_cases/ocr_pipeline.py`), puertos `Protocol` (`ports/`), cancelación (`cancellation.py`), progreso (`progress.py`), registro de operaciones (`operation_registry.py`) y catálogo de mensajes en español (`messages_es.py`). |
 | **Infraestructura** | `src/infrastructure/` | Implementaciones reales: `PyMuPdfAdapter` (`pdf/pymupdf_adapter.py`, `pdf/pymupdf_compression.py`, `pdf/pymupdf_stamps.py`, `pdf/session_passwords.py`, `pdf/gil_yield.py`), `TesseractOcrAdapter`, `Pdf2DocxAdapter`, `PyMuPdfMarkdownAdapter`, `PyMuPdfMarkdownToPdfAdapter` (`markdown/pymupdf_md_to_pdf_adapter.py`, con `markdown-it-py` y `pymupdf.Story`), `PyMuPdfEpubToPdfAdapter` (`epub/pymupdf_epub_to_pdf_adapter.py`), `PyMuPdfEpubAdapter` (`epub/pymupdf_epub_adapter.py`, reutiliza `MarkdownConverterPort`), `PillowAdapter`, escrituras atómicas (`files/atomic_file_store.py`), caché LRU (`cache/lru_page_cache.py`), configuración y tema de Windows (`system/windows_theme.py`). |
-| **Interfaz** | `src/ui/` | Ventana principal (`main_window.py`), cinta de opciones (`ribbon/`), visor con render diferido y lectura nocturna (`viewer/`), impresión (`printing/`), bienvenida (`welcome/`), diálogos (`dialogs/`), widgets (`widgets/`), temas QSS (`styles/`), textos en español (`strings_es.py`), controlador (`operation_controller.py`) y workers (`workers/`). |
+| **Interfaz** | `src/ui/` | Ventana principal (`main_window.py`), cinta de opciones (`ribbon/`), visor con render diferido y lectura nocturna (`viewer/`), impresión (`printing/`, con el catálogo de impresoras de Windows en `win_printers.py`), bienvenida (`welcome/`), diálogos (`dialogs/`), widgets (`widgets/`), temas QSS (`styles/`), textos en español (`strings_es.py`), controlador (`operation_controller.py`) y workers (`workers/`). |
 | **Arranque** | `src/folio_app/` | Composición de dependencias (`bootstrap.py`), versión (`__init__.py`) y entrada CLI/GUI (`__main__.py`). |
 
 ## 2. Flujo de una operación de punta a punta
@@ -52,6 +52,7 @@ Todas las herramientas siguen el mismo patrón desacoplado:
 - **Bloqueo de cifrados en «Unir»:** los PDFs con contraseña de apertura o solo restricciones de permisos se rechazan al arrastrar o agregar (`MergeListWidget`), en `MergePdfs` y en `PyMuPdfAdapter.merge`.
 - **Copias sin contraseña:** las 13 herramientas que generan archivos derivados desde un PDF protegido muestran el popup preventivo `UnprotectedCopyDialog` (con recordatorio por documento en la sesión) y la franja final `PROTECTION_NOT_KEPT`.
 - **Fluidez en UI:** el visor y `PagePickerWidget` usan renderizado bajo demanda en hilos de baja prioridad (`render_scheduler.py`, `thumbnail_scheduler.py`, `thread_priority.py`); las operaciones intensivas de PyMuPDF (`page_metrics`, compresión y Markdown) ceden el GIL periódicamente (`gil_yield.py`).
+- **Impresión sin bloqueos en Windows:** `SystemPrinterCatalog` (`src/ui/printing/print_dialog.py`) lista las impresoras y lee su hoja, su estado y su doble cara con `winspool.drv` vía `ctypes` (`src/ui/printing/win_printers.py`), que libera el GIL, en `QThreadPool`. `QPrinter` se crea de forma diferida (`PrintDialog._ensure_printer`) y solo en el hilo principal. La doble cara se guarda en caché por impresora y el aviso de estado (sin conexión, en pausa o con alerta) se refresca cada 2,5 s y al activar la ventana con `EnumPrintersW`, sin despertar controladores ni bloquear «Imprimir». Los registros no incluyen nombres de impresora.
 
 ## 5. Verificaciones obligatorias antes de publicar cambios
 

@@ -2,7 +2,7 @@
 
 # FolioPDF
 
-Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias para gestionar, organizar, procesar y convertir PDFs: ver (con tema claro u oscuro y lectura nocturna), buscar, imprimir, unir (con las páginas que elijas de cada archivo), cortar e insertar páginas, convertir a Word, a Markdown o a EPUB (y de Markdown o EPUB a PDF), hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.3.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
+Aplicación de escritorio para Windows que reúne en una cinta de opciones sencilla las tareas diarias para gestionar, organizar, procesar y convertir PDFs: ver (con tema claro u oscuro y lectura nocturna), buscar, imprimir, unir (con las páginas que elijas de cada archivo), cortar e insertar páginas, convertir a Word, a Markdown o a EPUB (y de Markdown o EPUB a PDF), hacer buscable un PDF escaneado, pasar de PDF a imágenes (y al revés), comprimir, proteger con contraseña, numerar páginas y añadir marcas de agua. Versión actual: **0.4.0** (ver `CHANGELOG.md`). **Todo ocurre en tu equipo: ningún archivo sale a internet y no hay marcas de agua.**
 
 ## Qué problema resuelve
 
@@ -83,7 +83,7 @@ Pila: Python 3.12+, PySide6, PyMuPDF, pdf2docx, python-docx, Pillow, Pydantic v2
 
 ## Pruebas y calidad
 
-- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa (v0.3.0): 3857 pasaron, 1 quedó omitida y 0 advertencias.
+- `pytest` con pruebas unitarias, de integración y de propiedades (Hypothesis) para la lógica de dominio. La última ejecución completa (v0.4.0): 4712 pasaron, 1 quedó omitida y 0 advertencias.
 - `mypy --strict` sobre todo `src/`.
 - `tools/check_layers.py` impide dependencias entre capas en dirección prohibida.
 - Pruebas de interfaz con `pytest-qt`, incluido el ancho mínimo de la ventana (960 px) con todos los botones de la cinta visibles.
