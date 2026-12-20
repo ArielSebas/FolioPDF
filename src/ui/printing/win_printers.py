@@ -18,6 +18,7 @@ import logging
 import sys
 from ctypes import wintypes
 from dataclasses import dataclass
+from enum import Enum
 from functools import lru_cache
 
 _LOGGER = logging.getLogger("foliopdf.ui.print")
@@ -58,11 +59,58 @@ _STANDARD_SHEETS_PT: dict[int, tuple[float, float]] = {
 }
 
 
+PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400
+PRINTER_STATUS_PAUSED = 0x00000001
+PRINTER_STATUS_ERROR = 0x00000002
+PRINTER_STATUS_PAPER_JAM = 0x00000008
+PRINTER_STATUS_PAPER_OUT = 0x00000010
+PRINTER_STATUS_OFFLINE = 0x00000080
+PRINTER_STATUS_NOT_AVAILABLE = 0x00001000
+PRINTER_STATUS_NO_TONER = 0x00040000
+PRINTER_STATUS_USER_INTERVENTION = 0x00100000
+PRINTER_STATUS_OUT_OF_MEMORY = 0x00200000
+PRINTER_STATUS_DOOR_OPEN = 0x00400000
+
+_OFFLINE_STATUS = PRINTER_STATUS_OFFLINE | PRINTER_STATUS_NOT_AVAILABLE
+_ATTENTION_STATUS = (
+    PRINTER_STATUS_ERROR
+    | PRINTER_STATUS_PAPER_JAM
+    | PRINTER_STATUS_PAPER_OUT
+    | PRINTER_STATUS_NO_TONER
+    | PRINTER_STATUS_USER_INTERVENTION
+    | PRINTER_STATUS_OUT_OF_MEMORY
+    | PRINTER_STATUS_DOOR_OPEN
+)
+
+
+class PrinterNotice(Enum):
+    """Problema que Windows declara explícitamente para una impresora."""
+
+    OFFLINE = "offline"
+    PAUSED = "paused"
+    ATTENTION = "attention"
+
+
+def classify_printer_status(attributes: int, status: int) -> PrinterNotice | None:
+    """Aviso que corresponde a ``Attributes`` y ``Status`` de ``PRINTER_INFO_2``.
+
+    Solo se avisa de lo que Windows reporta de forma explícita. Un estado normal (``0``,
+    ocupada, imprimiendo…) no genera aviso. Prioridad: sin conexión, requiere atención, en pausa."""
+    if attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE or status & _OFFLINE_STATUS:
+        return PrinterNotice.OFFLINE
+    if status & _ATTENTION_STATUS:
+        return PrinterNotice.ATTENTION
+    if status & PRINTER_STATUS_PAUSED:
+        return PrinterNotice.PAUSED
+    return None
+
+
 @dataclass(frozen=True)
 class WinPrinterRecord:
     name: str
     port: str
     sheet_pt: tuple[float, float] | None  # (ancho, alto) en vertical; ``None`` si no se informa
+    notice: PrinterNotice | None = None  # estado declarado por Windows; ``None`` si es normal
 
 
 class DevModeW(ctypes.Structure):
@@ -238,6 +286,7 @@ def list_printers() -> list[WinPrinterRecord]:
                     info.pPrinterName,
                     info.pPortName or "",
                     sheet_from_devmode(info.pDevMode),
+                    classify_printer_status(int(info.Attributes), int(info.Status)),
                 )
             )
         return records

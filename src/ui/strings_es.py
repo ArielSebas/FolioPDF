@@ -297,6 +297,9 @@ class Print:
         "No hay impresoras disponibles. Instala o conecta una impresora para poder imprimir."
     )
     LOADING_PRINTERS: Final = "Cargando impresoras…"
+    STATUS_OFFLINE: Final = "La impresora figura sin conexión en Windows."
+    STATUS_PAUSED: Final = "La impresora está en pausa en Windows."
+    STATUS_ATTENTION: Final = "La impresora requiere atención (sin papel, atasco o error)."
     MORE_OPTIONS: Final = ToolText(
         "Más opciones de impresora…", "Bandeja, doble cara y calidad, con las opciones de tu impresora"
     )

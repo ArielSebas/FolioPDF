@@ -20,7 +20,7 @@ from pytestqt.qtbot import QtBot
 from domain.printing import PrintDuplex
 from ui import strings_es
 from ui.printing import win_printers
-from ui.printing.win_printers import WinPrinterRecord
+from ui.printing.win_printers import PrinterNotice, WinPrinterRecord
 from ui.printing.print_dialog import (
     PrintDialog,
     SystemPrinterCatalog,
@@ -574,6 +574,128 @@ def test_windows_catalog_uses_winspool_data_and_caches_the_duplex_answer(
     assert catalog.supported_duplex("Rara") == (PrintDuplex.NONE,)  # indeterminado: seguro
     assert catalog.supported_duplex("Rara") == (PrintDuplex.NONE,)
     assert queries.count(("Rara", "LPT1:")) == 2  # lo indeterminado no se guarda en la caché
+
+
+def test_windows_catalog_reports_the_status_read_when_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(win_printers, "is_supported", lambda: True)
+    monkeypatch.setattr(
+        win_printers,
+        "list_printers",
+        lambda: [
+            WinPrinterRecord("Apagada", "USB001", A4, PrinterNotice.OFFLINE),
+            WinPrinterRecord("Normal", "USB002", A4),
+        ],
+    )
+    catalog = SystemPrinterCatalog()
+    assert catalog.printer_status("Apagada") is None  # aún no se listó
+    catalog.names()
+    assert catalog.printer_status("Apagada") is PrinterNotice.OFFLINE
+    assert catalog.printer_status("Normal") is None and catalog.printer_status("Otra") is None
+    monkeypatch.setattr(win_printers, "is_supported", lambda: False)
+    assert catalog.printer_status("Apagada") is None
+
+
+# -- aviso de estado de la impresora ---------------------------------------------------------------------------
+
+
+class StatusCatalog(LazyCatalog):
+    """Catálogo que además informa el estado declarado por Windows de cada impresora."""
+
+    def __init__(
+        self, *args: object, statuses: dict[str, PrinterNotice | None], **kwargs: object
+    ) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.statuses = statuses
+        self.status_error: Exception | None = None
+
+    def printer_status(self, name: str) -> PrinterNotice | None:
+        if self.status_error is not None:
+            raise self.status_error
+        return self.statuses.get(name)
+
+
+STATUS_TEXTS = {
+    PrinterNotice.OFFLINE: strings_es.Print.STATUS_OFFLINE,
+    PrinterNotice.PAUSED: strings_es.Print.STATUS_PAUSED,
+    PrinterNotice.ATTENTION: strings_es.Print.STATUS_ATTENTION,
+}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sincrono", "asincrono"])
+@pytest.mark.parametrize("notice", list(PrinterNotice))
+def test_the_status_notice_shows_for_the_selected_printer_and_hides_for_a_normal_one(
+    qtbot: QtBot, tmp_path: Path, notice: PrinterNotice, asynchronous: bool
+) -> None:
+    catalog = StatusCatalog(
+        ["Normal", "Con aviso"], "Con aviso", async_queries=asynchronous,
+        statuses={"Con aviso": notice, "Normal": None},
+    )
+    dialog = open_dialog(qtbot, tmp_path, catalog)
+    wait_loaded(qtbot, dialog)
+    label = dialog.printer_status_label
+    assert not label.isHidden() and label.text() == STATUS_TEXTS[notice]
+    assert label.objectName() == "hintText" and label.wordWrap()
+    # Solo informa: nada se deshabilita.
+    assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
+    assert dialog.printer_combo.isEnabled()
+
+    dialog.printer_combo.setCurrentIndex(0)  # impresora normal
+    assert label.isHidden() and label.text() == ""
+    assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
+    dialog.printer_combo.setCurrentIndex(1)  # y de vuelta
+    assert not label.isHidden() and label.text() == STATUS_TEXTS[notice]
+
+
+def test_the_status_notice_is_hidden_while_the_printers_are_loading(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    catalog = StatusCatalog(["Uno"], "Uno", async_queries=True, statuses={"Uno": PrinterNotice.PAUSED})
+    dialog = open_dialog(qtbot, tmp_path, catalog)
+    wait_loaded(qtbot, dialog)
+    assert not dialog.printer_status_label.isHidden()
+    catalog.names_gate.clear()
+    dialog._begin_loading_printers()
+    assert dialog.printer_status_label.isHidden()
+    catalog.names_gate.set()
+    qtbot.waitUntil(lambda: not dialog.printer_status_label.isHidden(), timeout=5000)
+
+
+def test_the_status_notice_is_hidden_without_printers_or_when_the_printer_fails(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    empty = StatusCatalog([], None, statuses={})
+    dialog = open_dialog(qtbot, tmp_path, empty)
+    assert dialog.printer_status_label.isHidden()
+
+    broken = StatusCatalog(
+        ["Rota"], "Rota", sheets={"Rota": LETTER}, statuses={"Rota": PrinterNotice.OFFLINE}
+    )
+    broken.create_error = RuntimeError("controlador dañado")
+    (tmp_path / "dos").mkdir()
+    dialog = open_dialog(qtbot, tmp_path / "dos", broken)
+    assert not dialog.printer_status_label.isHidden()
+    dialog.print_button.click()  # ``create`` falla
+    assert dialog.printer_status_label.isHidden()
+    assert not dialog.no_printers_label.isHidden()
+
+
+def test_a_catalog_without_status_or_with_a_failing_status_keeps_the_dialog_working(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "uno").mkdir()
+    (tmp_path / "dos").mkdir()
+    plain = LazyCatalog(["Impresora"], "Impresora", sheets={"Impresora": A4})  # sin printer_status
+    dialog = open_dialog(qtbot, tmp_path / "uno", plain)
+    assert dialog.printer_status_label.isHidden()
+    assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
+
+    failing = StatusCatalog(["Secreta"], "Secreta", sheets={"Secreta": A4}, statuses={})
+    failing.status_error = RuntimeError("Secreta falló")
+    with caplog.at_level("WARNING", logger="foliopdf.ui.print"):
+        dialog = open_dialog(qtbot, tmp_path / "dos", failing)
+    assert dialog.printer_status_label.isHidden()
+    assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
+    assert "RuntimeError" in caplog.text and "Secreta" not in caplog.text
 
 
 def test_the_system_catalog_is_asynchronous_and_answers_without_creating_a_printer(qapp: object) -> None:

@@ -17,6 +17,7 @@ from ui.printing.win_printers import (
     DMPAPER_LEGAL,
     DMPAPER_LETTER,
     DevModeW,
+    PrinterNotice,
 )
 
 RPC_E_CHANGED_MODE = 0x80010106
@@ -181,6 +182,78 @@ def test_the_first_of_several_ports_is_used(fakes: Any) -> None:
     _, winspool = fakes(0, 1)
     win_printers.supports_duplex("Impresora", "USB001, USB002")
     assert winspool.calls[0][1] == "USB001"
+
+
+# -- estado de la impresora ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("attributes", "status", "expected"),
+    [
+        (win_printers.PRINTER_ATTRIBUTE_WORK_OFFLINE, 0, PrinterNotice.OFFLINE),
+        (0, win_printers.PRINTER_STATUS_OFFLINE, PrinterNotice.OFFLINE),
+        (0, win_printers.PRINTER_STATUS_NOT_AVAILABLE, PrinterNotice.OFFLINE),
+        (0, win_printers.PRINTER_STATUS_PAUSED, PrinterNotice.PAUSED),
+        (0, win_printers.PRINTER_STATUS_ERROR, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_PAPER_JAM, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_PAPER_OUT, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_NO_TONER, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_USER_INTERVENTION, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_OUT_OF_MEMORY, PrinterNotice.ATTENTION),
+        (0, win_printers.PRINTER_STATUS_DOOR_OPEN, PrinterNotice.ATTENTION),
+    ],
+)
+def test_each_explicit_problem_flag_gives_its_notice(
+    attributes: int, status: int, expected: PrinterNotice
+) -> None:
+    assert win_printers.classify_printer_status(attributes, status) is expected
+
+
+def test_the_flag_values_match_the_windows_headers() -> None:
+    assert win_printers.PRINTER_ATTRIBUTE_WORK_OFFLINE == 0x400
+    assert win_printers.PRINTER_STATUS_PAUSED == 0x1
+    assert win_printers.PRINTER_STATUS_ERROR == 0x2
+    assert win_printers.PRINTER_STATUS_PAPER_JAM == 0x8
+    assert win_printers.PRINTER_STATUS_PAPER_OUT == 0x10
+    assert win_printers.PRINTER_STATUS_OFFLINE == 0x80
+    assert win_printers.PRINTER_STATUS_NOT_AVAILABLE == 0x1000
+    assert win_printers.PRINTER_STATUS_NO_TONER == 0x40000
+    assert win_printers.PRINTER_STATUS_USER_INTERVENTION == 0x100000
+    assert win_printers.PRINTER_STATUS_OUT_OF_MEMORY == 0x200000
+    assert win_printers.PRINTER_STATUS_DOOR_OPEN == 0x400000
+
+
+def test_status_priority_is_offline_then_attention_then_paused() -> None:
+    paused = win_printers.PRINTER_STATUS_PAUSED
+    jam = win_printers.PRINTER_STATUS_PAPER_JAM
+    offline = win_printers.PRINTER_STATUS_OFFLINE
+    assert win_printers.classify_printer_status(0, paused | jam) is PrinterNotice.ATTENTION
+    assert win_printers.classify_printer_status(0, paused | offline) is PrinterNotice.OFFLINE
+    assert win_printers.classify_printer_status(0, jam | offline) is PrinterNotice.OFFLINE
+    assert win_printers.classify_printer_status(0, paused | jam | offline) is PrinterNotice.OFFLINE
+    assert (
+        win_printers.classify_printer_status(win_printers.PRINTER_ATTRIBUTE_WORK_OFFLINE, paused | jam)
+        is PrinterNotice.OFFLINE
+    )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        0,
+        0x4,  # PENDING_DELETION
+        0x20,  # MANUAL_FEED
+        0x100,  # IO_ACTIVE
+        0x200,  # BUSY
+        0x400,  # PRINTING
+        0x200 | 0x400,
+        0x800,  # OUTPUT_BIN_FULL
+        0x2000,  # WAITING
+        0x4000,  # PROCESSING
+    ],
+)
+def test_normal_or_unrelated_states_give_no_notice(status: int) -> None:
+    assert win_printers.classify_printer_status(0, status) is None
 
 
 @pytest.mark.skipif(not win_printers.is_supported(), reason="Solo Windows")

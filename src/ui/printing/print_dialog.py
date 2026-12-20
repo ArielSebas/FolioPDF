@@ -63,6 +63,7 @@ from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.printing.page_image import page_image
 from ui.printing import win_printers
+from ui.printing.win_printers import PrinterNotice
 from ui.printing.print_preview import PreviewPage, PrintPreview, SheetGeometry
 
 _LOGGER = logging.getLogger("foliopdf.ui.print")
@@ -117,7 +118,9 @@ class SystemPrinterCatalog:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         # Windows: nombre -> (puerto, hoja en puntos) de la última lectura de ``names()``.
-        self._known: dict[str, tuple[str, tuple[float, float] | None]] = {}
+        self._known: dict[
+            str, tuple[str, tuple[float, float] | None, PrinterNotice | None]
+        ] = {}
         # Solo respuestas definitivas: un fallo puntual no queda guardado.
         self._duplex_cache: dict[str, tuple[PrintDuplex, ...]] = {}
 
@@ -125,7 +128,10 @@ class SystemPrinterCatalog:
         if win_printers.is_supported():
             records = win_printers.list_printers()
             with self._lock:
-                self._known = {record.name: (record.port, record.sheet_pt) for record in records}
+                self._known = {
+                    record.name: (record.port, record.sheet_pt, record.notice)
+                    for record in records
+                }
             return [record.name for record in records]
         return [info.printerName() for info in QPrinterInfo.availablePrinters()]
 
@@ -166,6 +172,14 @@ class SystemPrinterCatalog:
         with self._lock:
             self._duplex_cache[name] = modes
         return modes
+
+    def printer_status(self, name: str) -> PrinterNotice | None:
+        """Aviso de estado que Windows declaró al listar (sin consultar al controlador)."""
+        if not win_printers.is_supported():
+            return None
+        with self._lock:
+            known = self._known.get(name)
+        return known[2] if known is not None else None
 
     def default_sheet(self, name: str) -> tuple[float, float] | None:
         """Hoja predeterminada de la impresora en puntos (vertical), o ``None`` si no informa."""
@@ -419,6 +433,10 @@ class PrintDialog(QDialog):
         self.loading_label = QLabel(text.LOADING_PRINTERS)
         self.loading_label.setObjectName("hintText")
         self.loading_label.hide()
+        self.printer_status_label = QLabel()
+        self.printer_status_label.setObjectName("hintText")
+        self.printer_status_label.setWordWrap(True)
+        self.printer_status_label.hide()
         self.more_button = QPushButton(text.MORE_OPTIONS.label)
         self.more_button.setObjectName("printMoreOptions")
         self.more_button.setToolTip(text.MORE_OPTIONS.tooltip)
@@ -506,6 +524,7 @@ class PrintDialog(QDialog):
         left.addWidget(_section_title(text.PRINTER_LABEL))
         left.addWidget(self.printer_combo)
         left.addWidget(self.loading_label)
+        left.addWidget(self.printer_status_label)
         left.addWidget(self.no_printers_label)
         left.addWidget(self.more_button, 0, Qt.AlignmentFlag.AlignLeft)
         left.addSpacing(8)
@@ -605,6 +624,7 @@ class PrintDialog(QDialog):
         self._selected_printer_name = None
         self.loading_label.show()
         self.no_printers_label.hide()
+        self.printer_status_label.hide()
         self._set_duplex_pending()
         self._update_printer_controls()
         catalog = self._printers
@@ -671,6 +691,7 @@ class PrintDialog(QDialog):
         printer = self._create_printer(name)
         if printer is None:
             self._printer_failed = True
+            self._update_printer_notice()
             self.no_printers_label.setText(strings_es.Print.PRINTER_UNAVAILABLE)
             self.no_printers_label.show()
             self._update_printer_controls()
@@ -916,6 +937,7 @@ class PrintDialog(QDialog):
         self._printer_failed = False
         self._light_sheet_pt = None
         self._printer_generation += 1
+        self._update_printer_notice()
         if name is None:
             self._apply_duplex_modes(None)
         elif self._is_async():
@@ -928,6 +950,27 @@ class PrintDialog(QDialog):
             metadata = _query_metadata(self._printers, name)
             self._light_sheet_pt = metadata.sheet_pt
             self._apply_duplex_modes(metadata.duplex)
+
+    def _update_printer_notice(self) -> None:
+        """Aviso informativo si Windows declara un problema en la impresora elegida. Nunca
+        deshabilita «Imprimir» ni «Más opciones»: la persona puede encenderla o dejarlo en cola."""
+        notice: PrinterNotice | None = None
+        name = self._selected_printer_name
+        query = getattr(self._printers, "printer_status", None)
+        if name is not None and not self._loading_printers and not self._printer_failed and callable(query):
+            try:
+                result = query(name)
+                notice = result if isinstance(result, PrinterNotice) else None
+            except Exception as error:
+                _LOGGER.warning("No se pudo consultar el estado (%s)", type(error).__name__)
+        text = strings_es.Print
+        message = {
+            PrinterNotice.OFFLINE: text.STATUS_OFFLINE,
+            PrinterNotice.PAUSED: text.STATUS_PAUSED,
+            PrinterNotice.ATTENTION: text.STATUS_ATTENTION,
+        }.get(notice) if notice is not None else None
+        self.printer_status_label.setText(message or "")
+        self.printer_status_label.setVisible(message is not None)
 
     def _fill_duplex_combo(self, modes: tuple[PrintDuplex, ...], selected: PrintDuplex) -> None:
         text = strings_es.Print
