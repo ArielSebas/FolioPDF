@@ -9,15 +9,18 @@ una caché acotada: cambiar impresora, orientación, color o escala no vuelve a 
 """
 from __future__ import annotations
 
+import itertools
 import logging
+import math
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QImage, QPageLayout
+from PySide6.QtCore import QLocale, QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QImage, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QComboBox,
@@ -59,6 +62,7 @@ from domain.printing import (
 from ui import strings_es
 from ui.app_icon import load_app_icon
 from ui.printing.page_image import page_image
+from ui.printing import win_printers
 from ui.printing.print_preview import PreviewPage, PrintPreview, SheetGeometry
 
 _LOGGER = logging.getLogger("foliopdf.ui.print")
@@ -75,8 +79,26 @@ _DUPLEX_TO_QT = {value: key for key, value in _DUPLEX_FROM_QT.items()}
 _CUSTOM_DEBOUNCE_MS = 250
 
 
+def _portrait_size(width: float, height: float) -> tuple[float, float] | None:
+    """Tamaño de hoja en vertical ``(ancho, alto)`` o ``None`` si el controlador no lo informa."""
+    if not (math.isfinite(width) and math.isfinite(height)) or min(width, height) <= 0:
+        return None
+    return (min(width, height), max(width, height))
+
+
 class PrinterCatalog(Protocol):
-    """Impresoras que se ofrecen (inyectable: las pruebas no dependen de la máquina)."""
+    """Impresoras que se ofrecen (inyectable: las pruebas no dependen de la máquina).
+
+    Un catálogo puede ofrecer además, y el diálogo lo busca por nombre, lo siguiente:
+
+    - ``supported_duplex(name)``: modos de doble cara que declara la impresora.
+    - ``default_sheet(name)``: hoja predeterminada ``(ancho, alto)`` en puntos y en vertical,
+      para la vista previa sin crear el ``QPrinter``.
+    - ``async_queries = True``: consultar impresoras puede tardar (una de red apagada); el
+      diálogo las hace en segundo plano en lugar de bloquear la interfaz.
+
+    ``create`` instancia un ``QPrinter``: solo debe llamarse desde el hilo principal.
+    """
 
     def names(self) -> list[str]: ...
 
@@ -88,10 +110,28 @@ class PrinterCatalog(Protocol):
 class SystemPrinterCatalog:
     """Impresoras instaladas en el sistema, con la predeterminada preseleccionada."""
 
+    async_queries = True
+    """Listar o consultar una impresora de red lenta puede tardar mucho: va fuera del hilo de la
+    interfaz. Ninguna de estas consultas crea un ``QPrinter``."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Windows: nombre -> (puerto, hoja en puntos) de la última lectura de ``names()``.
+        self._known: dict[str, tuple[str, tuple[float, float] | None]] = {}
+        # Solo respuestas definitivas: un fallo puntual no queda guardado.
+        self._duplex_cache: dict[str, tuple[PrintDuplex, ...]] = {}
+
     def names(self) -> list[str]:
+        if win_printers.is_supported():
+            records = win_printers.list_printers()
+            with self._lock:
+                self._known = {record.name: (record.port, record.sheet_pt) for record in records}
+            return [record.name for record in records]
         return [info.printerName() for info in QPrinterInfo.availablePrinters()]
 
     def default_name(self) -> str | None:
+        if win_printers.is_supported():
+            return win_printers.default_printer_name()
         return QPrinterInfo.defaultPrinterName() or None
 
     def create(self, name: str) -> QPrinter:
@@ -99,6 +139,8 @@ class SystemPrinterCatalog:
 
     def supported_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
         """Modos de doble cara que declara la impresora; ``NONE`` siempre está. Nunca falla."""
+        if win_printers.is_supported():
+            return self._windows_duplex(name)
         found = {PrintDuplex.NONE}
         try:
             for mode in QPrinterInfo.printerInfo(name).supportedDuplexModes():
@@ -108,6 +150,35 @@ class SystemPrinterCatalog:
         except Exception as error:
             _LOGGER.warning("No se pudo consultar la doble cara (%s)", type(error).__name__)
         return tuple(mode for mode in _ALL_DUPLEX if mode in found)
+
+    def _windows_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
+        with self._lock:
+            cached = self._duplex_cache.get(name)
+            known = self._known.get(name)
+        if cached is not None:
+            return cached
+        if known is None:
+            return (PrintDuplex.NONE,)
+        supported = win_printers.supports_duplex(name, known[0])  # sin el lock: puede tardar
+        if supported is None:
+            return (PrintDuplex.NONE,)
+        modes = _ALL_DUPLEX if supported else (PrintDuplex.NONE,)
+        with self._lock:
+            self._duplex_cache[name] = modes
+        return modes
+
+    def default_sheet(self, name: str) -> tuple[float, float] | None:
+        """Hoja predeterminada de la impresora en puntos (vertical), o ``None`` si no informa."""
+        if win_printers.is_supported():
+            with self._lock:
+                known = self._known.get(name)
+            return known[1] if known is not None else None
+        try:
+            size = QPrinterInfo.printerInfo(name).defaultPageSize().size(QPageSize.Unit.Point)
+        except Exception as error:
+            _LOGGER.warning("No se pudo consultar el tamaño de hoja (%s)", type(error).__name__)
+            return None
+        return _portrait_size(size.width(), size.height())
 
 
 @dataclass(frozen=True)
@@ -151,6 +222,146 @@ def _section_title(text: str) -> QLabel:
     return label
 
 
+_PREVIEW_MARGIN_PT = 18.0
+_LETTER_PT = (612.0, 792.0)
+_A4_PT = (595.0, 842.0)
+_LETTER_COUNTRIES = frozenset(
+    {
+        QLocale.Country.UnitedStates,
+        QLocale.Country.Canada,
+        QLocale.Country.Mexico,
+        QLocale.Country.Colombia,
+        QLocale.Country.Chile,
+        QLocale.Country.Venezuela,
+        QLocale.Country.Panama,
+        QLocale.Country.CostaRica,
+        QLocale.Country.Guatemala,
+        QLocale.Country.DominicanRepublic,
+        QLocale.Country.Philippines,
+    }
+)
+_OWNER_IDS = itertools.count(1)
+_KIND_NAMES = "names"
+_KIND_METADATA = "metadata"
+
+
+def _fallback_sheet_pt() -> tuple[float, float]:
+    """Hoja con la que se dibuja la vista previa mientras no se conoce la de la impresora."""
+    return _LETTER_PT if QLocale.system().territory() in _LETTER_COUNTRIES else _A4_PT
+
+
+def _preview_sheet(size_pt: tuple[float, float], landscape: bool) -> SheetGeometry:
+    """Hoja de vista previa con márgenes parejos, sin necesitar un ``QPrinter``."""
+    width, height = (size_pt[1], size_pt[0]) if landscape else size_pt
+    margin = min(_PREVIEW_MARGIN_PT, width / 4, height / 4)
+    return SheetGeometry(
+        width, height, QRectF(margin, margin, width - 2 * margin, height - 2 * margin)
+    )
+
+
+@dataclass(frozen=True)
+class _PrinterList:
+    names: tuple[str, ...]
+    default: str | None
+
+
+@dataclass(frozen=True)
+class _PrinterMetadata:
+    duplex: tuple[PrintDuplex, ...]
+    sheet_pt: tuple[float, float] | None
+
+
+def _list_printers(catalog: PrinterCatalog) -> _PrinterList:
+    """Impresoras y predeterminada; si el sistema falla al listarlas, ninguna. Nunca falla."""
+    try:
+        return _PrinterList(tuple(catalog.names()), catalog.default_name())
+    except Exception as error:
+        _LOGGER.warning("No se pudo listar las impresoras (%s)", type(error).__name__)
+        return _PrinterList((), None)
+
+
+def _query_duplex(catalog: PrinterCatalog, name: str) -> tuple[PrintDuplex, ...]:
+    """Modos de doble cara de la impresora; un catálogo sin ese método admite todos."""
+    query = getattr(catalog, "supported_duplex", None)
+    if not callable(query):
+        return _ALL_DUPLEX
+    try:
+        modes = {mode for mode in query(name) if isinstance(mode, PrintDuplex)}
+    except Exception as error:
+        _LOGGER.warning("No se pudo consultar la doble cara (%s)", type(error).__name__)
+        return _ALL_DUPLEX
+    modes.add(PrintDuplex.NONE)
+    return tuple(mode for mode in _ALL_DUPLEX if mode in modes)
+
+
+def _has_sheet_query(catalog: PrinterCatalog) -> bool:
+    return callable(getattr(catalog, "default_sheet", None))
+
+
+def _query_sheet(catalog: PrinterCatalog, name: str) -> tuple[float, float] | None:
+    query = getattr(catalog, "default_sheet", None)
+    if not callable(query):
+        return None
+    try:
+        size = query(name)
+        return _portrait_size(float(size[0]), float(size[1])) if size is not None else None
+    except Exception as error:
+        _LOGGER.warning("No se pudo consultar el tamaño de hoja (%s)", type(error).__name__)
+        return None
+
+
+def _query_metadata(catalog: PrinterCatalog, name: str) -> _PrinterMetadata:
+    return _PrinterMetadata(_query_duplex(catalog, name), _query_sheet(catalog, name))
+
+
+class _QuerySignals(QObject):
+    """Una sola instancia, creada en el hilo de la interfaz: lleva la respuesta de cada consulta
+    desde el trabajador hasta el diálogo que la pidió (``dueño`` + ``generación`` la identifican)."""
+
+    finished = Signal(int, str, int, object)  # dueño, tipo de consulta, generación, resultado
+
+
+_SIGNALS: _QuerySignals | None = None
+
+
+def _query_signals() -> _QuerySignals:
+    global _SIGNALS
+    if _SIGNALS is None:
+        _SIGNALS = _QuerySignals()
+    return _SIGNALS
+
+
+class _QueryTask(QRunnable):
+    """Ejecuta una consulta del catálogo fuera del hilo de la interfaz. No toca ningún widget ni
+    crea ``QPrinter``: solo devuelve un valor puro (los widgets los actualiza el diálogo)."""
+
+    def __init__(
+        self,
+        signals: _QuerySignals,
+        owner: int,
+        kind: str,
+        generation: int,
+        function: Callable[[], object],
+    ) -> None:
+        super().__init__()
+        self._signals = signals
+        self._owner = owner
+        self._kind = kind
+        self._generation = generation
+        self._function = function
+
+    def run(self) -> None:
+        try:
+            result: object = self._function()
+        except Exception as error:
+            _LOGGER.warning("Falló una consulta de impresoras (%s)", type(error).__name__)
+            result = None
+        try:
+            self._signals.finished.emit(self._owner, self._kind, self._generation, result)
+        except RuntimeError:  # la señal ya no existe (la aplicación se está cerrando)
+            return
+
+
 class PrintDialog(QDialog):
     """Dos columnas: opciones (ancho fijo) y vista previa (única zona que crece)."""
 
@@ -165,7 +376,18 @@ class PrintDialog(QDialog):
         self._context = context
         self._printers = printers
         self._system_options = system_options if system_options is not None else system_options_dialog
+        # El ``QPrinter`` se crea bajo demanda (``_ensure_printer``) y solo en el hilo de la
+        # interfaz: instanciar el de una impresora de red lenta o apagada congela la ventana.
         self._printer: QPrinter | None = None
+        self._selected_printer_name: str | None = None
+        self._printer_failed = False  # ``create`` falló para la impresora elegida
+        self._light_sheet_pt: tuple[float, float] | None = None  # hoja sin crear el QPrinter
+        self._loading_printers = False
+        self._load_generation = 0  # descarta la lista de impresoras de una carga anterior
+        self._printer_generation = 0  # descarta lo consultado de una impresora ya cambiada
+        self._closed = False
+        self._owner_id = next(_OWNER_IDS)
+        self._signals = _query_signals()
         self._pages: tuple[int, ...] = ()
         self._sheets: tuple[tuple[int, ...], ...] = ()
         self._position = 0  # índice de la hoja que se ve
@@ -194,6 +416,9 @@ class PrintDialog(QDialog):
         self.no_printers_label.setObjectName("errorText")
         self.no_printers_label.setWordWrap(True)
         self.no_printers_label.hide()
+        self.loading_label = QLabel(text.LOADING_PRINTERS)
+        self.loading_label.setObjectName("hintText")
+        self.loading_label.hide()
         self.more_button = QPushButton(text.MORE_OPTIONS.label)
         self.more_button.setObjectName("printMoreOptions")
         self.more_button.setToolTip(text.MORE_OPTIONS.tooltip)
@@ -280,6 +505,7 @@ class PrintDialog(QDialog):
         left.setSpacing(6)
         left.addWidget(_section_title(text.PRINTER_LABEL))
         left.addWidget(self.printer_combo)
+        left.addWidget(self.loading_label)
         left.addWidget(self.no_printers_label)
         left.addWidget(self.more_button, 0, Qt.AlignmentFlag.AlignLeft)
         left.addSpacing(8)
@@ -361,22 +587,71 @@ class PrintDialog(QDialog):
         self._debounce.timeout.connect(self.refresh_preview)
         self.print_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
+        self._signals.finished.connect(self._on_query_finished)
 
     def _fill_printers(self) -> None:
-        names = self._printers.names()
+        if self._is_async():
+            self._begin_loading_printers()
+            return
+        self._apply_printers(_list_printers(self._printers))
+
+    def _is_async(self) -> bool:
+        return bool(getattr(self._printers, "async_queries", False))
+
+    def _begin_loading_printers(self) -> None:
+        """Lista las impresoras en segundo plano: el diálogo se abre al instante."""
+        self._loading_printers = True
+        self._load_generation += 1
+        self._selected_printer_name = None
+        self.loading_label.show()
+        self.no_printers_label.hide()
+        self._set_duplex_pending()
+        self._update_printer_controls()
+        catalog = self._printers
+        self._start_query(_KIND_NAMES, self._load_generation, lambda: _list_printers(catalog))
+
+    def _apply_printers(self, found: _PrinterList) -> None:
+        names = list(found.names)
         self.printer_combo.blockSignals(True)
         self.printer_combo.clear()
         self.printer_combo.addItems(names)
-        default = self._printers.default_name()
-        if default in names:
-            self.printer_combo.setCurrentIndex(names.index(default))
+        if found.default in names:
+            self.printer_combo.setCurrentIndex(names.index(found.default))
         self.printer_combo.blockSignals(False)
-        has_printers = bool(names)
-        self.printer_combo.setEnabled(has_printers)
-        self.more_button.setEnabled(has_printers)
-        self.no_printers_label.setVisible(not has_printers)
-        self._printer = self._create_printer(self.printer_combo.currentText()) if has_printers else None
-        self._apply_duplex_support()
+        self.no_printers_label.setText(strings_es.Print.NO_PRINTERS)
+        self.no_printers_label.setVisible(not names)
+        self._select_printer(self.printer_combo.currentText() or None)
+        self._update_printer_controls()
+
+    def _start_query(self, kind: str, generation: int, function: Callable[[], object]) -> None:
+        if self._closed:
+            return
+        task = _QueryTask(self._signals, self._owner_id, kind, generation, function)
+        QThreadPool.globalInstance().start(task)
+
+    def _on_query_finished(self, owner: int, kind: str, generation: int, result: object) -> None:
+        """Respuesta de un trabajador. Se ignora si es de otro diálogo, ya se cerró este o la
+        persona cambió de impresora mientras tanto (otra generación)."""
+        if self._closed or owner != self._owner_id:
+            return
+        if kind == _KIND_NAMES and generation == self._load_generation:
+            self._on_printers_loaded(result)
+        elif kind == _KIND_METADATA and generation == self._printer_generation:
+            self._on_metadata_loaded(result)
+
+    def _on_printers_loaded(self, result: object) -> None:
+        self._loading_printers = False
+        self.loading_label.hide()
+        self._apply_printers(result if isinstance(result, _PrinterList) else _PrinterList((), None))
+        self.refresh_preview()
+
+    def _on_metadata_loaded(self, result: object) -> None:
+        metadata = (
+            result if isinstance(result, _PrinterMetadata) else _PrinterMetadata(_ALL_DUPLEX, None)
+        )
+        self._light_sheet_pt = metadata.sheet_pt
+        self._apply_duplex_modes(metadata.duplex)
+        self.refresh_preview()
 
     def _create_printer(self, name: str) -> QPrinter | None:
         try:
@@ -385,11 +660,30 @@ class PrintDialog(QDialog):
             _LOGGER.warning("No se pudo preparar la impresora (%s)", type(error).__name__)
             return None
 
+    def _ensure_printer(self) -> QPrinter | None:
+        """El ``QPrinter`` de la impresora elegida, creándolo ahora si hace falta (hilo de la
+        interfaz). ``None`` si no hay impresora elegida o no se pudo preparar."""
+        if self._printer is not None:
+            return self._printer
+        name = self._selected_printer_name
+        if name is None or self._printer_failed:
+            return None
+        printer = self._create_printer(name)
+        if printer is None:
+            self._printer_failed = True
+            self.no_printers_label.setText(strings_es.Print.PRINTER_UNAVAILABLE)
+            self.no_printers_label.show()
+            self._update_printer_controls()
+            return None
+        self._printer = printer
+        return printer
+
     # -- estado público (también lo usan las pruebas) -----------------------------------------
 
     @property
     def printer(self) -> QPrinter | None:
-        return self._printer
+        """El ``QPrinter`` de la impresora elegida (se crea la primera vez que se pide)."""
+        return self._ensure_printer()
 
     @property
     def selected_pages(self) -> tuple[int, ...]:
@@ -413,7 +707,8 @@ class PrintDialog(QDialog):
 
     def request(self) -> PrintRequest | None:
         """Lo elegido, o ``None`` si no se puede imprimir (sin impresora o sin páginas)."""
-        if self._printer is None or not self._pages:
+        printer = self._ensure_printer()
+        if printer is None or not self._pages:
             return None
         settings = PrintSettings(
             pages=self._pages,
@@ -425,7 +720,7 @@ class PrintDialog(QDialog):
             duplex=self._duplex(),
             page_subset=self._page_subset(),
         )
-        return PrintRequest(self._printer, settings)
+        return PrintRequest(printer, settings)
 
     def _orientation(self) -> PrintOrientation:
         value = self.orientation_combo.currentData()
@@ -586,28 +881,53 @@ class PrintDialog(QDialog):
             style.polish(self.pages_status)
 
     def _update_print_enabled(self) -> None:
-        self.print_button.setEnabled(self._printer is not None and bool(self._pages))
+        ready = (
+            self._selected_printer_name is not None
+            and not self._loading_printers
+            and not self._printer_failed
+        )
+        self.print_button.setEnabled(ready and bool(self._pages))
+
+    def _update_printer_controls(self) -> None:
+        """Combo, «Más opciones» e «Imprimir» según haya impresora elegida o se esté cargando."""
+        self.printer_combo.setEnabled(self.printer_combo.count() > 0 and not self._loading_printers)
+        self.more_button.setEnabled(
+            self._selected_printer_name is not None and not self._loading_printers
+        )
+        self._update_print_enabled()
 
     # -- impresora ------------------------------------------------------------------------
 
     def _on_printer_changed(self, _index: int) -> None:
-        self._printer = self._create_printer(self.printer_combo.currentText())
-        self._apply_duplex_support()
-        self._update_print_enabled()
+        self._select_printer(self.printer_combo.currentText() or None)
+        self._update_printer_controls()
         self.refresh_preview()
 
-    def _supported_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
-        """Modos de doble cara de la impresora; un catálogo sin ese método admite todos."""
-        query = getattr(self._printers, "supported_duplex", None)
-        if not callable(query):
-            return _ALL_DUPLEX
-        try:
-            modes = {mode for mode in query(name) if isinstance(mode, PrintDuplex)}
-        except Exception as error:
-            _LOGGER.warning("No se pudo consultar la doble cara (%s)", type(error).__name__)
-            return _ALL_DUPLEX
-        modes.add(PrintDuplex.NONE)
-        return tuple(mode for mode in _ALL_DUPLEX if mode in modes)
+    def _select_printer(self, name: str | None, *, keep_printer: bool = False) -> None:
+        """Recuerda la impresora elegida sin crear su ``QPrinter`` y pide en segundo plano (o ya,
+        si el catálogo es rápido) su doble cara y su hoja. ``keep_printer`` conserva el ``QPrinter``
+        ya creado (el cuadro del controlador puede cambiar de impresora sobre el mismo objeto)."""
+        self._selected_printer_name = name
+        if not keep_printer:
+            self._printer = None
+        if self._printer_failed:
+            self.no_printers_label.setText(strings_es.Print.NO_PRINTERS)
+            self.no_printers_label.setVisible(self.printer_combo.count() == 0)
+        self._printer_failed = False
+        self._light_sheet_pt = None
+        self._printer_generation += 1
+        if name is None:
+            self._apply_duplex_modes(None)
+        elif self._is_async():
+            self._set_duplex_pending()
+            catalog, generation = self._printers, self._printer_generation
+            self._start_query(
+                _KIND_METADATA, generation, lambda: _query_metadata(catalog, name)
+            )
+        else:
+            metadata = _query_metadata(self._printers, name)
+            self._light_sheet_pt = metadata.sheet_pt
+            self._apply_duplex_modes(metadata.duplex)
 
     def _fill_duplex_combo(self, modes: tuple[PrintDuplex, ...], selected: PrintDuplex) -> None:
         text = strings_es.Print
@@ -623,14 +943,15 @@ class PrintDialog(QDialog):
         self.duplex_combo.setCurrentIndex(max(self.duplex_combo.findData(selected), 0))
         self.duplex_combo.blockSignals(False)
 
-    def _apply_duplex_support(self) -> None:
+    def _set_duplex_pending(self) -> None:
+        """Mientras se consulta la impresora, la doble cara espera (sin perder lo elegido)."""
+        self.duplex_combo.setEnabled(False)
+        self.duplex_hint.hide()
+
+    def _apply_duplex_modes(self, modes: tuple[PrintDuplex, ...] | None) -> None:
         """Habilita la doble cara solo si la impresora la admite; si no, muestra la pista manual."""
-        has_printer = self._printer is not None
-        supported = (
-            self._supported_duplex(self.printer_combo.currentText())
-            if has_printer
-            else (PrintDuplex.NONE,)
-        )
+        has_printer = self._selected_printer_name is not None
+        supported = modes if has_printer and modes is not None else (PrintDuplex.NONE,)
         current = self._duplex()
         self._fill_duplex_combo(supported, current if current in supported else PrintDuplex.NONE)
         only_none = supported == (PrintDuplex.NONE,)
@@ -639,8 +960,9 @@ class PrintDialog(QDialog):
 
     def open_system_options(self) -> None:
         """Opciones del controlador (bandeja, doble cara, calidad) y sincroniza lo que cambie."""
-        printer = self._printer
+        printer = self._ensure_printer()
         if printer is None:
+            self.refresh_preview()
             return
         duplex_before = self._push_duplex(printer)
         if not self._system_options(printer, self):
@@ -651,7 +973,8 @@ class PrintDialog(QDialog):
             self.printer_combo.blockSignals(True)
             self.printer_combo.setCurrentIndex(index)
             self.printer_combo.blockSignals(False)
-            self._apply_duplex_support()
+            self._select_printer(name, keep_printer=True)
+            self._update_printer_controls()
         self.copies_spin.setValue(max(MIN_COPIES, min(MAX_COPIES, printer.copyCount())))
         gray = printer.colorMode() == QPrinter.ColorMode.GrayScale
         self.color_combo.setCurrentIndex(self.color_combo.findData(PrintColor.GRAYSCALE if gray else PrintColor.COLOR))
@@ -686,8 +1009,7 @@ class PrintDialog(QDialog):
     def refresh_preview(self, *_: object) -> None:
         self._debounce.stop()
         self._update_navigation()
-        printer = self._printer
-        if printer is None:
+        if self._selected_printer_name is None and not self._loading_printers:
             self.preview.show_message(strings_es.Print.PREVIEW_NO_PRINTER)
             return
         if not self._sheets:
@@ -701,10 +1023,13 @@ class PrintDialog(QDialog):
             landscape = sheet_is_landscape_for_nup(
                 self._orientation(), sizes[0][0], sizes[0][1], per_sheet
             )
-            sheet = self._sheet_for(printer, landscape)
+            sheet = self._resolve_sheet(landscape)
         except Exception as error:  # la vista previa nunca impide imprimir
             _LOGGER.warning("No se pudo mostrar la vista previa (%s)", type(error).__name__)
             self.preview.show_message(strings_es.Print.PREVIEW_FAILED)
+            return
+        if sheet is None:
+            self.preview.show_message(strings_es.Print.PREVIEW_NO_PRINTER)
             return
         gray = self._color() is PrintColor.GRAYSCALE
         pages = [
@@ -773,6 +1098,22 @@ class PrintDialog(QDialog):
             self._cache.popitem(last=False)
         return image
 
+    def _resolve_sheet(self, landscape: bool) -> SheetGeometry | None:
+        """Hoja de la vista previa, sin crear el ``QPrinter`` si el catálogo sabe informarla.
+
+        Con el ``QPrinter`` ya creado manda su geometría. Mientras se cargan las impresoras, o si
+        el controlador no informa tamaño, se usa una hoja estándar (Carta o A4). Un catálogo sin
+        consulta ligera obliga a crear el ``QPrinter`` para conocer el papel.
+        """
+        if self._printer is not None:
+            return self._sheet_for(self._printer, landscape)
+        if self._loading_printers or self._selected_printer_name is None:
+            return _preview_sheet(_fallback_sheet_pt(), landscape)
+        if _has_sheet_query(self._printers):
+            return _preview_sheet(self._light_sheet_pt or _fallback_sheet_pt(), landscape)
+        printer = self._ensure_printer()
+        return self._sheet_for(printer, landscape) if printer is not None else None
+
     def _sheet_for(self, printer: QPrinter, landscape: bool) -> SheetGeometry:
         """Hoja de la impresora con la orientación que tendrá al imprimirse."""
         layout = QPageLayout(printer.pageLayout())
@@ -784,7 +1125,22 @@ class PrintDialog(QDialog):
 
     # -- cierre ---------------------------------------------------------------------------
 
+    def accept(self) -> None:
+        """Crea ahora el ``QPrinter`` de la impresora elegida (hilo de la interfaz). Si no se
+        puede preparar, el diálogo sigue abierto explicando qué hacer."""
+        if self._ensure_printer() is None:
+            self.refresh_preview()
+            return
+        super().accept()
+
     def close_resources(self) -> None:
+        # Tras cerrar, ninguna respuesta tardía de un trabajador debe tocar los widgets.
+        if not self._closed:
+            self._closed = True
+            try:
+                self._signals.finished.disconnect(self._on_query_finished)
+            except (RuntimeError, TypeError):
+                pass  # el receptor ya se destruyó
         self._debounce.stop()
         handle, self._handle = self._handle, None
         self._cache.clear()

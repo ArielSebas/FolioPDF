@@ -296,6 +296,7 @@ class Print:
     NO_PRINTERS: Final = (
         "No hay impresoras disponibles. Instala o conecta una impresora para poder imprimir."
     )
+    LOADING_PRINTERS: Final = "Cargando impresoras…"
     MORE_OPTIONS: Final = ToolText(
         "Más opciones de impresora…", "Bandeja, doble cara y calidad, con las opciones de tu impresora"
     )
