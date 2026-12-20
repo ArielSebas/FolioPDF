@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import QLocale, QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QLocale, QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QImage, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
@@ -78,6 +78,7 @@ _DUPLEX_FROM_QT = {
 }
 _DUPLEX_TO_QT = {value: key for key, value in _DUPLEX_FROM_QT.items()}
 _CUSTOM_DEBOUNCE_MS = 250
+_STATUS_REFRESH_MS = 2500  # cada cuánto se relee el estado de las impresoras (consulta ligera)
 
 
 def _portrait_size(width: float, height: float) -> tuple[float, float] | None:
@@ -173,6 +174,21 @@ class SystemPrinterCatalog:
             self._duplex_cache[name] = modes
         return modes
 
+    def refresh_statuses(self) -> None:
+        """Releer los estados con ``EnumPrintersW`` (ligero; va en un hilo de trabajo). Solo
+        actualiza el mapa de impresoras: no toca la caché de doble cara. Nunca falla."""
+        if not win_printers.is_supported():
+            return
+        try:
+            records = win_printers.list_printers()
+            with self._lock:
+                # Se actualiza (no se reemplaza): un fallo puntual no borra lo ya conocido.
+                self._known.update(
+                    {record.name: (record.port, record.sheet_pt, record.notice) for record in records}
+                )
+        except Exception as error:
+            _LOGGER.warning("No se pudo actualizar el estado (%s)", type(error).__name__)
+
     def printer_status(self, name: str) -> PrinterNotice | None:
         """Aviso de estado que Windows declaró al listar (sin consultar al controlador)."""
         if not win_printers.is_supported():
@@ -257,6 +273,7 @@ _LETTER_COUNTRIES = frozenset(
 _OWNER_IDS = itertools.count(1)
 _KIND_NAMES = "names"
 _KIND_METADATA = "metadata"
+_KIND_STATUS = "status"
 
 
 def _fallback_sheet_pt() -> tuple[float, float]:
@@ -400,6 +417,7 @@ class PrintDialog(QDialog):
         self._load_generation = 0  # descarta la lista de impresoras de una carga anterior
         self._printer_generation = 0  # descarta lo consultado de una impresora ya cambiada
         self._closed = False
+        self._status_refresh_in_flight = False  # evita refrescos de estado superpuestos
         self._owner_id = next(_OWNER_IDS)
         self._signals = _query_signals()
         self._pages: tuple[int, ...] = ()
@@ -419,6 +437,8 @@ class PrintDialog(QDialog):
         self._connect_signals()
         self._fill_printers()
         self._on_scope_changed()
+        if self._live_status_enabled():
+            self._status_timer.start()
 
     # -- construcción ---------------------------------------------------------------------
 
@@ -512,6 +532,8 @@ class PrintDialog(QDialog):
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(_CUSTOM_DEBOUNCE_MS)
+        self._status_timer = QTimer(self)
+        self._status_timer.setInterval(_STATUS_REFRESH_MS)
 
     def _build_layout(self) -> None:
         text = strings_es.Print
@@ -604,6 +626,7 @@ class PrintDialog(QDialog):
         self.previous_button.clicked.connect(lambda: self.go_to_preview(self._position - 1))
         self.next_button.clicked.connect(lambda: self.go_to_preview(self._position + 1))
         self._debounce.timeout.connect(self.refresh_preview)
+        self._status_timer.timeout.connect(self._schedule_status_refresh)
         self.print_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
         self._signals.finished.connect(self._on_query_finished)
@@ -654,10 +677,41 @@ class PrintDialog(QDialog):
         persona cambió de impresora mientras tanto (otra generación)."""
         if self._closed or owner != self._owner_id:
             return
-        if kind == _KIND_NAMES and generation == self._load_generation:
+        if kind == _KIND_STATUS:
+            self._on_status_refreshed()
+        elif kind == _KIND_NAMES and generation == self._load_generation:
             self._on_printers_loaded(result)
         elif kind == _KIND_METADATA and generation == self._printer_generation:
             self._on_metadata_loaded(result)
+
+    def _live_status_enabled(self) -> bool:
+        return self._is_async() and callable(getattr(self._printers, "refresh_statuses", None))
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - firma de Qt
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowActivate:
+            self._schedule_status_refresh()  # p. ej. al volver de la «Cola de impresión»
+
+    def _schedule_status_refresh(self) -> None:
+        """Relee en segundo plano el estado de las impresoras (``EnumPrintersW``, sin tocar
+        controladores). No hace nada si ya hay una lectura en curso."""
+        if (
+            self._closed
+            or self._loading_printers
+            or self._selected_printer_name is None
+            or self._status_refresh_in_flight
+            or not self._live_status_enabled()
+        ):
+            return
+        refresh = getattr(self._printers, "refresh_statuses")
+        self._status_refresh_in_flight = True
+        self._start_query(_KIND_STATUS, self._printer_generation, refresh)
+
+    def _on_status_refreshed(self) -> None:
+        """Solo actualiza el aviso: no toca la lista, la selección, la doble cara ni los botones."""
+        self._status_refresh_in_flight = False
+        if not self._closed and not self._loading_printers and not self._printer_failed:
+            self._update_printer_notice()
 
     def _on_printers_loaded(self, result: object) -> None:
         self._loading_printers = False
@@ -1185,6 +1239,7 @@ class PrintDialog(QDialog):
             except (RuntimeError, TypeError):
                 pass  # el receptor ya se destruyó
         self._debounce.stop()
+        self._status_timer.stop()
         handle, self._handle = self._handle, None
         self._cache.clear()
         if handle is not None:

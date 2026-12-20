@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QEvent, QThread
 from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from pytestqt.qtbot import QtBot
@@ -696,6 +696,249 @@ def test_a_catalog_without_status_or_with_a_failing_status_keeps_the_dialog_work
     assert dialog.printer_status_label.isHidden()
     assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
     assert "RuntimeError" in caplog.text and "Secreta" not in caplog.text
+
+
+# -- aviso de estado en vivo -----------------------------------------------------------------------------------
+
+
+class LiveStatusCatalog(StatusCatalog):
+    """Catálogo asíncrono cuyo estado cambia mientras el diálogo sigue abierto."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        kwargs.setdefault("async_queries", True)
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.refresh_started = 0
+        self.refresh_finished = 0
+        self.refresh_gate = threading.Event()
+        self.refresh_gate.set()
+        self.duplex_queries = 0
+        self.refresh_on_main: list[bool] = []
+
+    def supported_duplex(self, name: str) -> tuple[PrintDuplex, ...]:
+        self.duplex_queries += 1
+        return super().supported_duplex(name)
+
+    def refresh_statuses(self) -> None:
+        self.refresh_started += 1
+        self.refresh_on_main.append(self._on_main_thread())
+        self.refresh_gate.wait(GATE_TIMEOUT_S)
+        self.refresh_finished += 1
+
+    def release_all(self) -> None:
+        super().release_all()
+        self.refresh_gate.set()
+
+
+def open_live(
+    qtbot: QtBot, tmp_path: Path, catalog: LiveStatusCatalog
+) -> PrintDialog:
+    dialog = open_dialog(qtbot, tmp_path, catalog)
+    wait_loaded(qtbot, dialog)
+    qtbot.waitUntil(lambda: dialog._light_sheet_pt is not None, timeout=5000)
+    return dialog
+
+
+def wait_refreshed(qtbot: QtBot, dialog: PrintDialog) -> None:
+    qtbot.waitUntil(lambda: not dialog._status_refresh_in_flight, timeout=5000)
+
+
+def test_the_status_notice_appears_and_disappears_live_while_the_dialog_stays_open(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    catalog = LiveStatusCatalog(["Epson"], "Epson", sheets={"Epson": A4}, statuses={})
+    dialog = open_live(qtbot, tmp_path, catalog)
+    try:
+        label = dialog.printer_status_label
+        assert label.isHidden() and dialog._status_timer.isActive()
+        assert dialog._status_timer.interval() == 2500
+
+        catalog.statuses["Epson"] = PrinterNotice.OFFLINE  # la persona apaga la impresora
+        dialog._status_timer.timeout.emit()
+        qtbot.waitUntil(lambda: not label.isHidden(), timeout=5000)
+        assert label.text() == strings_es.Print.STATUS_OFFLINE
+        wait_refreshed(qtbot, dialog)
+
+        catalog.statuses["Epson"] = PrinterNotice.PAUSED
+        dialog._status_timer.timeout.emit()
+        qtbot.waitUntil(lambda: label.text() == strings_es.Print.STATUS_PAUSED, timeout=5000)
+        wait_refreshed(qtbot, dialog)
+
+        catalog.statuses["Epson"] = None  # la enciende de nuevo
+        dialog._status_timer.timeout.emit()
+        qtbot.waitUntil(lambda: label.isHidden(), timeout=5000)
+        assert catalog.refresh_on_main == [False, False, False]  # siempre fuera del hilo de la UI
+        assert dialog.result() == QDialog.DialogCode.Rejected  # sigue abierto y sin resolver
+    finally:
+        catalog.release_all()
+        dialog.close_resources()
+
+
+def test_activating_the_window_refreshes_the_status_at_once(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    catalog = LiveStatusCatalog(["Epson"], "Epson", sheets={"Epson": A4}, statuses={})
+    dialog = open_live(qtbot, tmp_path, catalog)
+    try:
+        before = catalog.refresh_started
+        catalog.statuses["Epson"] = PrinterNotice.ATTENTION
+        QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowActivate))
+        qtbot.waitUntil(lambda: not dialog.printer_status_label.isHidden(), timeout=5000)
+        assert catalog.refresh_started == before + 1
+        assert dialog.printer_status_label.text() == strings_es.Print.STATUS_ATTENTION
+        wait_refreshed(qtbot, dialog)
+        QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowDeactivate))  # otros eventos no
+        qtbot.wait(50)
+        assert catalog.refresh_started == before + 1
+    finally:
+        catalog.release_all()
+        dialog.close_resources()
+
+
+def test_status_refreshes_do_not_overlap(qtbot: QtBot, tmp_path: Path) -> None:
+    catalog = LiveStatusCatalog(["Epson"], "Epson", sheets={"Epson": A4}, statuses={})
+    dialog = open_live(qtbot, tmp_path, catalog)
+    try:
+        before = catalog.refresh_started
+        catalog.refresh_gate.clear()  # la lectura tarda
+        dialog._schedule_status_refresh()
+        qtbot.waitUntil(lambda: catalog.refresh_started == before + 1, timeout=5000)
+        assert dialog._status_refresh_in_flight
+        for _ in range(3):  # temporizador y activación mientras hay una en curso
+            dialog._status_timer.timeout.emit()
+            QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowActivate))
+        qtbot.wait(100)
+        assert catalog.refresh_started == before + 1
+
+        catalog.refresh_gate.set()
+        wait_refreshed(qtbot, dialog)
+        dialog._schedule_status_refresh()  # terminada la anterior, ya se puede otra
+        qtbot.waitUntil(lambda: catalog.refresh_started == before + 2, timeout=5000)
+        wait_refreshed(qtbot, dialog)
+    finally:
+        catalog.release_all()
+        dialog.close_resources()
+
+
+def test_a_status_refresh_only_touches_the_notice(qtbot: QtBot, tmp_path: Path) -> None:
+    catalog = LiveStatusCatalog(
+        ["Epson", "PDF"], "PDF", sheets={"Epson": LETTER, "PDF": A4}, statuses={}
+    )
+    dialog = open_live(qtbot, tmp_path, catalog)
+    try:
+        queries = catalog.duplex_queries
+        generation = dialog._printer_generation
+        items = [dialog.printer_combo.itemText(i) for i in range(dialog.printer_combo.count())]
+        sheet = dialog._light_sheet_pt
+        catalog.statuses["PDF"] = PrinterNotice.PAUSED
+        dialog._schedule_status_refresh()
+        qtbot.waitUntil(lambda: not dialog.printer_status_label.isHidden(), timeout=5000)
+        wait_refreshed(qtbot, dialog)
+        qtbot.wait(50)
+        assert catalog.duplex_queries == queries  # sin consultar la doble cara de nuevo
+        assert dialog._printer_generation == generation
+        assert dialog.printer_combo.currentText() == "PDF"
+        assert [dialog.printer_combo.itemText(i) for i in range(dialog.printer_combo.count())] == items
+        assert dialog._light_sheet_pt == sheet
+        assert dialog.print_button.isEnabled() and dialog.more_button.isEnabled()
+        assert catalog.created == []  # ni se crea un QPrinter
+    finally:
+        catalog.release_all()
+        dialog.close_resources()
+
+
+def test_no_live_refresh_when_it_does_not_apply(qtbot: QtBot, tmp_path: Path) -> None:
+    sync = LiveStatusCatalog(["A"], "A", async_queries=False, sheets={"A": A4}, statuses={})
+    dialog = open_dialog(qtbot, tmp_path, sync)
+    assert not dialog._status_timer.isActive()
+    dialog._schedule_status_refresh()
+    qtbot.wait(50)
+    assert sync.refresh_started == 0 and not dialog._status_refresh_in_flight
+
+    (tmp_path / "dos").mkdir()
+    no_refresh = StatusCatalog(["A"], "A", async_queries=True, sheets={"A": A4}, statuses={})
+    second = open_dialog(qtbot, tmp_path / "dos", no_refresh)
+    wait_loaded(qtbot, second)
+    assert not second._status_timer.isActive()
+    second._schedule_status_refresh()
+    assert not second._status_refresh_in_flight
+    no_refresh.release_all()
+
+
+def test_nothing_is_refreshed_while_loading_or_without_a_selected_printer(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    catalog = LiveStatusCatalog(["Epson"], "Epson", sheets={"Epson": A4}, statuses={})
+    catalog.names_gate.clear()
+    dialog = open_dialog(qtbot, tmp_path, catalog)
+    try:
+        assert catalog.names_started.wait(3)
+        dialog._schedule_status_refresh()  # todavía cargando la lista
+        assert catalog.refresh_started == 0 and not dialog._status_refresh_in_flight
+    finally:
+        catalog.release_all()
+        dialog.close_resources()
+
+
+def test_closing_stops_the_timer_and_a_late_status_answer_is_ignored(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    catalog = LiveStatusCatalog(["Epson"], "Epson", sheets={"Epson": A4}, statuses={})
+    dialog = open_live(qtbot, tmp_path, catalog)
+    before = catalog.refresh_started
+    catalog.refresh_gate.clear()
+    catalog.statuses["Epson"] = PrinterNotice.OFFLINE
+    dialog._schedule_status_refresh()
+    qtbot.waitUntil(lambda: catalog.refresh_started == before + 1, timeout=5000)
+    with qtbot.capture_exceptions() as exceptions:
+        dialog.close_resources()
+        assert not dialog._status_timer.isActive()
+        catalog.refresh_gate.set()  # la lectura termina con el diálogo ya cerrado
+        qtbot.waitUntil(lambda: catalog.refresh_finished == before + 1, timeout=5000)
+        qtbot.wait(150)
+        dialog._schedule_status_refresh()  # cerrado: no lanza nada
+        QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowActivate))
+        qtbot.wait(50)
+    assert exceptions == []
+    assert catalog.refresh_started == before + 1
+    assert dialog.printer_status_label.isHidden()  # la respuesta tardía no se aplicó
+
+
+def test_the_system_catalog_refreshes_statuses_without_touching_the_duplex_cache(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    state = {"notice": None}
+    calls = {"duplex": 0, "fail": False}
+
+    def listing() -> list[WinPrinterRecord]:
+        if calls["fail"]:
+            raise OSError("Epson Secreta")
+        return [WinPrinterRecord("Epson Secreta", "USB001", A4, state["notice"])]  # type: ignore[arg-type]
+
+    def duplex(name: str, port: str) -> bool | None:
+        calls["duplex"] += 1
+        return True
+
+    monkeypatch.setattr(win_printers, "is_supported", lambda: True)
+    monkeypatch.setattr(win_printers, "list_printers", listing)
+    monkeypatch.setattr(win_printers, "supports_duplex", duplex)
+    catalog = SystemPrinterCatalog()
+    catalog.names()
+    assert catalog.supported_duplex("Epson Secreta") == ALL_DUPLEX and calls["duplex"] == 1
+
+    state["notice"] = PrinterNotice.PAUSED  # type: ignore[assignment]
+    catalog.refresh_statuses()
+    assert catalog.printer_status("Epson Secreta") is PrinterNotice.PAUSED
+    assert catalog.default_sheet("Epson Secreta") == A4
+    assert catalog.supported_duplex("Epson Secreta") == ALL_DUPLEX and calls["duplex"] == 1  # caché
+
+    calls["fail"] = True  # un fallo puntual no rompe nada ni borra lo conocido
+    with caplog.at_level("WARNING", logger="foliopdf.ui.print"):
+        catalog.refresh_statuses()
+    assert catalog.printer_status("Epson Secreta") is PrinterNotice.PAUSED
+    assert "OSError" in caplog.text and "Secreta" not in caplog.text
+
+    monkeypatch.setattr(win_printers, "is_supported", lambda: False)
+    catalog.refresh_statuses()  # fuera de Windows no hace nada
 
 
 def test_the_system_catalog_is_asynchronous_and_answers_without_creating_a_printer(qapp: object) -> None:
