@@ -47,9 +47,11 @@ Los atajos se desactivan mientras hay una operación en curso. El diálogo «Ata
 
 ## Capturas de pantalla
 
-![Visor principal de FolioPDF](docs/screenshots/visor.png)
-![Selector visual de páginas escaneadas](docs/screenshots/ocr_selector.png)
-![Acerca de](docs/screenshots/acerca_de.png)
+![Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom](docs/screenshots/visor_principal.png)
+![Diálogo Imprimir con 4 páginas por hoja y vista previa por hojas](docs/screenshots/imprimir.png)
+![Insertar páginas en Cortar y Organizar, con elección de posición y selector visual de páginas](docs/screenshots/insertar_paginas.png)
+![Diálogo PDF a EPUB con selector visual de páginas y división en capítulos](docs/screenshots/convertir_pdf_a_epub.png)
+![Diálogo Comprimir PDF con los cuatro niveles y el peso estimado](docs/screenshots/comprimir_pdf.png)
 
 ## Arquitectura por capas
 
