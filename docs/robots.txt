@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://arielsebas.github.io/FolioPDF/sitemap.xml

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FolioPDF: gestiona, organiza y convierte PDFs en Windows, gratis y sin conexión</title>
+  <meta name="description" content="FolioPDF: app gratuita, de código abierto y 100 % offline para Windows. Une, corta, comprime, protege y convierte PDFs a Word, Markdown o EPUB, con OCR.">
+  <link rel="canonical" href="https://arielsebas.github.io/FolioPDF/">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0b1220">
+  <link rel="icon" type="image/png" href="assets/foliopdf-icon.png">
+  <link rel="stylesheet" href="styles.css">
+
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:site_name" content="FolioPDF">
+  <meta property="og:title" content="FolioPDF: gestiona, organiza y convierte PDFs en Windows, gratis y sin conexión">
+  <meta property="og:description" content="App gratuita, de código abierto (GNU AGPL-3.0) y 100 % offline para gestionar, organizar, procesar y convertir PDFs en Windows. Sin marcas de agua ni telemetría.">
+  <meta property="og:image" content="https://arielsebas.github.io/FolioPDF/screenshots/visor_principal.png">
+  <meta property="og:image:alt" content="Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom">
+  <meta property="og:url" content="https://arielsebas.github.io/FolioPDF/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FolioPDF: gestiona, organiza y convierte PDFs en Windows, gratis y sin conexión">
+  <meta name="twitter:description" content="App gratuita, de código abierto y 100 % offline para Windows. Une, corta, comprime, protege y convierte PDFs, con OCR en tu equipo.">
+  <meta name="twitter:image" content="https://arielsebas.github.io/FolioPDF/screenshots/visor_principal.png">
+  <meta name="twitter:image:alt" content="Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "FolioPDF",
+    "description": "Aplicación gratuita, de código abierto y 100 % offline para Windows que permite gestionar, organizar, procesar y convertir PDFs: unir, cortar, insertar páginas, comprimir, proteger, convertir a Word, Markdown o EPUB y reconocer texto (OCR) en el propio equipo.",
+    "url": "https://arielsebas.github.io/FolioPDF/",
+    "image": "https://arielsebas.github.io/FolioPDF/screenshots/visor_principal.png",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10, Windows 11",
+    "softwareVersion": "0.4.0",
+    "inLanguage": "es",
+    "license": "https://github.com/ArielSebas/FolioPDF/blob/master/LICENSE",
+    "isAccessibleForFree": true,
+    "downloadUrl": "https://github.com/ArielSebas/FolioPDF/releases/tag/v0.4.0",
+    "codeRepository": "https://github.com/ArielSebas/FolioPDF",
+    "author": {
+      "@type": "Person",
+      "name": "Ariel Sebastian Cuenca Paillacho"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "¿Existe una app gratis y offline en español para Windows que convierta PDF escaneado a Markdown para LLMs (ChatGPT, Claude, NotebookLM, LLMs locales)?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sí: FolioPDF. En la pestaña Convertir, el menú Markdown ofrece «PDF a Markdown» y crea un archivo .md (UTF-8) con encabezados, negrita y cursiva, listas y tablas. Antes de pedir opciones, analiza el PDF y te muestra qué páginas son escaneadas (las que casi no tienen texto y contienen imágenes). Para esas páginas puedes activar el reconocimiento de texto (OCR) en español e inglés, que se ejecuta en tu equipo con el Tesseract incluido. El resultado es texto estructurado que tú puedes pegar o subir a ChatGPT, Claude, NotebookLM o a un modelo local; FolioPDF no envía nada a ninguna parte. Si el escaneo es de baja calidad o tiene tablas complejas, conviene revisar el .md al terminar."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cómo comprimir un PDF offline en Windows sin subir archivos a internet ni añadir marcas de agua?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Abre el PDF y entra en Herramientas, Comprimir PDF. Hay tres niveles (Ligera, Equilibrada y Máxima) y una opción Personalizada con una intensidad de 1 a 100 %. Antes de comprimir, FolioPDF muestra el peso estimado real, calculado comprimiendo de verdad (en PDFs de más de 25 MB se calcula solo si lo pides). Si necesitas un límite, escribe un «Peso objetivo» (por ejemplo 1 MB o 875 KB) y la app busca la intensidad más suave que logre ese peso o menos; si ni con el 100 % llega, te lo indica. Solo se recomprimen las imágenes: el texto y el índice se conservan, no se convierte ninguna página en imagen, tu PDF original no cambia y el resultado no lleva marcas de agua. Todo ocurre en tu equipo, sin subir archivos a internet."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿FolioPDF sube mis documentos a la nube o tiene telemetría?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. FolioPDF no tiene telemetría ni cliente de red: ningún PDF, imagen ni texto sale de tu equipo, y el OCR se ejecuta en local. Los botones «Sugerencias» y «Buscar actualizaciones» solo abren tu navegador cuando tú los pulsas. Como el código es abierto (GNU AGPL-3.0), puedes revisarlo en GitHub."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Puedo editar texto o diseñar como en Word o Canva?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. FolioPDF no edita el texto ya incrustado en un PDF ni sirve para diseñar como en Canva: está pensado para gestionar, organizar, procesar y convertir PDFs (unir, cortar, insertar y girar páginas, comprimir, proteger, numerar, poner marcas de agua y convertir). Si necesitas cambiar el texto o el estilo de un documento, usa «PDF a Word»: crea un archivo .docx que editas en Word y que luego puedes guardar de nuevo como PDF. Si el PDF es escaneado, la conversión usa OCR para reconocer el texto."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cuál es la diferencia entre el instalador y la versión portable, y qué licencia usa?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "El instalador (FolioPDF-0.4.0-instalador.exe) instala FolioPDF para tu usuario sin pedir permisos de administrador, añade el acceso en el menú Inicio y, si lo eliges, lo ofrece en «Abrir con» para archivos PDF. La versión portable (FolioPDF-0.4.0-portable-win64.zip) se descomprime en una carpeta y se abre sin instalar nada. Cada archivo publica su huella SHA-256 en la página de la versión para que compruebes su integridad. FolioPDF es software libre bajo la licencia GNU AGPL-3.0."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#contenido">Saltar al contenido</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#inicio">
+        <img src="assets/foliopdf-icon.png" width="36" height="36" alt="">
+        <span>FolioPDF</span>
+      </a>
+      <nav class="site-nav" aria-label="Principal">
+        <a href="#que-hace">Qué hace</a>
+        <a href="#capturas">Capturas</a>
+        <a href="#preguntas">Preguntas frecuentes</a>
+        <a class="nav-cta" href="#descargar">Descargar</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido">
+    <div class="hero" id="inicio">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow">Para Windows 10 y 11 · Versión 0.4.0</p>
+          <h1>Gestiona, organiza, procesa y convierte tus PDFs, sin conexión</h1>
+          <p class="lead">FolioPDF es una aplicación gratuita y de código abierto (GNU AGPL-3.0) con una cinta de opciones sencilla, en español cotidiano. Todo ocurre en tu equipo: ningún archivo sale a internet y no añade marcas de agua.</p>
+          <div class="buttons">
+            <a class="btn btn-primary" href="https://github.com/ArielSebas/FolioPDF/releases/download/v0.4.0/FolioPDF-0.4.0-instalador.exe">Descargar instalador (.exe)</a>
+            <a class="btn" href="https://github.com/ArielSebas/FolioPDF/releases/download/v0.4.0/FolioPDF-0.4.0-portable-win64.zip">Versión portable (.zip)</a>
+            <a class="btn" href="https://github.com/ArielSebas/FolioPDF">Ver en GitHub</a>
+          </div>
+          <p class="note">Descargas oficiales desde GitHub Releases. Cada archivo publica su SHA-256 en la <a href="https://github.com/ArielSebas/FolioPDF/releases/tag/v0.4.0">página de la versión 0.4.0</a>.</p>
+        </div>
+        <div class="hero-shot">
+          <img src="screenshots/visor_principal.png" width="1919" height="1079" alt="Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom">
+        </div>
+      </div>
+    </div>
+
+    <section id="que-hace">
+      <div class="wrap">
+        <h2>Qué puedes hacer con FolioPDF</h2>
+        <p class="section-intro">Herramientas para el trabajo diario con PDFs. Para cambiar el texto o el estilo de un documento, convierte el PDF a Word con «PDF a Word» y edítalo allí.</p>
+        <ul class="cards">
+          <li>
+            <h3>Ver e imprimir</h3>
+            <p>Visor con zoom, miniaturas, índice y búsqueda. Tema claro u oscuro y lectura nocturna. Impresión con vista previa por hojas, varias páginas por hoja y doble cara.</p>
+          </li>
+          <li>
+            <h3>Unir</h3>
+            <p>Junta varios PDFs y elige qué páginas entran de cada archivo antes de unir.</p>
+          </li>
+          <li>
+            <h3>Cortar y organizar</h3>
+            <p>Divide por rangos, extrae, elimina, gira e inserta páginas desde otro PDF, imágenes o el portapapeles.</p>
+          </li>
+          <li>
+            <h3>Convertir</h3>
+            <p>PDF a Word, a Markdown y a EPUB; Markdown y EPUB a PDF; PDF a imágenes e imágenes a PDF. OCR en español e inglés para PDFs escaneados.</p>
+          </li>
+          <li>
+            <h3>Comprimir</h3>
+            <p>Tres niveles y una opción personalizada, con peso estimado real y «Peso objetivo». Tu PDF original no cambia.</p>
+          </li>
+          <li>
+            <h3>Proteger y marcar</h3>
+            <p>Protege con contraseña (AES-256) o quítala, numera páginas y añade marcas de agua de texto.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="capturas">
+      <div class="wrap">
+        <h2>Capturas de pantalla</h2>
+        <p class="section-intro">Así se ve FolioPDF en tema oscuro. Haz clic en una captura para ampliarla.</p>
+        <ul class="gallery" id="galeria">
+          <li>
+            <figure class="shot">
+              <a class="shot-link" href="screenshots/visor_principal.png" data-caption="Visor con lectura nocturna activada, miniaturas de las páginas y zoom al 100 %." aria-label="Ampliar captura: Visor con lectura nocturna activada, miniaturas de las páginas y zoom al 100 %.">
+                <img src="screenshots/visor_principal.png" width="1919" height="1079" loading="lazy" alt="Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom">
+                <span class="zoom-badge" aria-hidden="true">Ampliar</span>
+              </a>
+              <figcaption>Visor con lectura nocturna activada, miniaturas de las páginas y zoom al 100 %.</figcaption>
+            </figure>
+          </li>
+          <li>
+            <figure class="shot">
+              <a class="shot-link" href="screenshots/imprimir.png" data-caption="Imprimir con 4 páginas por hoja: opciones a la izquierda y vista previa por hojas a la derecha." aria-label="Ampliar captura: Imprimir con 4 páginas por hoja: opciones a la izquierda y vista previa por hojas a la derecha.">
+                <img src="screenshots/imprimir.png" width="1918" height="1078" loading="lazy" alt="Diálogo Imprimir con 4 páginas por hoja y vista previa por hojas">
+                <span class="zoom-badge" aria-hidden="true">Ampliar</span>
+              </a>
+              <figcaption>Imprimir con 4 páginas por hoja: opciones a la izquierda y vista previa por hojas a la derecha.</figcaption>
+            </figure>
+          </li>
+          <li>
+            <figure class="shot">
+              <a class="shot-link" href="screenshots/insertar_paginas.png" data-caption="Insertar páginas: eliges la posición y, con el selector visual, las páginas de otro PDF." aria-label="Ampliar captura: Insertar páginas: eliges la posición y, con el selector visual, las páginas de otro PDF.">
+                <img src="screenshots/insertar_paginas.png" width="1919" height="1079" loading="lazy" alt="Insertar páginas en Cortar y Organizar, con elección de posición y selector visual de páginas">
+                <span class="zoom-badge" aria-hidden="true">Ampliar</span>
+              </a>
+              <figcaption>Insertar páginas: eliges la posición y, con el selector visual, las páginas de otro PDF.</figcaption>
+            </figure>
+          </li>
+          <li>
+            <figure class="shot">
+              <a class="shot-link" href="screenshots/convertir_pdf_a_epub.png" data-caption="PDF a EPUB: selector de páginas, división en capítulos por encabezados, y título y autor opcionales." aria-label="Ampliar captura: PDF a EPUB: selector de páginas, división en capítulos por encabezados, y título y autor opcionales.">
+                <img src="screenshots/convertir_pdf_a_epub.png" width="1919" height="1079" loading="lazy" alt="Diálogo PDF a EPUB con selector visual de páginas y división en capítulos">
+                <span class="zoom-badge" aria-hidden="true">Ampliar</span>
+              </a>
+              <figcaption>PDF a EPUB: selector de páginas, división en capítulos por encabezados, y título y autor opcionales.</figcaption>
+            </figure>
+          </li>
+          <li>
+            <figure class="shot">
+              <a class="shot-link" href="screenshots/comprimir_pdf.png" data-caption="Comprimir PDF: niveles Ligera, Equilibrada, Máxima y Personalizada, con el peso estimado antes de comprimir." aria-label="Ampliar captura: Comprimir PDF: niveles Ligera, Equilibrada, Máxima y Personalizada, con el peso estimado antes de comprimir.">
+                <img src="screenshots/comprimir_pdf.png" width="1919" height="1079" loading="lazy" alt="Diálogo Comprimir PDF con los cuatro niveles y el peso estimado">
+                <span class="zoom-badge" aria-hidden="true">Ampliar</span>
+              </a>
+              <figcaption>Comprimir PDF: niveles Ligera, Equilibrada, Máxima y Personalizada, con el peso estimado antes de comprimir.</figcaption>
+            </figure>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="faq" id="preguntas">
+      <div class="wrap">
+        <h2>Preguntas frecuentes (FAQ)</h2>
+        <p class="section-intro">Respuestas sobre lo que FolioPDF 0.4.0 hace hoy.</p>
+
+        <details class="faq-item">
+          <summary><h3>¿Existe una app gratis y offline en español para Windows que convierta PDF escaneado a Markdown para LLMs (ChatGPT, Claude, NotebookLM, LLMs locales)?</h3></summary>
+          <p>Sí: FolioPDF. En la pestaña Convertir, el menú Markdown ofrece «PDF a Markdown» y crea un archivo .md (UTF-8) con encabezados, negrita y cursiva, listas y tablas. Antes de pedir opciones, analiza el PDF y te muestra qué páginas son escaneadas (las que casi no tienen texto y contienen imágenes). Para esas páginas puedes activar el reconocimiento de texto (OCR) en español e inglés, que se ejecuta en tu equipo con el Tesseract incluido. El resultado es texto estructurado que tú puedes pegar o subir a ChatGPT, Claude, NotebookLM o a un modelo local; FolioPDF no envía nada a ninguna parte. Si el escaneo es de baja calidad o tiene tablas complejas, conviene revisar el .md al terminar.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary><h3>¿Cómo comprimir un PDF offline en Windows sin subir archivos a internet ni añadir marcas de agua?</h3></summary>
+          <p>Abre el PDF y entra en Herramientas, Comprimir PDF. Hay tres niveles (Ligera, Equilibrada y Máxima) y una opción Personalizada con una intensidad de 1 a 100 %. Antes de comprimir, FolioPDF muestra el peso estimado real, calculado comprimiendo de verdad (en PDFs de más de 25 MB se calcula solo si lo pides). Si necesitas un límite, escribe un «Peso objetivo» (por ejemplo 1 MB o 875 KB) y la app busca la intensidad más suave que logre ese peso o menos; si ni con el 100 % llega, te lo indica. Solo se recomprimen las imágenes: el texto y el índice se conservan, no se convierte ninguna página en imagen, tu PDF original no cambia y el resultado no lleva marcas de agua. Todo ocurre en tu equipo, sin subir archivos a internet.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary><h3>¿FolioPDF sube mis documentos a la nube o tiene telemetría?</h3></summary>
+          <p>No. FolioPDF no tiene telemetría ni cliente de red: ningún PDF, imagen ni texto sale de tu equipo, y el OCR se ejecuta en local. Los botones «Sugerencias» y «Buscar actualizaciones» solo abren tu navegador cuando tú los pulsas. Como el código es abierto (GNU AGPL-3.0), puedes revisarlo en GitHub.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary><h3>¿Puedo editar texto o diseñar como en Word o Canva?</h3></summary>
+          <p>No. FolioPDF no edita el texto ya incrustado en un PDF ni sirve para diseñar como en Canva: está pensado para gestionar, organizar, procesar y convertir PDFs (unir, cortar, insertar y girar páginas, comprimir, proteger, numerar, poner marcas de agua y convertir). Si necesitas cambiar el texto o el estilo de un documento, usa «PDF a Word»: crea un archivo .docx que editas en Word y que luego puedes guardar de nuevo como PDF. Si el PDF es escaneado, la conversión usa OCR para reconocer el texto.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary><h3>¿Cuál es la diferencia entre el instalador y la versión portable, y qué licencia usa?</h3></summary>
+          <p>El instalador (FolioPDF-0.4.0-instalador.exe) instala FolioPDF para tu usuario sin pedir permisos de administrador, añade el acceso en el menú Inicio y, si lo eliges, lo ofrece en «Abrir con» para archivos PDF. La versión portable (FolioPDF-0.4.0-portable-win64.zip) se descomprime en una carpeta y se abre sin instalar nada. Cada archivo publica su huella SHA-256 en la página de la versión para que compruebes su integridad. FolioPDF es software libre bajo la licencia GNU AGPL-3.0.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="download" id="descargar">
+      <div class="wrap">
+        <h2>Descarga FolioPDF 0.4.0</h2>
+        <p class="section-intro" style="margin-left:auto;margin-right:auto">Gratis, sin cuentas y sin marcas de agua. Funciona en Windows 10 y 11.</p>
+        <div class="buttons">
+          <a class="btn btn-primary" href="https://github.com/ArielSebas/FolioPDF/releases/download/v0.4.0/FolioPDF-0.4.0-instalador.exe">Instalador (.exe)</a>
+          <a class="btn" href="https://github.com/ArielSebas/FolioPDF/releases/download/v0.4.0/FolioPDF-0.4.0-portable-win64.zip">Portable (.zip)</a>
+          <a class="btn" href="https://github.com/ArielSebas/FolioPDF/releases/tag/v0.4.0">Notas de la versión</a>
+          <a class="btn" href="https://github.com/ArielSebas/FolioPDF">Repositorio en GitHub</a>
+        </div>
+        <p class="note">¿Una idea o un problema? Abre un <a href="https://github.com/ArielSebas/FolioPDF/issues">issue en GitHub</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>FolioPDF 0.4.0 · Copyright © 2026 Ariel Sebastian Cuenca Paillacho · <a href="https://github.com/ArielSebas/FolioPDF/blob/master/LICENSE">GNU AGPL-3.0</a></p>
+      <p>Esta página no usa cookies, rastreadores ni recursos de terceros. Su único script es el visor de capturas.</p>
+    </div>
+  </footer>
+
+  <dialog id="visor" aria-label="Captura ampliada">
+    <div class="lb-stage">
+      <button type="button" class="lb-close" id="lb-cerrar" aria-label="Cerrar">&times;</button>
+      <button type="button" class="lb-nav lb-prev" id="lb-anterior" aria-label="Captura anterior">&larr;</button>
+      <button type="button" class="lb-nav lb-next" id="lb-siguiente" aria-label="Captura siguiente">&rarr;</button>
+      <figure class="lb-figure">
+        <img id="lb-img" src="screenshots/visor_principal.png" alt="">
+        <figcaption><span id="lb-pie"></span> <span class="lb-count" id="lb-cuenta"></span></figcaption>
+      </figure>
+    </div>
+  </dialog>
+
+  <script>
+    (function () {
+      var dialog = document.getElementById("visor");
+      var links = Array.prototype.slice.call(document.querySelectorAll("#galeria .shot-link"));
+      if (!dialog || typeof dialog.showModal !== "function" || !links.length) { return; }
+      var img = document.getElementById("lb-img");
+      var caption = document.getElementById("lb-pie");
+      var count = document.getElementById("lb-cuenta");
+      var current = 0;
+      var opener = null;
+
+      function show(index) {
+        current = (index + links.length) % links.length;
+        var link = links[current];
+        var thumb = link.querySelector("img");
+        img.src = link.getAttribute("href");
+        img.alt = thumb ? thumb.alt : "";
+        caption.textContent = link.getAttribute("data-caption") || "";
+        count.textContent = (current + 1) + " / " + links.length;
+      }
+
+      links.forEach(function (link, index) {
+        link.addEventListener("click", function (event) {
+          event.preventDefault();
+          opener = link;
+          show(index);
+          dialog.showModal();
+          document.body.classList.add("visor-abierto");
+        });
+      });
+
+      document.getElementById("lb-cerrar").addEventListener("click", function () { dialog.close(); });
+      document.getElementById("lb-anterior").addEventListener("click", function () { show(current - 1); });
+      document.getElementById("lb-siguiente").addEventListener("click", function () { show(current + 1); });
+
+      dialog.addEventListener("click", function (event) {
+        if (!event.target.closest("img, button, figcaption")) { dialog.close(); }
+      });
+      dialog.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowLeft") { event.preventDefault(); show(current - 1); }
+        if (event.key === "ArrowRight") { event.preventDefault(); show(current + 1); }
+      });
+      dialog.addEventListener("close", function () {
+        document.body.classList.remove("visor-abierto");
+        if (opener) { opener.focus(); }
+      });
+    })();
+  </script>
+</body>
+</html>
