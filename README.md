@@ -47,11 +47,30 @@ Los atajos se desactivan mientras hay una operación en curso. El diálogo «Ata
 
 ## Capturas de pantalla
 
-![Visor principal de FolioPDF en tema oscuro con lectura nocturna, miniaturas y zoom](docs/screenshots/visor_principal.png)
-![Diálogo Imprimir con 4 páginas por hoja y vista previa por hojas](docs/screenshots/imprimir.png)
-![Insertar páginas en Cortar y Organizar, con elección de posición y selector visual de páginas](docs/screenshots/insertar_paginas.png)
-![Diálogo PDF a EPUB con selector visual de páginas y división en capítulos](docs/screenshots/convertir_pdf_a_epub.png)
-![Diálogo Comprimir PDF con los cuatro niveles y el peso estimado](docs/screenshots/comprimir_pdf.png)
+**Visor principal y lectura nocturna**  
+Tema oscuro con *Lectura nocturna* activa, panel de miniaturas lateral y cinta *Inicio / Ver* para navegar, buscar y ajustar el zoom.
+
+![Visor principal de FolioPDF en tema oscuro con lectura nocturna activa y miniaturas](docs/screenshots/visor_principal.png)
+
+**Impresión avanzada con vista previa**  
+Diálogo *Imprimir* con vista previa por hojas (4 páginas por hoja), selección de rango, subconjunto, copias, orientación y escala.
+
+![Diálogo Imprimir de FolioPDF con vista previa de 4 páginas por hoja](docs/screenshots/imprimir.png)
+
+**Insertar páginas con selector visual**  
+Inserción de páginas específicas de otro PDF (o imágenes y portapapeles `Ctrl+V`) eligiendo la posición exacta respecto al documento abierto.
+
+![Diálogo Insertar páginas y selector visual de páginas de otro PDF](docs/screenshots/insertar_paginas.png)
+
+**Conversiones sin conexión (Word, Markdown, EPUB y OCR)**  
+Pestaña *Convertir* mostrando el diálogo *PDF a EPUB* con selección visual de páginas, división en capítulos por encabezados y metadatos opcionales.
+
+![Pestaña Convertir y diálogo PDF a EPUB con selector de páginas](docs/screenshots/convertir_pdf_a_epub.png)
+
+**Compresión offline con peso estimado**  
+Diálogo *Comprimir PDF* con cuatro niveles (Ligera, Equilibrada, Máxima y Personalizada) y estimación de ahorro antes de guardar la copia nueva.
+
+![Diálogo Comprimir PDF con cuatro niveles y peso estimado](docs/screenshots/comprimir_pdf.png)
 
 ## Arquitectura por capas
 
